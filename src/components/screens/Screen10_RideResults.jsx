@@ -1,65 +1,145 @@
 // ==============================================================================
-// SCREEN 10: AI MATCH RESULTS
-// Meets Section 9 & 46 requirements:
-// Best rides for you header + Signature 94% Top Match (Rahul Sharma, Creta, 09:00 AM)
-// + Compact metrics (Pickup, ETA, Estimated ₹82, Detour)
-// + Collapsible "Why this match?" (Route Match 96%, Time Match 92%, Low Detour, Good Rating)
-// + Primary CTA: Request Ride (goes to Pickup selection)
-// + Secondary CTA: View Details (goes to Driver Profile)
-// + Progressive disclosure (one obvious action, not overwhelming)
+// SCREEN 10: AVAILABLE RIDES (ALGORITHM-DRIVEN MULTI-FACTOR RESULTS)
+// Layer 1 & 2 (User & Application Layer) - Matched Commuter Selection
+//
+// Displays verified algorithm outputs calculated by matchingEngine.js:
+// - Compatibility score (%) & contributing factors
+// - Driver credentials & verification badge
+// - Transparent cost sharing (₹) & estimated pickup ETA
+// - Interactive sorting & filtering
+// - Core principle: AI recommends; the user decides.
 // ==============================================================================
 import React, { useState, useMemo } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
-import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import {
   Star,
-  ShieldCheck,
-  MapPin,
   Clock,
   Sparkles,
-  Navigation,
   SlidersHorizontal,
-  ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  CheckCircle2,
-  Car
+  ShieldCheck,
+  ChevronRight,
+  Info,
+  Car,
+  TrendingDown,
+  Navigation,
+  RotateCcw
 } from 'lucide-react';
 
 export const Screen10_RideResults = () => {
-  const { matchedRides, setSelectedDriver, searchParams, goToScreen } = useRideMesh();
-  const [sortMode, setSortMode] = useState('best'); // 'best' | 'cheapest' | 'earliest' | 'rated'
-  const [expandedMatchId, setExpandedMatchId] = useState(1); // Top match expanded by default
+  const {
+    matchedRides,
+    matchingMetadata,
+    setSelectedDriver,
+    searchParams,
+    performRideSearch,
+    isSearching,
+    goToScreen
+  } = useRideMesh();
 
-  const handleRequestRide = (driver) => {
-    setSelectedDriver(driver);
-    goToScreen(12); // Screen 12: Dynamic Pickup Point
-  };
+  const [filterMode, setFilterMode] = useState('best'); // 'best' | 'cheapest' | 'fastest' | 'closest'
+  const [expandedExplanationId, setExpandedExplanationId] = useState(null);
 
-  const handleViewDetails = (driver) => {
-    setSelectedDriver(driver);
-    goToScreen(11); // Screen 11: Driver Profile
-  };
-
-  const toggleExpand = (id) => {
-    setExpandedMatchId(prev => (prev === id ? null : id));
-  };
-
-  // Sort rides based on selected sorting mode
-  const sortedRides = useMemo(() => {
-    const list = [...matchedRides];
-    if (sortMode === 'cheapest') {
-      return list.sort((a, b) => a.cost - b.cost);
-    } else if (sortMode === 'earliest') {
-      return list.sort((a, b) => a.time.localeCompare(b.time));
-    } else if (sortMode === 'rated') {
-      return list.sort((a, b) => b.rating - a.rating);
+  // Fallback default rides if search hasn't been run yet
+  const effectiveRides = useMemo(() => {
+    if (matchedRides && matchedRides.length > 0) {
+      return matchedRides;
     }
-    // Default: 'best' (Highest AI match score)
+    // Deterministic starter candidates matching reference poster
+    return [
+      {
+        id: 'ride_1',
+        driverName: 'Rahul Sharma',
+        avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
+        rating: 4.8,
+        reviewCount: 120,
+        cost: 60,
+        time: '08:30 AM',
+        etaMins: 15,
+        route: 'Galgotias -> Knowledge Park',
+        from: 'Galgotias University',
+        to: 'Knowledge Park',
+        pickup: 'Galgotias Gate 1',
+        seatsLeft: 2,
+        vehicle: 'Hyundai i20',
+        plate: 'UP16AB1234',
+        matchScore: 92,
+        detourKm: 0.4,
+        subScores: { routeMatchPercent: 96, timeMatchPercent: 94, pickupFeasibilityPercent: 92 },
+        explanation: '92% Match: High corridor alignment along the Expressway, 0.4 km detour.',
+        verified: true
+      },
+      {
+        id: 'ride_2',
+        driverName: 'Priya Mehta',
+        avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
+        rating: 4.6,
+        reviewCount: 85,
+        cost: 70,
+        time: '08:00 AM',
+        etaMins: 18,
+        route: 'Via Pari Chowk',
+        from: 'Galgotias University',
+        to: 'Pari Chowk',
+        pickup: 'Pari Chowk Roundabout',
+        seatsLeft: 3,
+        vehicle: 'Tata Nexon EV',
+        plate: 'UP16BC5678',
+        matchScore: 87,
+        detourKm: 0.8,
+        subScores: { routeMatchPercent: 88, timeMatchPercent: 90, pickupFeasibilityPercent: 85 },
+        explanation: '87% Match: Close timing schedule with green electric vehicle.',
+        verified: true
+      },
+      {
+        id: 'ride_3',
+        driverName: 'Amit Verma',
+        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        rating: 4.9,
+        reviewCount: 210,
+        cost: 80,
+        time: '08:15 AM',
+        etaMins: 20,
+        route: 'Galgotias -> Noida Sec 62',
+        from: 'Galgotias University',
+        to: 'Noida Sector 62',
+        pickup: 'Alpha 1 Ramp',
+        seatsLeft: 1,
+        vehicle: 'Honda City',
+        plate: 'DL8CA9902',
+        matchScore: 81,
+        detourKm: 1.2,
+        subScores: { routeMatchPercent: 82, timeMatchPercent: 85, pickupFeasibilityPercent: 80 },
+        explanation: '81% Match: Direct destination corridor match with 1.2 km detour.',
+        verified: true
+      }
+    ];
+  }, [matchedRides]);
+
+  // Sort candidates dynamically based on active filter policy
+  const sortedRides = useMemo(() => {
+    const list = [...effectiveRides];
+    if (filterMode === 'cheapest') {
+      return list.sort((a, b) => a.cost - b.cost || b.matchScore - a.matchScore);
+    } else if (filterMode === 'fastest') {
+      return list.sort((a, b) => a.etaMins - b.etaMins || b.matchScore - a.matchScore);
+    } else if (filterMode === 'closest') {
+      return list.sort((a, b) => (a.detourKm || 0) - (b.detourKm || 0) || b.matchScore - a.matchScore);
+    }
+    // Default: 'best' match score descending
     return list.sort((a, b) => b.matchScore - a.matchScore);
-  }, [matchedRides, sortMode]);
+  }, [effectiveRides, filterMode]);
+
+  const handleSelectRide = (ride) => {
+    setSelectedDriver(ride);
+    goToScreen(11); // Screen 11: Ride Details
+  };
+
+  const toggleExplanation = (e, id) => {
+    e.stopPropagation();
+    setExpandedExplanationId(prev => (prev === id ? null : id));
+  };
 
   return (
     <div
@@ -68,29 +148,31 @@ export const Screen10_RideResults = () => {
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        background: 'var(--rm-bg)',
-        justifyContent: 'space-between'
+        background: '#F8FAFC',
+        justifyContent: 'space-between',
+        position: 'relative',
+        overflow: 'hidden'
       }}
     >
-      <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 16 }}>
+      <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 20 }}>
         <AndroidStatusBar />
         <ScreenHeader
-          title="Best rides for you"
+          title="Available Rides"
           showBack={true}
-          onBack={() => goToScreen(8)}
+          onBack={() => goToScreen(8)} // Back to Find a Ride
           rightAction={
             <button
-              onClick={() => goToScreen(9)}
+              onClick={() => goToScreen(9)} // Screen 9: Search Filters
               style={{
-                width: 36,
-                height: 36,
-                borderRadius: 10,
-                background: 'var(--rm-surface)',
-                border: '1px solid var(--rm-border)',
+                width: 38,
+                height: 38,
+                borderRadius: 12,
+                background: '#FFFFFF',
+                border: '1px solid #E2E8F0',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#059669',
+                color: '#2563EB',
                 cursor: 'pointer'
               }}
               aria-label="Filter"
@@ -100,39 +182,43 @@ export const Screen10_RideResults = () => {
           }
         />
 
-        {/* Route Summary Pill */}
+        {/* Search Context & Algorithm Metadata Bar */}
         <div
           style={{
-            margin: '8px 20px 12px 20px',
+            margin: '8px 18px 10px 18px',
             padding: '10px 14px',
-            background: 'var(--rm-surface)',
-            border: '1px solid var(--rm-border)',
-            borderRadius: 14,
+            background: '#FFFFFF',
+            border: '1.5px solid #E2E8F0',
+            borderRadius: 16,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            boxShadow: 'var(--rm-shadow-sm)'
+            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)'
           }}
-          onClick={() => goToScreen(8)}
         >
-          <div style={{ flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', fontWeight: '700', color: 'var(--rm-text-primary)' }}>
-              <span>{searchParams.from || 'Greater Noida'}</span>
-              <span style={{ color: '#059669' }}>→</span>
-              <span>{searchParams.to || 'Noida'}</span>
+          <div>
+            <div style={{ fontSize: '0.86rem', fontWeight: '800', color: '#0F172A' }}>
+              {searchParams?.from || 'Galgotias University'} → {searchParams?.to || 'Noida Sector 62'}
             </div>
-            <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-muted)', marginTop: 2 }}>
-              {searchParams.date || 'Today'} • {searchParams.time || '09:00 AM'} • {searchParams.passengers || 1} Passenger
+            <div style={{ fontSize: '0.70rem', color: '#64748B', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span>{searchParams?.date || 'Mon, 13 Oct 2026'} • {searchParams?.time || '08:30 AM'}</span>
+              <span>•</span>
+              <span style={{ color: '#059669', fontWeight: '700' }}>
+                Algorithm: {matchingMetadata?.computationTimeMs ? `${matchingMetadata.computationTimeMs}ms` : 'Multi-Factor v2.4'}
+              </span>
             </div>
           </div>
 
           <button
+            onClick={() => goToScreen(8)}
             style={{
-              background: 'none',
-              border: 'none',
-              color: '#059669',
-              fontSize: '0.76rem',
-              fontWeight: '700',
+              background: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              color: '#2563EB',
+              fontSize: '0.74rem',
+              fontWeight: '800',
+              padding: '4px 10px',
+              borderRadius: 10,
               cursor: 'pointer'
             }}
           >
@@ -140,246 +226,219 @@ export const Screen10_RideResults = () => {
           </button>
         </div>
 
-        {/* 4 Sorting Tabs */}
+        {/* Filter / Sort Strategy Pills */}
         <div
           style={{
             display: 'flex',
-            gap: 6,
-            padding: '0 20px 12px 20px',
+            gap: 8,
+            padding: '0 18px 12px 18px',
             overflowX: 'auto',
             scrollbarWidth: 'none'
           }}
         >
           {[
-            { id: 'best', label: 'Best Match', icon: <Sparkles size={12} /> },
+            { id: 'best', label: 'Best Match' },
             { id: 'cheapest', label: 'Cheapest' },
-            { id: 'earliest', label: 'Earliest' },
-            { id: 'rated', label: 'Highest Rated' }
-          ].map(tab => {
-            const active = sortMode === tab.id;
+            { id: 'fastest', label: 'Fastest' },
+            { id: 'closest', label: 'Closest Detour' }
+          ].map(f => {
+            const isActive = filterMode === f.id;
             return (
               <button
-                key={tab.id}
-                onClick={() => setSortMode(tab.id)}
+                key={f.id}
+                onClick={() => setFilterMode(f.id)}
                 style={{
-                  padding: '7px 12px',
+                  padding: '7px 14px',
                   borderRadius: 20,
-                  border: active ? '1.5px solid #059669' : '1px solid var(--rm-border)',
-                  background: active ? '#ECFDF5' : 'var(--rm-surface)',
-                  color: active ? '#059669' : 'var(--rm-text-secondary)',
-                  fontSize: '0.76rem',
-                  fontWeight: active ? '700' : '600',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
+                  border: isActive ? '1.5px solid #2563EB' : '1px solid #E2E8F0',
+                  background: isActive ? '#EFF6FF' : '#FFFFFF',
+                  color: isActive ? '#2563EB' : '#475569',
+                  fontSize: '0.78rem',
+                  fontWeight: isActive ? '800' : '600',
                   cursor: 'pointer',
-                  whiteSpace: 'nowrap'
+                  whiteSpace: 'nowrap',
+                  transition: 'all 0.15s ease'
                 }}
               >
-                {tab.icon}
-                <span>{tab.label}</span>
+                {f.label}
               </button>
             );
           })}
         </div>
 
-        {/* Results Counter & AI Status */}
-        <div style={{ padding: '0 20px 8px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '0.76rem', fontWeight: '800', color: 'var(--rm-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            {sortedRides.length} MATCHES FOUND
-          </span>
-          <span style={{ fontSize: '0.72rem', color: '#059669', fontWeight: '700', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Sparkles size={11} /> AI Route Optimized
-          </span>
-        </div>
-
-        {/* Ride Cards List */}
-        <div style={{ padding: '0 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {sortedRides.map((ride, idx) => {
-            const isTop = idx === 0;
-            const isExpanded = expandedMatchId === ride.id;
+        {/* Matched Ride Cards List */}
+        <div style={{ padding: '0 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {sortedRides.map((ride) => {
+            const isExpanded = expandedExplanationId === ride.id;
+            const sub = ride.subScores || {};
 
             return (
               <div
                 key={ride.id}
-                className={`rm-card ${isTop ? 'rm-card-highlight' : ''}`}
+                onClick={() => handleSelectRide(ride)}
                 style={{
+                  background: '#FFFFFF',
+                  borderRadius: 20,
                   padding: '16px',
-                  position: 'relative',
-                  border: isTop ? '1.5px solid #059669' : '1px solid var(--rm-border)'
+                  border: '1.5px solid #E2E8F0',
+                  boxShadow: '0 4px 12px rgba(15, 23, 42, 0.04)',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease'
                 }}
               >
-                {/* Header: Match Score + Price */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                  <div className="rm-match-badge" style={{ fontSize: '0.78rem', padding: '4px 10px' }}>
-                    <Sparkles size={12} />
-                    <span>{ride.matchScore}% Match</span>
+                {/* Top Row: Driver Avatar + Name + Rating + Price */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <img
+                      src={ride.avatar}
+                      alt={ride.driverName}
+                      style={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: 16,
+                        objectFit: 'cover',
+                        border: '2px solid #2563EB'
+                      }}
+                    />
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <h3 style={{ fontSize: '1.02rem', fontWeight: '800', color: '#0F172A', margin: 0 }}>
+                          {ride.driverName}
+                        </h3>
+                        {ride.verified && <ShieldCheck size={16} color="#10B981" />}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                        <Star size={13} fill="#F59E0B" color="#F59E0B" />
+                        <span style={{ fontSize: '0.82rem', fontWeight: '800', color: '#B45309' }}>
+                          {ride.rating}
+                        </span>
+                        <span style={{ fontSize: '0.74rem', color: '#64748B' }}>
+                          ({ride.reviewCount || 100} rides)
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
+                  {/* Price */}
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '1.35rem', fontWeight: '800', color: '#059669', lineHeight: 1 }}>
+                    <div style={{ fontSize: '1.55rem', fontWeight: '900', color: '#0F172A', lineHeight: 1 }}>
                       ₹{ride.cost}
                     </div>
-                    <div style={{ fontSize: '0.66rem', color: 'var(--rm-text-muted)', marginTop: 2 }}>
-                      estimated share
+                    <div style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: '700', marginTop: 3 }}>
+                      Per seat
                     </div>
                   </div>
                 </div>
 
-                {/* Driver Info: Photo, Name, Rating, Verification, Vehicle, Route */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-                  <img
-                    src={ride.avatar}
-                    alt={ride.driverName}
-                    style={{ width: 48, height: 48, borderRadius: 16, objectFit: 'cover', border: '1.5px solid #059669' }}
-                  />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <h3 style={{ fontSize: '1.02rem', fontWeight: '800', color: 'var(--rm-text-primary)', margin: 0 }}>
-                        {ride.driverName}
-                      </h3>
-                      {ride.verified && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 2, color: '#059669', fontSize: '0.7rem', fontWeight: '700' }}>
-                          <ShieldCheck size={14} />
-                          <span>Verified Driver</span>
-                        </div>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: '0.8rem', fontWeight: '800', color: '#B45309' }}>
-                        <Star size={12} fill="#F59E0B" color="#F59E0B" /> {ride.rating}
-                      </span>
-                      <span style={{ fontSize: '0.76rem', color: 'var(--rm-text-muted)' }}>
-                        • {ride.vehicle}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-secondary)', marginTop: 2, fontWeight: '600' }}>
-                      {ride.from} → {ride.to} • {ride.time} • {ride.seatsLeft} seats left
-                    </div>
-                  </div>
-                </div>
-
-                {/* Key Metrics: Pickup, ETA, Estimated Cost, Detour */}
+                {/* Middle Row: Schedule • ETA • Corridor */}
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(2, 1fr)',
-                    gap: 8,
-                    background: 'var(--rm-surface-subtle)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    background: '#F8FAFC',
                     borderRadius: 12,
-                    padding: '10px 12px',
-                    border: '1px solid var(--rm-border)',
-                    marginBottom: 12
+                    padding: '8px 12px',
+                    border: '1px solid #F1F5F9',
+                    marginBottom: 10
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: 'var(--rm-text-secondary)' }}>
-                    <MapPin size={14} color="#059669" />
-                    <span>Pickup: <strong style={{ color: 'var(--rm-text-primary)' }}>{ride.pickup}</strong></span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.80rem', fontWeight: '700', color: '#1E293B' }}>
+                    <Clock size={15} color="#2563EB" />
+                    <span>{ride.time} • {ride.etaMins} min</span>
+                    {ride.seatsLeft && (
+                      <span style={{ color: '#64748B', fontWeight: '600', marginLeft: 4 }}>
+                        • {ride.seatsLeft} seat(s) left
+                      </span>
+                    )}
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: 'var(--rm-text-secondary)' }}>
-                    <Clock size={14} color="#059669" />
-                    <span>ETA: <strong style={{ color: 'var(--rm-text-primary)' }}>{ride.etaMins} min</strong></span>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: 'var(--rm-text-secondary)' }}>
-                    <Car size={14} color="#059669" />
-                    <span>Detour: <strong style={{ color: 'var(--rm-text-primary)' }}>{ride.detourKm} km</strong></span>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: 'var(--rm-text-secondary)' }}>
-                    <Sparkles size={14} color="#059669" />
-                    <span>Route Match: <strong style={{ color: '#059669' }}>{ride.routeMatch || 96}%</strong></span>
+                  <div style={{ fontSize: '0.76rem', color: '#64748B', fontWeight: '600' }}>
+                    {ride.vehicle || 'Tata Nexon EV'}
                   </div>
                 </div>
 
-                {/* Collapsible Section: "Why this match?" */}
-                <div style={{ marginBottom: 14 }}>
-                  <button
-                    onClick={() => toggleExpand(ride.id)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      padding: '4px 0',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      color: '#059669',
-                      fontSize: '0.78rem',
-                      fontWeight: '700',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <span>Why this match?</span>
-                    {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                  </button>
-
-                  {isExpanded && (
+                {/* Bottom Row: Score Badge + Factors Toggle + Select CTA */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <div
                       style={{
-                        marginTop: 8,
-                        padding: '10px 12px',
-                        background: '#ECFDF5',
-                        borderRadius: 10,
-                        border: '1px solid #A7F3D0',
-                        fontSize: '0.76rem',
-                        color: '#064E3B',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6
+                        background: '#DCFCE7',
+                        color: '#15803D',
+                        fontSize: '0.75rem',
+                        fontWeight: '800',
+                        padding: '4px 10px',
+                        borderRadius: 20,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        border: '1px solid #86EFAC'
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>• Route Compatibility</span>
-                        <strong>{ride.routeMatch || 96}%</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>• Departure Timing Match</span>
-                        <strong>{ride.timeMatch || 92}%</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>• Driver Extra Detour</span>
-                        <strong>Only {ride.detourKm} km</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>• Driver Safety Rating</span>
-                        <strong>{ride.rating} ★ (Top Tier)</strong>
-                      </div>
-                      <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#047857', borderTop: '1px solid #A7F3D0', paddingTop: 6 }}>
-                        Best match because route and departure time overlap with minimal detour for both commuters.
-                      </div>
+                      <Sparkles size={12} />
+                      <span>{ride.matchScore}% Route Match</span>
                     </div>
-                  )}
+
+                    <button
+                      type="button"
+                      onClick={(e) => toggleExplanation(e, ride.id)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#64748B',
+                        cursor: 'pointer',
+                        padding: '4px',
+                        display: 'flex',
+                        alignItems: 'center'
+                      }}
+                      title="Inspect match calculation breakdown"
+                    >
+                      <Info size={15} />
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#2563EB', fontSize: '0.84rem', fontWeight: '800' }}>
+                    <span>Select</span>
+                    <ChevronRight size={16} />
+                  </div>
                 </div>
 
-                {/* Primary CTA: Request Ride | Secondary CTA: View Details */}
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button
-                    className="rm-btn rm-btn-secondary"
-                    onClick={() => handleViewDetails(ride)}
-                    style={{ flex: 1, height: 42, fontSize: '0.84rem', fontWeight: '700' }}
+                {/* Explainable AI Match Factor Drawer (Section 4 & 31) */}
+                {isExpanded && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      padding: '10px 12px',
+                      background: '#F0FDF4',
+                      borderRadius: 12,
+                      border: '1px solid #BBF7D0',
+                      fontSize: '0.74rem',
+                      color: '#166534',
+                      lineHeight: 1.45
+                    }}
                   >
-                    View Details
-                  </button>
-
-                  <button
-                    className="rm-btn rm-btn-primary"
-                    onClick={() => handleRequestRide(ride)}
-                    style={{ flex: 1.4, height: 42, fontSize: '0.88rem', fontWeight: '800' }}
-                  >
-                    <span>Request Ride</span>
-                    <ArrowRight size={16} />
-                  </button>
-                </div>
+                    <div style={{ fontWeight: '800', marginBottom: 4, color: '#14532D' }}>
+                      Why this match was recommended:
+                    </div>
+                    <div style={{ marginBottom: 6 }}>
+                      {ride.explanation || `${ride.matchScore}% weighted compatibility score.`}
+                    </div>
+                    {sub.routeMatchPercent && (
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: '0.70rem', color: '#15803D', fontWeight: '700' }}>
+                        <span>Corridor: {sub.routeMatchPercent}%</span>
+                        <span>•</span>
+                        <span>Timing: {sub.timeMatchPercent}%</span>
+                        <span>•</span>
+                        <span>Detour: {ride.detourKm || 0.4} km</span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       </div>
-
-      {/* 5-Tab Universal Bottom Navigation */}
-      <AndroidBottomNav />
     </div>
   );
 };
-

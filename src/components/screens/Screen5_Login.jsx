@@ -16,14 +16,35 @@ export const Screen5_Login = () => {
 
   // Remembered session identifier
   const [identifier, setIdentifier] = useState(() => {
-    return localStorage.getItem('ridemesh_remembered_email') || 'rehan@ridemesh.ai';
+    return localStorage.getItem('ridemesh_remembered_email') || 'passenger@ridemesh.demo';
   });
-  const [password, setPassword] = useState('password123');
+  const [password, setPassword] = useState('RideMesh@123');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  const { loginWithDemo } = useRideMesh();
+
+  const handleDemoQuickLogin = async (type) => {
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      if (type === 'passenger') {
+        setIdentifier('passenger@ridemesh.demo');
+        setPassword('RideMesh@123');
+      } else {
+        setIdentifier('driver@ridemesh.demo');
+        setPassword('RideMesh@123');
+      }
+      await loginWithDemo(type);
+    } catch {
+      setErrorMsg('Failed to log in with demo account.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleLogin = async (e) => {
     if (e) e.preventDefault();
@@ -51,8 +72,15 @@ export const Screen5_Login = () => {
       const res = await authService.login(identifier.trim(), password);
       if (res.success) {
         localStorage.setItem('ridemesh_onboarded', 'true');
-        // Route to home based on role
-        goToScreen(role === 'driver' ? 22 : 8);
+        // Route to home based on stored role
+        const userRole = res.profile?.role || localStorage.getItem('ridemesh_role') || role;
+        if (userRole === 'driver') {
+          goToScreen(22);
+        } else if (userRole === 'passenger') {
+          goToScreen(8);
+        } else {
+          goToScreen(7); // Choose role if not set
+        }
       } else {
         setErrorMsg(res.error || 'Invalid credentials. Please verify and try again.');
       }
@@ -134,7 +162,7 @@ export const Screen5_Login = () => {
         </div>
 
         {/* Welcome Back Header */}
-        <div style={{ textAlign: 'center', marginBottom: 24 }}>
+        <div style={{ textAlign: 'center', marginBottom: 18 }}>
           <h2
             style={{
               fontFamily: 'var(--rm-font-display)',
@@ -156,6 +184,66 @@ export const Screen5_Login = () => {
           >
             Glad to see you again.
           </p>
+        </div>
+
+        {/* Development & Demo Accounts Card (Section 4) */}
+        <div
+          style={{
+            background: '#F8FAFC',
+            border: '1.5px solid #E2E8F0',
+            borderRadius: 16,
+            padding: '12px 14px',
+            marginBottom: 20
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <span style={{ fontSize: '0.74rem', fontWeight: '800', color: '#0F2E5C', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Demo Accounts
+            </span>
+            <span style={{ fontSize: '0.70rem', color: '#64748B', fontWeight: '600' }}>
+              Pass: RideMesh@123
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => handleDemoQuickLogin('passenger')}
+              style={{
+                padding: '8px 10px',
+                borderRadius: 12,
+                background: '#EFF6FF',
+                border: '1.5px solid #BFDBFE',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                cursor: 'pointer',
+                textAlign: 'left'
+              }}
+            >
+              <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#1D4ED8' }}>👤 Passenger Demo</span>
+              <span style={{ fontSize: '0.67rem', color: '#475569', marginTop: 2 }}>passenger@ridemesh.demo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDemoQuickLogin('driver')}
+              style={{
+                padding: '8px 10px',
+                borderRadius: 12,
+                background: '#F0FDF4',
+                border: '1.5px solid #BBF7D0',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                cursor: 'pointer',
+                textAlign: 'left'
+              }}
+            >
+              <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#15803D' }}>🚗 Driver Demo</span>
+              <span style={{ fontSize: '0.67rem', color: '#475569', marginTop: 2 }}>driver@ridemesh.demo</span>
+            </button>
+          </div>
         </div>
 
         {/* Alert Feedback Messages */}
@@ -332,7 +420,7 @@ export const Screen5_Login = () => {
             </button>
           </div>
 
-          {/* Green Pill Login Button */}
+          {/* Royal Blue Pill Login Button */}
           <button
             type="submit"
             disabled={loading}
@@ -340,12 +428,12 @@ export const Screen5_Login = () => {
               width: '100%',
               height: 52,
               borderRadius: 26,
-              background: loading ? '#94A3B8' : 'linear-gradient(135deg, #059669 0%, #10B981 100%)',
+              background: loading ? '#94A3B8' : 'linear-gradient(135deg, #1D4ED8 0%, #2563EB 100%)',
               border: 'none',
               color: '#FFFFFF',
               fontSize: '1.02rem',
-              fontWeight: '700',
-              boxShadow: '0 10px 22px rgba(5, 150, 105, 0.35)',
+              fontWeight: '800',
+              boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)',
               cursor: loading ? 'not-allowed' : 'pointer',
               marginTop: 4,
               transition: 'opacity 0.2s ease'

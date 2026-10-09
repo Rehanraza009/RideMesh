@@ -46,6 +46,25 @@ export const authService = {
 
   // Log in with email and password
   async login(email, password) {
+    const cleanEmail = (email || '').trim().toLowerCase();
+
+    // Check for development/demo accounts
+    if (cleanEmail === 'passenger@ridemesh.demo') {
+      if (password === 'RideMesh@123') {
+        return this.loginWithDemoAccount('passenger');
+      } else {
+        return { success: false, error: 'Incorrect password. Demo password is RideMesh@123' };
+      }
+    }
+
+    if (cleanEmail === 'driver@ridemesh.demo') {
+      if (password === 'RideMesh@123') {
+        return this.loginWithDemoAccount('driver');
+      } else {
+        return { success: false, error: 'Incorrect password. Demo password is RideMesh@123' };
+      }
+    }
+
     try {
       const user = await firebaseSignIn(email, password);
       // Ensure profile exists
@@ -156,6 +175,8 @@ export const authService = {
     };
 
     localStorage.setItem('ridemesh_user_session', JSON.stringify({ user: mockUser, profile: mockProfile }));
+    localStorage.setItem('ridemesh_role', account.role);
+    localStorage.setItem('ridemesh_active_mode', account.defaultMode);
     return { success: true, user: mockUser, profile: mockProfile };
   },
 
@@ -185,13 +206,14 @@ export const authService = {
 export const DEMO_ACCOUNTS = [
   {
     id: 'passenger',
-    email: 'rehan.demo@gmail.com',
+    email: 'passenger@ridemesh.demo',
+    password: 'RideMesh@123',
     name: 'Mohd Rehan',
     phone: '+91 98765 43210',
     role: 'passenger',
     defaultMode: 'passenger',
     roleLabel: 'Passenger Demo',
-    desc: 'Find and join rides daily',
+    desc: 'Find and book rides',
     avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
     rating: 4.9,
     totalRides: 28,
@@ -199,30 +221,18 @@ export const DEMO_ACCOUNTS = [
   },
   {
     id: 'driver',
-    email: 'driver.demo@gmail.com',
+    email: 'driver@ridemesh.demo',
+    password: 'RideMesh@123',
     name: 'Rahul Sharma',
     phone: '+91 98111 22334',
     role: 'driver',
     defaultMode: 'driver',
     roleLabel: 'Driver Demo',
-    desc: 'Offer seats and share fuel costs',
+    desc: 'Offer rides and earn',
     avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
     rating: 4.8,
     totalRides: 142,
-    vehicle: 'Hyundai Creta (UP16AB****)'
-  },
-  {
-    id: 'both',
-    email: 'both.demo@gmail.com',
-    name: 'Sameer Khan',
-    phone: '+91 99222 33445',
-    role: 'both',
-    defaultMode: 'passenger',
-    roleLabel: 'Dual Role Demo',
-    desc: 'Ride and drive flexibly (Switch anytime)',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-    rating: 4.9,
-    totalRides: 64,
-    vehicle: 'Tata Nexon EV (UP16CD****)'
+    vehicle: 'Hyundai i20 (UP16AB1234)'
   }
 ];
+

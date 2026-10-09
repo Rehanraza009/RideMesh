@@ -15,29 +15,22 @@ import { CheckCircle2, ArrowRight } from 'lucide-react';
 
 export const Screen7_ChooseRole = () => {
   const { goToScreen, role, setRole, setActiveMode } = useRideMesh();
-  const [selected, setSelected] = useState(role || 'passenger');
+  const [selected, setSelected] = useState(role === 'driver' ? 'driver' : 'passenger');
 
   const roleOptions = [
     {
       id: 'passenger',
       title: 'Passenger',
-      emoji: '🚗',
-      desc: 'Find and join rides with verified commuters heading your way.',
-      badge: 'Most Popular'
+      emoji: '👤',
+      desc: 'Find and book rides with verified commuters heading your way.',
+      badge: 'I want to ride'
     },
     {
       id: 'driver',
-      title: 'Driver',
-      emoji: '🛺',
-      desc: 'Offer rides, share your empty seats and split daily fuel costs.',
-      badge: 'Earn Daily'
-    },
-    {
-      id: 'both',
-      title: 'Both',
-      emoji: '🔄',
-      desc: 'Ride and drive flexibly. Switch modes anytime from your dashboard.',
-      badge: 'Full Flexibility'
+      title: 'Rider / Driver',
+      emoji: '🚗',
+      desc: 'Offer rides, share your empty seats and split daily travel costs.',
+      badge: 'Offer rides & earn'
     }
   ];
 
@@ -50,7 +43,7 @@ export const Screen7_ChooseRole = () => {
     localStorage.setItem('ridemesh_onboarded', 'true');
 
     if (selected === 'driver') {
-      goToScreen(22); // Driver Home
+      goToScreen(22); // Driver Dashboard
     } else {
       goToScreen(8); // Passenger Home
     }
@@ -76,14 +69,14 @@ export const Screen7_ChooseRole = () => {
           <h2
             style={{
               fontFamily: 'var(--rm-font-display)',
-              fontSize: '1.75rem',
+              fontSize: '1.65rem',
               fontWeight: '800',
               color: '#0F172A',
               marginBottom: 6,
               letterSpacing: '-0.02em'
             }}
           >
-            How will you use RideMesh?
+            Who are you using RideMesh as?
           </h2>
           <p
             style={{
@@ -93,11 +86,11 @@ export const Screen7_ChooseRole = () => {
               marginBottom: 24
             }}
           >
-            Select your initial preference. You can easily switch between modes anytime.
+            Choose your account role. Your experience will be tailored specifically for you.
           </p>
 
-          {/* 3 Large Role Selection Cards */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* 2 Dedicated Role Selection Cards */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {roleOptions.map(r => {
               const isSelected = selected === r.id;
               return (
@@ -105,15 +98,15 @@ export const Screen7_ChooseRole = () => {
                   key={r.id}
                   onClick={() => setSelected(r.id)}
                   style={{
-                    padding: '18px 18px',
+                    padding: '20px',
                     borderRadius: 22,
-                    background: isSelected ? '#F0FDF4' : '#F8FAFC',
-                    border: `2px solid ${isSelected ? '#059669' : '#E2E8F0'}`,
+                    background: isSelected ? '#EFF6FF' : '#F8FAFC',
+                    border: `2px solid ${isSelected ? '#2563EB' : '#E2E8F0'}`,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    boxShadow: isSelected ? '0 8px 24px rgba(5, 150, 105, 0.18)' : '0 2px 6px rgba(0,0,0,0.03)',
+                    boxShadow: isSelected ? '0 8px 24px rgba(37, 99, 235, 0.16)' : '0 2px 6px rgba(0,0,0,0.03)',
                     transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
                   }}
                 >
@@ -123,8 +116,8 @@ export const Screen7_ChooseRole = () => {
                         width: 54,
                         height: 54,
                         borderRadius: 18,
-                        background: isSelected ? '#FFFFFF' : '#FFFFFF',
-                        border: `1.5px solid ${isSelected ? '#A7F3D0' : '#E2E8F0'}`,
+                        background: '#FFFFFF',
+                        border: `1.5px solid ${isSelected ? '#BFDBFE' : '#E2E8F0'}`,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -142,7 +135,7 @@ export const Screen7_ChooseRole = () => {
                           style={{
                             fontSize: '1.15rem',
                             fontWeight: '800',
-                            color: isSelected ? '#064E3B' : '#0F172A',
+                            color: isSelected ? '#1E40AF' : '#0F172A',
                             margin: 0
                           }}
                         >
@@ -152,8 +145,8 @@ export const Screen7_ChooseRole = () => {
                           style={{
                             fontSize: '0.66rem',
                             fontWeight: '700',
-                            background: isSelected ? '#D1FAE5' : '#E2E8F0',
-                            color: isSelected ? '#059669' : '#475569',
+                            background: isSelected ? '#DBEAFE' : '#E2E8F0',
+                            color: isSelected ? '#1D4ED8' : '#475569',
                             padding: '2px 8px',
                             borderRadius: 10
                           }}
@@ -181,8 +174,8 @@ export const Screen7_ChooseRole = () => {
                       width: 24,
                       height: 24,
                       borderRadius: '50%',
-                      border: `2px solid ${isSelected ? '#059669' : '#CBD5E1'}`,
-                      background: isSelected ? '#059669' : '#FFFFFF',
+                      border: `2px solid ${isSelected ? '#2563EB' : '#CBD5E1'}`,
+                      background: isSelected ? '#2563EB' : '#FFFFFF',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -210,7 +203,7 @@ export const Screen7_ChooseRole = () => {
             fontSize: '1.02rem',
             fontWeight: '700',
             borderRadius: 26,
-            boxShadow: '0 10px 22px rgba(5, 150, 105, 0.35)'
+            boxShadow: '0 10px 22px rgba(37, 99, 235, 0.35)'
           }}
         >
           <span>Continue</span>

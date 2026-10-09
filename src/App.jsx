@@ -34,6 +34,7 @@ import { Screen24_AIInsights } from './components/screens/Screen24_AIInsights';
 import { Screen25_SustainabilityDashboard } from './components/screens/Screen25_SustainabilityDashboard';
 import { Screen26_Profile } from './components/screens/Screen26_Profile';
 import { Screen27_Settings } from './components/screens/Screen27_Settings';
+import { Screen30_Payment } from './components/screens/Screen30_Payment';
 
 // Overlays & Sheets
 import { NotificationCenter } from './components/common/NotificationCenter';
@@ -70,7 +71,8 @@ const SCREEN_COMPONENTS = {
   24: Screen24_AIInsights,
   25: Screen25_SustainabilityDashboard,
   26: Screen26_Profile,
-  27: Screen27_Settings
+  27: Screen27_Settings,
+  30: Screen30_Payment
 };
 
 const MobileAppViewport = () => {

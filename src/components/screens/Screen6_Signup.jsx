@@ -396,7 +396,7 @@ export const Screen6_Signup = () => {
             </span>
           </div>
 
-          {/* Green Pill Create Account Button */}
+          {/* Royal Blue Pill Create Account Button */}
           <button
             type="submit"
             disabled={loading}
@@ -404,12 +404,12 @@ export const Screen6_Signup = () => {
               width: '100%',
               height: 52,
               borderRadius: 26,
-              background: loading ? '#94A3B8' : 'linear-gradient(135deg, #059669 0%, #10B981 100%)',
+              background: loading ? '#94A3B8' : 'linear-gradient(135deg, #1D4ED8 0%, #2563EB 100%)',
               border: 'none',
               color: '#FFFFFF',
               fontSize: '1.02rem',
-              fontWeight: '700',
-              boxShadow: '0 10px 22px rgba(5, 150, 105, 0.35)',
+              fontWeight: '800',
+              boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)',
               cursor: loading ? 'not-allowed' : 'pointer',
               marginTop: 4,
               transition: 'opacity 0.2s ease'

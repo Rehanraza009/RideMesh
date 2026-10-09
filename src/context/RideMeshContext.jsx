@@ -11,6 +11,9 @@ import { chatService } from '../services/chatService';
 import { aiService } from '../services/aiService';
 import { sustainabilityService } from '../services/sustainabilityService';
 import { earningsService } from '../services/earningsService';
+import { runRideMatching } from '../services/matchingEngine';
+import { optimizePickupPoints } from '../services/pickupOptimizer';
+import { RIDE_STATES, validateStateTransition } from '../services/rideLifecycle';
 
 const RideMeshContext = createContext(null);
 
@@ -190,22 +193,32 @@ export const RideMeshProvider = ({ children }) => {
     }
   }, []);
 
-  // Logout action
+  // Logout action (Clears all role-specific session and active ride states)
   const logout = useCallback(async () => {
-    await authService.logout();
+    try {
+      await authService.logout();
+    } catch {}
     localStorage.removeItem('ridemesh_user_session');
+    localStorage.removeItem('ridemesh_role');
+    localStorage.removeItem('ridemesh_active_mode');
     setUser(null);
+    setHasActiveRide(false);
+    setConfirmedRide(null);
+    setSelectedDriver(null);
+    setActiveRide(null);
+    setMatchedRides([]);
     setCurrentScreen(5); // Return to Login
     setHistory([5]);
   }, []);
 
-  // Search Parameters
+  // Search Parameters (aligned with reference poster)
   const [searchParams, setSearchParams] = useState({
-    from: 'Pari Chowk, Greater Noida',
-    to: 'Noida Sector 62 (Electronic City)',
-    date: 'Today',
-    time: '09:00 AM',
-    passengers: 1
+    from: 'Galgotias University',
+    to: 'Noida Sector 62',
+    date: 'Mon, 13 Oct 2026',
+    time: '08:30 AM',
+    passengers: 1,
+    preference: 'cheapest'
   });
 
   const recentPlaces = [
@@ -222,8 +235,8 @@ export const RideMeshProvider = ({ children }) => {
 
   // Filter settings
   const [filters, setFilters] = useState({
-    maxDetour: 5,
-    maxWalking: 1,
+    maxDetour: 4.5,
+    maxWalking: 1.0,
     timePreference: 30,
     acRequired: true,
     musicAllowed: true,
@@ -231,17 +244,57 @@ export const RideMeshProvider = ({ children }) => {
     femaleDriverPreferred: false
   });
 
-  // AI Matched Rides
+  // AI Matched Rides (Computed explicitly upon user search request)
   const [matchedRides, setMatchedRides] = useState([]);
+  const [matchingMetadata, setMatchingMetadata] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
+  const [selectedDriver, setSelectedDriver] = useState(null);
+
+  // Dynamic Pickup Point State
+  const [selectedPickup, setSelectedPickup] = useState({
+    name: 'Pari Chowk Metro (Gate 1)',
+    passengerWalk: '350 m',
+    driverDetour: '0.2 km',
+    timeSaved: '5 min',
+    matchScore: 95
+  });
+
+  const [pickupOptions, setPickupOptions] = useState(() => optimizePickupPoints('Galgotias University'));
 
   const performRideSearch = useCallback(async (params = searchParams) => {
     setIsSearching(true);
     try {
-      const results = await aiService.findRideMatches(params, filters);
-      setMatchedRides(results);
-      if (results.length > 0) {
-        setSelectedDriver(results[0]);
+      const availableDrivers = await rideService.searchAvailableRides(params?.from, params?.to);
+
+      const matchOutput = await runRideMatching(params, availableDrivers, {
+        filterPolicy: params?.preference || 'best',
+        config: filters
+      });
+
+      setMatchedRides(matchOutput.feasibleMatches);
+      setMatchingMetadata({
+        computationTimeMs: matchOutput.computationTimeMs,
+        totalEvaluated: matchOutput.totalEvaluated,
+        rejectedCount: matchOutput.rejectedCandidates.length,
+        algorithmVersion: matchOutput.algorithmVersion
+      });
+
+      if (matchOutput.feasibleMatches.length > 0) {
+        setSelectedDriver(matchOutput.feasibleMatches[0]);
+      }
+
+      // Re-evaluate dynamic pickup options based on origin
+      const dynamicPickups = optimizePickupPoints(params?.from || 'Galgotias University');
+      setPickupOptions(dynamicPickups);
+      if (dynamicPickups.length > 0) {
+        const top = dynamicPickups[0];
+        setSelectedPickup({
+          name: top.name,
+          passengerWalk: `${top.walkMeters} m`,
+          driverDetour: `${top.detourKm} km`,
+          timeSaved: `${top.driverTimeSavedMin} min`,
+          matchScore: top.utilityScore
+        });
       }
     } catch (err) {
       console.warn('[RideMesh] Search error:', err);
@@ -250,12 +303,8 @@ export const RideMeshProvider = ({ children }) => {
     }
   }, [searchParams, filters]);
 
-  // Initial populate of AI matches
-  useEffect(() => {
-    performRideSearch();
-  }, [performRideSearch]);
-
-  const [selectedDriver, setSelectedDriver] = useState(null);
+  // Section 7 Requirement: App opens in an IDLE state.
+  // NO automatic search on mount. Search only runs when user clicks "Search Rides".
 
   // Progressive AI Match Finder Trigger
   const triggerAIFindRides = useCallback(async (customParams) => {
@@ -263,50 +312,64 @@ export const RideMeshProvider = ({ children }) => {
     setIsAILoading(true);
     setAiLoadingStep(1); // 1: Finding your best matches...
 
-    await new Promise(r => setTimeout(r, 450));
+    await new Promise(r => setTimeout(r, 350));
     setAiLoadingStep(2); // 2: Checking route compatibility...
 
-    await new Promise(r => setTimeout(r, 450));
+    await new Promise(r => setTimeout(r, 350));
     setAiLoadingStep(3); // 3: Optimizing pickup points...
 
-    await new Promise(r => setTimeout(r, 450));
+    await new Promise(r => setTimeout(r, 350));
     setAiLoadingStep(4); // 4: Calculating the best ride...
 
-    await new Promise(r => setTimeout(r, 400));
+    await new Promise(r => setTimeout(r, 300));
     setIsAILoading(false);
-    performRideSearch(customParams || searchParams);
+    await performRideSearch(customParams || searchParams);
     setCurrentScreen(10); // Navigate to AI Matches Screen
     setHistory(prev => [...prev, 10]);
   }, [performRideSearch, searchParams]);
 
-  // Dynamic Pickup Point State
-  const [selectedPickup, setSelectedPickup] = useState({
-    name: 'Pari Chowk Metro',
-    passengerWalk: '600 m',
-    driverDetour: '0.3 km',
-    timeSaved: '6 min',
-    matchScore: 94
-  });
+  // Active Ride & Live GPS State (Initialized to null - only populated upon explicit booking)
+  const [activeRide, setActiveRide] = useState(null);
 
-  const [pickupOptions] = useState(() => aiService.optimizePickup());
+  // Transition ride state through validated state machine
+  const transitionRideState = useCallback((targetState, actorRole = activeMode) => {
+    const currentState = activeRide?.status || RIDE_STATES.DRAFT;
+    const check = validateStateTransition(currentState, targetState, actorRole);
 
-  // Active Ride & Live GPS State
-  const [activeRide, setActiveRide] = useState({
-    id: 'RM-26491',
-    status: RIDE_STATUS.IN_PROGRESS,
-    driver: null,
-    etaMins: 12,
-    distanceKm: 4.8,
-    isDeviated: false,
-    progress: 35
-  });
+    if (!check.allowed) {
+      console.warn(`[RideMesh FSM Guard] Denied transition: ${check.reason}`);
+      return { success: false, reason: check.reason };
+    }
 
-  // Nearby Available Drivers on Map (Simulation)
+    setActiveRide(prev => {
+      if (!prev) {
+        return {
+          id: `RM-${Date.now().toString(36).toUpperCase()}`,
+          status: targetState,
+          driver: selectedDriver,
+          pickup: selectedPickup,
+          etaMins: selectedDriver?.etaMins || 10,
+          distanceKm: 18.4,
+          isDeviated: false,
+          progress: 0
+        };
+      }
+      return {
+        ...prev,
+        status: targetState,
+        lastTrigger: check.trigger,
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    return { success: true, trigger: check.trigger };
+  }, [activeRide, activeMode, selectedDriver, selectedPickup]);
+
+  // Nearby Available Drivers on Map (Explicitly labelled test/demo fleet)
   const [nearbyDrivers] = useState([
-    { id: 'd1', name: 'Rahul Sharma', rating: 4.8, vehicle: 'Hyundai Creta', eta: '3 min', x: 210, y: 240, seats: 3 },
-    { id: 'd2', name: 'Priya Mehta', rating: 4.9, vehicle: 'Tata Nexon EV', eta: '5 min', x: 160, y: 310, seats: 2 },
-    { id: 'd3', name: 'Aakash Verma', rating: 4.7, vehicle: 'Maruti Brezza', eta: '6 min', x: 260, y: 190, seats: 3 },
-    { id: 'd4', name: 'Sameer Khan', rating: 4.9, vehicle: 'Kia Seltos', eta: '8 min', x: 300, y: 350, seats: 1 }
+    { id: 'd1', name: 'Rahul Sharma', rating: 4.8, vehicle: 'Hyundai i20', eta: '3 min', x: 210, y: 240, seats: 3, isSimulated: true },
+    { id: 'd2', name: 'Priya Mehta', rating: 4.6, vehicle: 'Tata Nexon EV', eta: '5 min', x: 160, y: 310, seats: 2, isSimulated: true },
+    { id: 'd3', name: 'Amit Verma', rating: 4.9, vehicle: 'Honda City', eta: '6 min', x: 260, y: 190, seats: 1, isSimulated: true }
   ]);
 
   // Nearby Passenger Pickup Requests (for Driver Mode)
@@ -519,6 +582,7 @@ export const RideMeshProvider = ({ children }) => {
         filters,
         setFilters,
         matchedRides,
+        matchingMetadata,
         isSearching,
         performRideSearch,
         selectedDriver: selectedDriver || matchedRides[0],
@@ -528,6 +592,8 @@ export const RideMeshProvider = ({ children }) => {
         pickupOptions,
         activeRide,
         setActiveRide,
+        transitionRideState,
+        RIDE_STATES,
         nearbyDrivers,
         nearbyPassengerRequests,
         deviceLocation,

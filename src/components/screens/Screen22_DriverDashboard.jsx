@@ -1,20 +1,17 @@
 // ==============================================================================
-// SCREEN 22: DRIVER HOME (MAP-FIRST DRIVER DASHBOARD)
-// Meets Section 14 & 24 requirements:
-// - Map-first layout + Header: Good morning, [Name] 👋
-// - Mode switcher pill (for Both accounts: Driver Mode ↔ Passenger Mode)
-// - Map: Current driver location, Driver route, Nearby potential passengers (GoogleMapView)
-// - Bottom sheet logic:
-//   * If confirmed ride exists:
-//     "Your next ride", Greater Noida → Delhi, 09:00 AM, 3/4 seats, ₹420
-//     Primary CTA: "Start Ride"
-//     Tapping "Start Ride" opens confirmation dialog: "Start this ride? [Cancel] [Start Ride]"
-//     Only after Confirm does it begin active tracking (Screen 15).
-//   * If NO ride exists:
-//     Show "No active ride", Button: "+ Create a Ride" (navigates to Screen 23).
-//     DO NOT show "Start Ride" when there is no active ride.
-// - AI passenger matches strip (Screen 14)
-// - Universal 5-Tab Driver Navigation
+// SCREEN 22: DRIVER DASHBOARD (DRIVER FLOW - SCREEN 7 IN REFERENCE POSTER)
+// Exactly matches reference poster:
+// Header: Driver photo + "Hello, Rahul" + Online toggle switch
+// Banner: "Go Online to receive ride requests" + "Go Online" [Green toggle ON]
+// Stats Row:
+//   Card 1: 12 Rides Completed
+//   Card 2: ₹1,250 Total Earnings
+// Menu List:
+//   - My Rides: View upcoming & past
+//   - Earnings: View your earnings
+//   - Profile: Manage your profile
+// Quick Actions: "Create Ride" & "View Requests"
+// Bottom Navigation: Home | Rides | Earnings | Profile
 // ==============================================================================
 import React, { useState } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
@@ -23,44 +20,36 @@ import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { GoogleMapView } from '../common/GoogleMapView';
 import {
   Bell,
-  Navigation,
-  Users,
-  Sparkles,
-  ArrowRight,
+  Calendar,
+  Wallet,
+  User,
   PlusCircle,
   Repeat,
-  ShieldCheck,
-  MapPin,
-  Clock,
+  ChevronRight,
   Car,
-  AlertCircle,
-  Play
+  TrendingUp,
+  Sparkles,
+  Users,
+  Navigation,
+  CheckCircle2,
+  Inbox
 } from 'lucide-react';
 
 export const Screen22_DriverDashboard = () => {
   const {
-    driverData,
     user,
     role,
-    activeMode,
     toggleActiveMode,
     goToScreen,
     setIsNotificationOpen,
     hasActiveRide,
-    setHasActiveRide,
-    confirmedRide,
-    deviceLocation
+    confirmedRide
   } = useRideMesh();
 
-  const [showStartConfirm, setShowStartConfirm] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
 
   const driverName = user?.name ? (user.name.split(' ')[1] || user.name.split(' ')[0]) : 'Rahul';
   const displayAvatar = user?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150';
-
-  const handleStartRideConfirmed = () => {
-    setShowStartConfirm(false);
-    goToScreen(15); // Screen 15: Active Tracking
-  };
 
   return (
     <div
@@ -69,378 +58,449 @@ export const Screen22_DriverDashboard = () => {
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        background: 'var(--rm-bg)',
+        background: '#F8FAFC',
         position: 'relative',
         overflow: 'hidden'
       }}
     >
       <AndroidStatusBar />
 
-      {/* Floating Top Header Over Map */}
+      {/* Top Header Bar matching Reference Poster */}
       <div
         style={{
-          position: 'absolute',
-          top: 38,
-          left: 16,
-          right: 16,
-          zIndex: 30,
+          padding: '12px 20px',
+          background: '#FFFFFF',
+          borderBottom: '1px solid #E2E8F0',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          background: 'rgba(255, 255, 255, 0.94)',
-          backdropFilter: 'blur(10px)',
-          borderRadius: 20,
-          padding: '10px 14px',
-          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.08)',
-          border: '1px solid rgba(255, 255, 255, 0.8)'
+          flexShrink: 0,
+          zIndex: 30
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        {/* Driver Photo & Greeting */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button
             onClick={() => goToScreen(26)}
             style={{
-              width: 40,
-              height: 40,
-              borderRadius: 14,
-              border: '2px solid #059669',
+              width: 44,
+              height: 44,
+              borderRadius: 16,
+              border: '2px solid #2563EB',
               padding: 0,
               overflow: 'hidden',
               cursor: 'pointer',
               background: 'none'
             }}
-            aria-label="Driver Profile"
+            aria-label="Profile"
           >
             <img
               src={displayAvatar}
-              alt="Driver"
+              alt={driverName}
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
           </button>
 
           <div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--rm-text-muted)', fontWeight: '700', letterSpacing: '0.04em' }}>
-              DRIVER MODE
-            </div>
-            <div style={{ fontSize: '0.96rem', fontWeight: '800', color: 'var(--rm-text-primary)' }}>
-              Good morning, {driverName} 👋
-            </div>
+            <h2
+              style={{
+                fontFamily: 'var(--rm-font-display)',
+                fontSize: '1.18rem',
+                fontWeight: '900',
+                color: '#0F172A',
+                margin: 0,
+                lineHeight: 1.1
+              }}
+            >
+              Hello, {driverName}
+            </h2>
+            <span style={{ fontSize: '0.72rem', color: isOnline ? '#16A34A' : '#64748B', fontWeight: '700' }}>
+              {isOnline ? '● Active & Ready to Drive' : '○ Offline'}
+            </span>
           </div>
         </div>
 
+        {/* Right Actions: Notifications ONLY (No Passenger Mode Switch) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {/* Mode Switcher Pill if User has 'Both' Role (Section 13 & 36) */}
-          {role === 'both' && (
-            <button
-              onClick={toggleActiveMode}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-                background: '#ECFDF5',
-                border: '1px solid #A7F3D0',
-                borderRadius: 20,
-                padding: '6px 12px',
-                color: '#059669',
-                fontSize: '0.74rem',
-                fontWeight: '700',
-                cursor: 'pointer'
-              }}
-              title="Switch to Passenger Mode"
-            >
-              <Repeat size={13} />
-              <span>Driver</span>
-            </button>
-          )}
-
-          {/* Notification Bell */}
           <button
             onClick={() => setIsNotificationOpen(true)}
             style={{
               width: 38,
               height: 38,
               borderRadius: 12,
-              background: 'var(--rm-surface)',
-              border: '1px solid var(--rm-border)',
+              background: '#F8FAFC',
+              border: '1.5px solid #E2E8F0',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'var(--rm-text-secondary)',
+              color: '#1E293B',
               cursor: 'pointer',
               position: 'relative'
             }}
             aria-label="Notifications"
           >
-            <Bell size={17} />
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#059669', position: 'absolute', top: 9, right: 9 }} />
+            <Bell size={18} />
+            <div style={{ width: 7, height: 7, borderRadius: '50%', background: '#2563EB', position: 'absolute', top: 8, right: 8 }} />
           </button>
         </div>
       </div>
 
-      {/* Dominant Interactive Google Map Area */}
-      <div style={{ flex: 1, width: '100%', position: 'relative' }}>
-        <GoogleMapView
-          mode="home-driver"
-          center={deviceLocation?.latitude ? { lat: deviceLocation.latitude, lng: deviceLocation.longitude } : undefined}
-          height="100%"
-        />
-
-        {/* Floating Quick Action: Offer / Create Ride */}
-        <button
-          onClick={() => goToScreen(23)}
+      {/* Main Scrollable Content */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px 20px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {/* Go Online Banner Card (Exact match to reference poster Screen 7) */}
+        <div
           style={{
-            position: 'absolute',
-            top: 104,
-            right: 16,
-            zIndex: 20,
             background: '#FFFFFF',
-            border: '1.5px solid #10B981',
-            borderRadius: 24,
-            padding: '8px 14px',
+            borderRadius: 20,
+            border: '1.5px solid #E2E8F0',
+            padding: '16px 18px',
+            boxShadow: '0 4px 14px rgba(15, 23, 42, 0.04)',
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
-            color: '#059669',
-            fontSize: '0.78rem',
-            fontWeight: '800',
-            boxShadow: '0 4px 14px rgba(0,0,0,0.1)',
-            cursor: 'pointer'
+            justifyContent: 'space-between'
           }}
         >
-          <PlusCircle size={16} />
-          <span>+ Create Ride</span>
-        </button>
-      </div>
-
-      {/* Driver Bottom Sheet (Section 14) */}
-      <div
-        style={{
-          background: 'var(--rm-surface)',
-          borderTopLeftRadius: 26,
-          borderTopRightRadius: 26,
-          boxShadow: '0 -8px 24px rgba(0, 0, 0, 0.1)',
-          padding: '16px 20px 14px 20px',
-          zIndex: 25,
-          borderTop: '1px solid var(--rm-border)'
-        }}
-      >
-        {/* Handle */}
-        <div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--rm-border)', margin: '0 auto 12px auto' }} />
-
-        {/* CONDITION: Actual confirmed ride exists vs No active ride */}
-        {hasActiveRide ? (
-          /* STATE A: Confirmed Ride Exists -> Show "Your next ride" & "Start Ride" with confirmation */
-          <div
-            className="rm-card rm-card-highlight"
-            style={{ padding: '16px', marginBottom: 12, border: '1.5px solid #059669' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontSize: '0.74rem', fontWeight: '800', color: '#059669', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Your Next Ride
-              </span>
-              <span style={{ fontSize: '0.8rem', fontWeight: '700', color: 'var(--rm-text-primary)' }}>
-                {confirmedRide?.time || '09:00 AM'}
-              </span>
+          <div>
+            <div style={{ fontSize: '0.96rem', fontWeight: '800', color: '#0F172A' }}>
+              Go Online
             </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '1.05rem', fontWeight: '800', color: 'var(--rm-text-primary)', marginBottom: 10 }}>
-              <Navigation size={17} color="#059669" />
-              <span>{confirmedRide?.from || 'Greater Noida'} → {confirmedRide?.to || 'Delhi'}</span>
+            <div style={{ fontSize: '0.76rem', color: '#64748B', marginTop: 2 }}>
+              Receive carpool ride requests along your route
             </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', color: 'var(--rm-text-secondary)', marginBottom: 14 }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Users size={15} color="#059669" />
-                <strong>{confirmedRide?.seats || '3 / 4 seats filled'}</strong>
-              </span>
-              <span>
-                Contribution: <strong style={{ color: '#059669', fontSize: '1.05rem' }}>₹{confirmedRide?.price || 420}</strong>
-              </span>
-            </div>
-
-            {/* Primary Action Button: Start Ride (opens confirmation modal) */}
-            <button
-              className="rm-btn rm-btn-primary"
-              onClick={() => setShowStartConfirm(true)}
-              style={{ height: 46, fontSize: '0.96rem', fontWeight: '800' }}
-            >
-              <Play size={17} fill="currentColor" />
-              <span>Start Ride</span>
-            </button>
           </div>
-        ) : (
-          /* STATE B: No active ride -> Show "No active ride" & "+ Create a Ride" (Section 14) */
+
+          {/* Green Interactive Toggle Switch */}
           <div
+            onClick={() => setIsOnline(!isOnline)}
             style={{
-              padding: '18px 16px',
-              borderRadius: 18,
-              background: '#F8FAFC',
-              border: '1.5px dashed #CBD5E1',
-              marginBottom: 12,
-              textAlign: 'center'
+              width: 54,
+              height: 30,
+              borderRadius: 15,
+              background: isOnline ? '#10B981' : '#CBD5E1',
+              padding: 3,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: isOnline ? 'flex-end' : 'flex-start',
+              transition: 'all 0.2s ease',
+              flexShrink: 0
             }}
           >
             <div
               style={{
-                width: 44,
-                height: 44,
+                width: 24,
+                height: 24,
                 borderRadius: '50%',
-                background: '#E2E8F0',
-                color: '#64748B',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 8px auto'
+                background: '#FFFFFF',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.2)'
               }}
-            >
-              <Car size={22} />
+            />
+          </div>
+        </div>
+
+        {/* Stats Row (Exact match to reference poster Screen 7: 12 Rides Completed | ₹1,250 Total Earnings) */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          {/* Card 1: 12 Rides Completed */}
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 18,
+              border: '1.5px solid #E2E8F0',
+              padding: '16px',
+              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+              textAlign: 'center'
+            }}
+          >
+            <div style={{ fontSize: '1.9rem', fontWeight: '900', color: '#0F172A', lineHeight: 1 }}>
+              12
+            </div>
+            <div style={{ fontSize: '0.78rem', fontWeight: '700', color: '#64748B', marginTop: 6 }}>
+              Rides Completed
+            </div>
+          </div>
+
+          {/* Card 2: ₹1,250 Total Earnings */}
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 18,
+              border: '1.5px solid #E2E8F0',
+              padding: '16px',
+              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+              textAlign: 'center'
+            }}
+          >
+            <div style={{ fontSize: '1.9rem', fontWeight: '900', color: '#16A34A', lineHeight: 1 }}>
+              ₹1,250
+            </div>
+            <div style={{ fontSize: '0.78rem', fontWeight: '700', color: '#64748B', marginTop: 6 }}>
+              Total Earnings
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Actions Strip: Create Ride & View Requests */}
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button
+            className="rm-btn rm-btn-primary"
+            onClick={() => goToScreen(23)} // Screen 23: Create Ride (Screen 8 in poster)
+            style={{
+              flex: 1,
+              height: 48,
+              borderRadius: 24,
+              fontSize: '0.94rem',
+              fontWeight: '800',
+              gap: 6
+            }}
+          >
+            <PlusCircle size={18} />
+            <span>Create Ride</span>
+          </button>
+
+          <button
+            onClick={() => goToScreen(14)} // Screen 14: Ride Requests (Screen 9 in poster)
+            style={{
+              flex: 1,
+              height: 48,
+              borderRadius: 24,
+              background: '#EFF6FF',
+              border: '1.5px solid #BFDBFE',
+              color: '#2563EB',
+              fontSize: '0.94rem',
+              fontWeight: '800',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              cursor: 'pointer'
+            }}
+          >
+            <Inbox size={18} />
+            <span>Requests (3)</span>
+          </button>
+        </div>
+
+        {/* Confirmed / Active Ride Banner (if driver has confirmed ride) */}
+        {hasActiveRide && (
+          <div
+            style={{
+              background: 'linear-gradient(135deg, #1E3A8A 0%, #2563EB 100%)',
+              borderRadius: 18,
+              padding: '16px',
+              color: '#FFFFFF',
+              boxShadow: '0 8px 24px rgba(37, 99, 235, 0.25)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontSize: '0.74rem', fontWeight: '800', color: '#BFDBFE', textTransform: 'uppercase' }}>
+                Active Ride Scheduled
+              </span>
+              <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#93C5FD' }}>
+                Mon, 13 Oct • 08:30 AM
+              </span>
             </div>
 
-            <h4 style={{ fontSize: '1rem', fontWeight: '800', color: '#0F172A', margin: '0 0 4px 0' }}>
-              No active ride
-            </h4>
-            <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 14px 0' }}>
-              You don't have any scheduled rides right now. Create a ride to connect with commuters.
-            </p>
+            <div style={{ fontSize: '1.02rem', fontWeight: '800', marginBottom: 12 }}>
+              Galgotias University → Noida Sector 62
+            </div>
 
             <div style={{ display: 'flex', gap: 8 }}>
               <button
-                className="rm-btn rm-btn-primary"
-                onClick={() => goToScreen(23)} // Screen 23: Create Ride
-                style={{ flex: 1, height: 42, fontSize: '0.88rem', fontWeight: '800' }}
-              >
-                <PlusCircle size={16} />
-                <span>Create a Ride</span>
-              </button>
-
-              {/* Developer / Demo Quick Option to Simulate a Scheduled Ride */}
-              <button
-                type="button"
-                onClick={() => setHasActiveRide(true)}
+                onClick={() => goToScreen(15)} // Active Ride Navigation
                 style={{
-                  padding: '0 12px',
-                  borderRadius: 12,
-                  background: '#F1F5F9',
-                  border: '1px solid #CBD5E1',
-                  fontSize: '0.72rem',
-                  fontWeight: '700',
-                  color: '#475569',
-                  cursor: 'pointer'
+                  flex: 1,
+                  height: 40,
+                  borderRadius: 20,
+                  background: '#FFFFFF',
+                  color: '#1E3A8A',
+                  border: 'none',
+                  fontSize: '0.86rem',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6
                 }}
-                title="Demo: Load Sample Ride"
               >
-                Sample Ride
+                <Navigation size={16} />
+                <span>Navigate & Complete</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* AI Passenger Match Suggestion Strip */}
+        {/* Live Route Corridor Map Card (Section 14 & 18) */}
         <div
-          onClick={() => goToScreen(14)} // Screen 14: Driver Passenger Matches
           style={{
-            background: 'linear-gradient(135deg, #ECFDF5 0%, #F0FDF4 100%)',
-            border: '1px solid #A7F3D0',
-            borderRadius: 14,
-            padding: '10px 14px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            cursor: 'pointer'
+            height: 135,
+            borderRadius: 18,
+            overflow: 'hidden',
+            border: '1.5px solid #E2E8F0',
+            position: 'relative',
+            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 28, height: 28, borderRadius: 8, background: '#059669', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Sparkles size={15} />
-            </div>
-            <div>
-              <div style={{ fontSize: '0.78rem', fontWeight: '800', color: '#064E3B' }}>
-                AI Commuter Suggestion
+          <GoogleMapView
+            mode="home-driver"
+            height="100%"
+          />
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 8,
+              left: 10,
+              background: 'rgba(255, 255, 255, 0.94)',
+              backdropFilter: 'blur(4px)',
+              padding: '3px 9px',
+              borderRadius: 8,
+              fontSize: '0.68rem',
+              fontWeight: '700',
+              color: '#0F2E5C',
+              border: '1px solid rgba(226, 232, 240, 0.9)'
+            }}
+          >
+            Corridor Route: Galgotias ↔ Noida Sec 62
+          </div>
+        </div>
+
+        {/* Menu Items (Exact match to reference poster Screen 7) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* 1. My Rides */}
+          <div
+            onClick={() => goToScreen(21)} // Screen 21: Ride History / My Rides
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 18,
+              border: '1px solid #E2E8F0',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              boxShadow: '0 2px 6px rgba(15, 23, 42, 0.03)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: '#EFF6FF',
+                  color: '#2563EB',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Car size={20} />
               </div>
-              <div style={{ fontSize: '0.74rem', color: '#047857' }}>
-                5 passengers are travelling near your route.
+
+              <div>
+                <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
+                  My Rides
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#64748B' }}>
+                  View upcoming & past
+                </div>
               </div>
             </div>
+
+            <ChevronRight size={18} color="#94A3B8" />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#059669', fontSize: '0.76rem', fontWeight: '700' }}>
-            <span>View</span>
-            <ArrowRight size={14} />
+          {/* 2. Earnings */}
+          <div
+            onClick={() => goToScreen(25)} // Screen 25: Earnings Dashboard
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 18,
+              border: '1px solid #E2E8F0',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              boxShadow: '0 2px 6px rgba(15, 23, 42, 0.03)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: '#FEF3C7',
+                  color: '#D97706',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Wallet size={20} />
+              </div>
+
+              <div>
+                <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
+                  Earnings
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#64748B' }}>
+                  View your earnings
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight size={18} color="#94A3B8" />
+          </div>
+
+          {/* 3. Profile */}
+          <div
+            onClick={() => goToScreen(26)} // Screen 26: Driver Profile
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 18,
+              border: '1px solid #E2E8F0',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              boxShadow: '0 2px 6px rgba(15, 23, 42, 0.03)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: '#EFF6FF',
+                  color: '#2563EB',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <User size={20} />
+              </div>
+
+              <div>
+                <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
+                  Profile
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#64748B' }}>
+                  Manage your profile
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight size={18} color="#94A3B8" />
           </div>
         </div>
       </div>
 
-      {/* START RIDE CONFIRMATION MODAL (Section 24) */}
-      {showStartConfirm && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.65)',
-            backdropFilter: 'blur(5px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 24,
-            zIndex: 100
-          }}
-          onClick={() => setShowStartConfirm(false)}
-        >
-          <div
-            style={{
-              width: '100%',
-              background: '#FFFFFF',
-              borderRadius: 24,
-              padding: '26px 20px',
-              textAlign: 'center',
-              boxShadow: '0 20px 40px rgba(0, 0, 0, 0.25)'
-            }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: '50%',
-                background: '#ECFDF5',
-                color: '#059669',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 14px auto',
-                border: '2px solid #A7F3D0'
-              }}
-            >
-              <Navigation size={28} />
-            </div>
-
-            <h3 style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0F172A', marginBottom: 6 }}>
-              Start this ride?
-            </h3>
-            <p style={{ fontSize: '0.84rem', color: '#64748B', lineHeight: 1.45, marginBottom: 20 }}>
-              Live GPS tracking and route guidance will begin. Your passengers will be notified that you are en route.
-            </p>
-
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                className="rm-btn rm-btn-secondary"
-                onClick={() => setShowStartConfirm(false)}
-                style={{ flex: 1, height: 46, fontSize: '0.9rem', fontWeight: '700' }}
-              >
-                Cancel
-              </button>
-              <button
-                className="rm-btn rm-btn-primary"
-                onClick={handleStartRideConfirmed}
-                style={{ flex: 1.4, height: 46, fontSize: '0.94rem', fontWeight: '800' }}
-              >
-                Start Ride
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Driver Bottom Navigation */}
+      {/* Driver 4-Tab Bottom Navigation */}
       <AndroidBottomNav />
     </div>
   );

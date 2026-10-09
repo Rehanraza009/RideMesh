@@ -4,15 +4,22 @@
    ========================================================================== */
 
 :root {
-  /* Brand Green Identity */
-  --rm-primary: #059669;
-  --rm-primary-hover: #047857;
-  --rm-primary-active: #065f46;
-  --rm-primary-light: #ecfdf5;
-  --rm-primary-subtle: #d1fae5;
-  --rm-primary-border: #a7f3d0;
-  --rm-primary-glow: rgba(16, 185, 129, 0.25);
+  /* Brand Identity - Blue & Green Harmony (Reference poster) */
+  --rm-primary: #2563eb;
+  --rm-primary-hover: #1d4ed8;
+  --rm-primary-active: #1e40af;
+  --rm-primary-light: #eff6ff;
+  --rm-primary-subtle: #dbeafe;
+  --rm-primary-border: #bfdbfe;
+  --rm-primary-glow: rgba(37, 99, 235, 0.25);
+  --rm-navy: #0f2e5c;
+
+  /* Accent Green */
   --rm-accent-green: #10b981;
+  --rm-green-light: #ecfdf5;
+  --rm-green-badge: #dcfce7;
+  --rm-green-text: #15803d;
+  --rm-green-border: #86efac;
 
   /* Neutrals & Surfaces */
   --rm-bg: #f8fafc;
@@ -38,7 +45,8 @@
   --rm-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
   --rm-shadow-md: 0 4px 14px -2px rgba(15, 23, 42, 0.08);
   --rm-shadow-lg: 0 10px 25px -4px rgba(15, 23, 42, 0.1);
-  --rm-shadow-green: 0 6px 18px -2px rgba(5, 150, 105, 0.3);
+  --rm-shadow-primary: 0 6px 18px -2px rgba(37, 99, 235, 0.35);
+  --rm-shadow-green: 0 6px 18px -2px rgba(16, 185, 129, 0.3);
   --rm-shadow-danger: 0 6px 18px -2px rgba(239, 68, 68, 0.35);
 
   /* Radius Tokens */
@@ -297,11 +305,35 @@ html, body {
 .rm-btn-primary {
   background: var(--rm-primary);
   color: #ffffff;
-  box-shadow: var(--rm-shadow-green);
+  box-shadow: var(--rm-shadow-primary);
 }
 
 .rm-btn-primary:hover {
   background: var(--rm-primary-hover);
+}
+
+.rm-btn-accept {
+  background: #16a34a;
+  color: #ffffff;
+  font-weight: 700;
+  border-radius: var(--rm-radius-md);
+  box-shadow: 0 4px 12px rgba(22, 163, 74, 0.25);
+}
+
+.rm-btn-accept:active {
+  background: #15803d;
+}
+
+.rm-btn-reject {
+  background: transparent;
+  color: #ef4444;
+  border: 1.5px solid #ef4444;
+  font-weight: 700;
+  border-radius: var(--rm-radius-md);
+}
+
+.rm-btn-reject:active {
+  background: #fef2f2;
 }
 
 .rm-btn-secondary {
@@ -312,6 +344,17 @@ html, body {
 
 .rm-btn-secondary:active {
   background: var(--rm-border-subtle);
+}
+
+.rm-btn-outline-primary {
+  background: #ffffff;
+  color: var(--rm-primary);
+  border: 1.5px solid var(--rm-primary);
+  font-weight: 700;
+}
+
+.rm-btn-outline-primary:active {
+  background: var(--rm-primary-light);
 }
 
 .rm-btn-danger {
@@ -366,17 +409,18 @@ html, body {
   border-color: var(--rm-primary-border);
 }
 
+/* Reference Poster Match Badge (Green Pill with Eco Leaf) */
 .rm-match-badge {
-  background: #10b981;
-  color: #ffffff;
-  font-size: 0.76rem;
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 0.74rem;
   font-weight: 700;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: var(--rm-radius-full);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.35);
+  border: 1px solid #86efac;
 }
 
 /* Cards */

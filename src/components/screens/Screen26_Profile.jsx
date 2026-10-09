@@ -1,18 +1,23 @@
 // ==============================================================================
-// SCREEN 26: PROFESSIONAL USER PROFILE
-// Meets Section 15 requirements:
-// Profile Photo + Name + Rating + Verified Badge + Trips Completed +
-// List Sections: Personal Information, Vehicle, Preferences, Saved Places, Payment,
-// Notifications, Privacy & Security, Help & Support, Terms, Logout + 5-Tab Nav
+// SCREEN 26: ROLE-SPECIFIC PROFILES (PASSENGER & DRIVER FULLY SEPARATED)
+// Meets Section 5 & 6 requirements:
+// - Passenger Profile: Name, Photo, Email, Phone, Rating, Completed rides,
+//   Saved locations, Payment methods, Ride history, Safety/Emergency, Notifications,
+//   Settings, Help & Support, About RideMesh, Logout.
+//   (NO driver earnings, NO vehicle management, NO mode switch banner)
+// - Driver Profile: Name, Photo, Email, Phone, Driver rating, Completed rides,
+//   Earnings, Vehicle details, Vehicle number, Verification, Settlement, Safety,
+//   Notifications, Settings, Help & Support, About RideMesh, Logout.
+//   (NO passenger booking controls, NO mode switch banner)
+// - Changing account type is done via Settings -> Logout -> Login.
 // ==============================================================================
-import React from 'react';
+import React, { useState } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import {
   User,
   Car,
-  Sliders,
   MapPin,
   CreditCard,
   Bell,
@@ -24,86 +29,207 @@ import {
   Star,
   ShieldCheck,
   CheckCircle2,
-  Repeat
+  TrendingUp,
+  Wallet,
+  Calendar,
+  Phone,
+  Mail,
+  Award,
+  AlertTriangle,
+  Settings,
+  BarChart3,
+  Leaf
 } from 'lucide-react';
 
 export const Screen26_Profile = () => {
-  const { user, role, setRole, activeMode, toggleActiveMode, logout, goToScreen, setIsNotificationOpen } = useRideMesh();
+  const { user, role, activeMode, logout, goToScreen, setIsNotificationOpen } = useRideMesh();
+
+  const isDriver = role === 'driver' || activeMode === 'driver';
 
   const handleLogout = async () => {
     await logout();
   };
 
-  const displayName = user?.name || 'Mohd Rehan';
-  const displayAvatar = user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
-  const displayRating = user?.rating || 4.8;
-  const tripsCompleted = user?.totalRides || user?.rides || 24;
+  // Driver details
+  const driverName = user?.name || 'Rahul Sharma';
+  const driverAvatar = user?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150';
+  const driverEmail = user?.email || 'driver@ridemesh.demo';
+  const driverPhone = user?.phone || '+91 98111 22334';
+  const driverRating = user?.rating || 4.8;
+  const driverRides = user?.totalRides || 142;
+  const vehicleName = user?.vehicle || 'Hyundai i20 (UP16AB1234)';
 
-  const profileSections = [
+  // Passenger details
+  const passengerName = user?.name || 'Mohd Rehan';
+  const passengerAvatar = user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
+  const passengerEmail = user?.email || 'passenger@ridemesh.demo';
+  const passengerPhone = user?.phone || '+91 98765 43210';
+  const passengerRating = user?.rating || 4.9;
+  const passengerRides = user?.totalRides || 28;
+
+  // Driver profile menu sections
+  const driverSections = [
     {
       id: 'personal',
       label: 'Personal Information',
-      icon: <User size={18} color="#059669" />,
-      detail: user?.email || 'rehan@ridemesh.ai',
-      action: () => alert(`Name: ${displayName}\nEmail: ${user?.email || 'rehan@ridemesh.ai'}\nPhone: ${user?.phone || '+91 98765 43210'}`)
+      icon: <User size={18} color="#2563EB" />,
+      detail: driverEmail,
+      action: () => alert(`Driver: ${driverName}\nEmail: ${driverEmail}\nPhone: ${driverPhone}`)
     },
     {
       id: 'vehicle',
-      label: 'Vehicle',
-      icon: <Car size={18} color="#059669" />,
-      detail: role === 'driver' ? 'Tata Nexon EV (UP16AB****)' : 'Add vehicle to become driver',
-      action: () => goToScreen(23)
+      label: 'Vehicle Details & RC',
+      icon: <Car size={18} color="#2563EB" />,
+      detail: vehicleName,
+      action: () => alert(`Registered Vehicle:\n${vehicleName}\nRC Status: Verified & Compliant`)
     },
     {
-      id: 'preferences',
-      label: 'Preferences',
-      icon: <Sliders size={18} color="#059669" />,
-      detail: 'AC, Music, Detour settings',
-      action: () => goToScreen(9)
+      id: 'verification',
+      label: 'Driver Verification & Documents',
+      icon: <ShieldCheck size={18} color="#16A34A" />,
+      detail: 'Driving License & KYC Verified',
+      action: () => alert('DL Status: Verified (Valid till 2032)\nAadhaar KYC: Verified\nBackground Check: Cleared')
     },
     {
-      id: 'saved_places',
-      label: 'Saved Places',
-      icon: <MapPin size={18} color="#059669" />,
-      detail: 'Work, College, Home',
-      action: () => goToScreen(8)
+      id: 'earnings',
+      label: 'Earnings & Settlement',
+      icon: <TrendingUp size={18} color="#D97706" />,
+      detail: 'Today: ₹1,250 • Weekly: ₹4,820',
+      action: () => goToScreen(25)
     },
     {
-      id: 'payment',
-      label: 'Payment',
-      icon: <CreditCard size={18} color="#059669" />,
-      detail: 'UPI & RideMesh Balance',
-      action: () => alert('RideMesh Wallet Balance: ₹420\nUPI: Linked to Verified Bank')
+      id: 'rides',
+      label: 'Ride History & Drives',
+      icon: <Calendar size={18} color="#2563EB" />,
+      detail: `${driverRides} completed carpools`,
+      action: () => goToScreen(21)
+    },
+    {
+      id: 'safety',
+      label: 'Safety & Incident Reporting',
+      icon: <Shield size={18} color="#2563EB" />,
+      detail: '24/7 Roadside SOS & Safety Kit',
+      action: () => goToScreen(17)
     },
     {
       id: 'notifications',
       label: 'Notifications',
-      icon: <Bell size={18} color="#059669" />,
-      detail: 'Push & Trip alerts active',
+      icon: <Bell size={18} color="#2563EB" />,
+      detail: 'Trip alerts & passenger requests',
       action: () => setIsNotificationOpen(true)
     },
     {
-      id: 'privacy',
-      label: 'Privacy & Security',
-      icon: <Shield size={18} color="#059669" />,
-      detail: 'Masked numbers, SOS contacts',
+      id: 'settings',
+      label: 'Settings',
+      icon: <Settings size={18} color="#64748B" />,
+      detail: 'Route preferences & detour tolerance',
+      action: () => goToScreen(27)
+    },
+    {
+      id: 'help',
+      label: 'Help & Driver Support',
+      icon: <HelpCircle size={18} color="#2563EB" />,
+      detail: 'Dedicated driver helpline 24/7',
+      action: () => alert('RideMesh Driver Support:\nsupport@ridemesh.demo\nDriver Toll-Free: 1800-RIDE-DRV')
+    },
+    {
+      id: 'research_eval',
+      label: 'Research Benchmark (Layer 5)',
+      icon: <BarChart3 size={18} color="#2563EB" />,
+      detail: 'Benchmark 4 matching strategies & export CSV',
+      action: () => goToScreen(24)
+    },
+    {
+      id: 'terms',
+      label: 'About RideMesh',
+      icon: <FileText size={18} color="#64748B" />,
+      detail: 'Carpooling policies & version v2.4',
+      action: () => alert('RideMesh Mobility v2.4 (Android)\nIntelligent Carpooling & Community Mobility')
+    }
+  ];
+
+  // Passenger profile menu sections
+  const passengerSections = [
+    {
+      id: 'personal',
+      label: 'Personal Information',
+      icon: <User size={18} color="#2563EB" />,
+      detail: passengerEmail,
+      action: () => alert(`Passenger: ${passengerName}\nEmail: ${passengerEmail}\nPhone: ${passengerPhone}`)
+    },
+    {
+      id: 'saved_places',
+      label: 'Saved Locations',
+      icon: <MapPin size={18} color="#2563EB" />,
+      detail: 'Home, College, Work TechZone',
+      action: () => goToScreen(8)
+    },
+    {
+      id: 'payment',
+      label: 'Payment Methods',
+      icon: <CreditCard size={18} color="#2563EB" />,
+      detail: 'UPI (GPay/PhonePe) & Razorpay',
+      action: () => goToScreen(30)
+    },
+    {
+      id: 'rides',
+      label: 'Ride History & Bookings',
+      icon: <Calendar size={18} color="#2563EB" />,
+      detail: `${passengerRides} completed trips`,
+      action: () => goToScreen(21)
+    },
+    {
+      id: 'sustainability',
+      label: 'Eco Impact & CO₂ Dashboard',
+      icon: <Leaf size={18} color="#16A34A" />,
+      detail: 'CO₂ emissions saved & green badges',
+      action: () => goToScreen(25)
+    },
+    {
+      id: 'research_eval',
+      label: 'Research Benchmark (Layer 5)',
+      icon: <BarChart3 size={18} color="#2563EB" />,
+      detail: 'Benchmark 4 matching strategies & export CSV',
+      action: () => goToScreen(24)
+    },
+    {
+      id: 'safety',
+      label: 'Safety & Emergency Contacts',
+      icon: <Shield size={18} color="#16A34A" />,
+      detail: 'SOS trigger, Trusted Contacts',
       action: () => goToScreen(17)
+    },
+    {
+      id: 'notifications',
+      label: 'Notifications',
+      icon: <Bell size={18} color="#2563EB" />,
+      detail: 'Driver arrival & booking updates',
+      action: () => setIsNotificationOpen(true)
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: <Settings size={18} color="#64748B" />,
+      detail: 'Commute preferences & quiet ride',
+      action: () => goToScreen(27)
     },
     {
       id: 'help',
       label: 'Help & Support',
-      icon: <HelpCircle size={18} color="#059669" />,
-      detail: '24/7 dedicated assistance',
-      action: () => alert('RideMesh Support 24/7: support@ridemesh.ai\nHelpline: 1800-RIDE-MESH')
+      icon: <HelpCircle size={18} color="#2563EB" />,
+      detail: '24/7 dedicated commuter care',
+      action: () => alert('RideMesh Commuter Support:\nhelp@ridemesh.demo\nHelpline: 1800-RIDE-MESH')
     },
     {
-      id: 'terms',
-      label: 'Terms & Conditions',
-      icon: <FileText size={18} color="#059669" />,
-      detail: 'Privacy policy & carpool guidelines',
-      action: () => alert('RideMesh Carpool Terms v2.4 (2026)\nCompliant with Indian Motor Vehicles Carpool Rules.')
+      id: 'about',
+      label: 'About RideMesh',
+      icon: <FileText size={18} color="#64748B" />,
+      detail: 'Privacy terms & carpool ethics v2.4',
+      action: () => alert('RideMesh Mobility v2.4 (Android)\nSHARE • SAVE • MOVE TOGETHER')
     }
   ];
+
+  const sectionsToRender = isDriver ? driverSections : passengerSections;
 
   return (
     <div
@@ -112,42 +238,46 @@ export const Screen26_Profile = () => {
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        background: 'var(--rm-bg)',
-        justifyContent: 'space-between'
+        background: '#F8FAFC',
+        justifyContent: 'space-between',
+        position: 'relative'
       }}
     >
-      <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 20 }}>
+      <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 16 }}>
         <AndroidStatusBar />
 
-        {/* Profile Card Header */}
+        {/* Role-Specific Header Card */}
         <div
           style={{
-            padding: '16px 20px 20px 20px',
+            background: '#FFFFFF',
+            padding: '20px 20px 18px 20px',
+            borderBottom: '1px solid #E2E8F0',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             textAlign: 'center'
           }}
         >
+          {/* Avatar with Role Badge */}
           <div style={{ position: 'relative', width: 84, height: 84, marginBottom: 12 }}>
             <img
-              src={displayAvatar}
-              alt={displayName}
+              src={isDriver ? driverAvatar : passengerAvatar}
+              alt={isDriver ? driverName : passengerName}
               style={{
                 width: '100%',
                 height: '100%',
-                borderRadius: 28,
+                borderRadius: 26,
                 objectFit: 'cover',
-                border: '3px solid #059669',
-                boxShadow: '0 8px 20px rgba(5, 150, 105, 0.25)'
+                border: '3px solid #2563EB',
+                boxShadow: '0 6px 18px rgba(37, 99, 235, 0.20)'
               }}
             />
             <div
               style={{
                 position: 'absolute',
-                bottom: -2,
-                right: -2,
-                background: '#059669',
+                bottom: -4,
+                right: -4,
+                background: '#10B981',
                 color: '#FFFFFF',
                 borderRadius: '50%',
                 padding: 4,
@@ -159,98 +289,95 @@ export const Screen26_Profile = () => {
             </div>
           </div>
 
+          {/* User Name & Verification Badge */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <h2
               style={{
                 fontFamily: 'var(--rm-font-display)',
                 fontSize: '1.35rem',
-                fontWeight: '800',
-                color: 'var(--rm-text-primary)',
+                fontWeight: '900',
+                color: '#0F2E5C',
                 margin: 0
               }}
             >
-              {displayName}
+              {isDriver ? driverName : passengerName}
             </h2>
-            <CheckCircle2 size={16} color="#059669" />
+            <CheckCircle2 size={17} color="#2563EB" />
           </div>
 
-          {/* Rating + Trips Completed Count */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: '0.86rem', fontWeight: '800', color: '#B45309' }}>
-              <Star size={14} fill="#F59E0B" color="#F59E0B" />
-              <span>{displayRating}</span>
-            </div>
-            <span style={{ color: 'var(--rm-text-muted)' }}>•</span>
-            <span style={{ fontSize: '0.82rem', fontWeight: '600', color: '#059669' }}>
-              Verified Profile
-            </span>
-            <span style={{ color: 'var(--rm-text-muted)' }}>•</span>
-            <span style={{ fontSize: '0.82rem', color: 'var(--rm-text-secondary)', fontWeight: '600' }}>
-              {tripsCompleted} Trips Completed
-            </span>
-          </div>
-
-          {/* Section 1 & 30: Switch Mode Card */}
-          <div style={{ width: '100%', marginTop: 16 }}>
-            <div
-              onClick={toggleActiveMode}
+          {/* Role Pill Label */}
+          <div style={{ marginTop: 4 }}>
+            <span
               style={{
-                background: 'linear-gradient(135deg, #ECFDF5 0%, #F0FDF4 100%)',
-                border: '1.5px solid #A7F3D0',
-                borderRadius: 16,
-                padding: '12px 16px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                cursor: 'pointer',
-                boxShadow: '0 2px 8px rgba(5, 150, 105, 0.08)'
+                fontSize: '0.72rem',
+                fontWeight: '800',
+                padding: '3px 10px',
+                borderRadius: 12,
+                background: isDriver ? '#EFF6FF' : '#F0FDF4',
+                color: isDriver ? '#1D4ED8' : '#15803D',
+                border: `1px solid ${isDriver ? '#BFDBFE' : '#BBF7D0'}`
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}>
-                <div
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 12,
-                    background: '#059669',
-                    color: 'white',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}
-                >
-                  <Repeat size={18} />
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: '#047857', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    SWITCH MODE
-                  </div>
-                  <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#064E3B' }}>
-                    Currently: {activeMode === 'driver' ? 'Driver Mode 🛺' : 'Passenger Mode 🚗'}
-                  </div>
-                </div>
-              </div>
+              {isDriver ? '🚗 Verified Driver Account' : '👤 Verified Passenger Account'}
+            </span>
+          </div>
 
-              <span
-                style={{
-                  background: '#059669',
-                  color: 'white',
-                  borderRadius: 20,
-                  padding: '6px 12px',
-                  fontSize: '0.74rem',
-                  fontWeight: '700'
-                }}
-              >
-                Switch to {activeMode === 'driver' ? 'Passenger' : 'Driver'}
+          {/* Rating & Stats Strip */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.86rem', fontWeight: '800', color: '#B45309' }}>
+              <Star size={15} fill="#F59E0B" color="#F59E0B" />
+              <span>{isDriver ? driverRating : passengerRating}</span>
+            </div>
+            <span style={{ color: '#CBD5E1' }}>•</span>
+            <span style={{ fontSize: '0.82rem', color: '#64748B', fontWeight: '700' }}>
+              {isDriver ? `${driverRides} Rides Offered` : `${passengerRides} Rides Taken`}
+            </span>
+            <span style={{ color: '#CBD5E1' }}>•</span>
+            <span style={{ fontSize: '0.82rem', color: '#16A34A', fontWeight: '700' }}>
+              100% Reliable
+            </span>
+          </div>
+
+          {/* Driver-Specific Vehicle Bar (Only shown for Driver) */}
+          {isDriver && (
+            <div
+              style={{
+                width: '100%',
+                marginTop: 14,
+                padding: '10px 14px',
+                borderRadius: 14,
+                background: '#F8FAFC',
+                border: '1px solid #E2E8F0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Car size={16} color="#2563EB" />
+                <span style={{ fontSize: '0.82rem', fontWeight: '800', color: '#0F172A' }}>
+                  {vehicleName}
+                </span>
+              </div>
+              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: '#16A34A', background: '#DCFCE7', padding: '2px 8px', borderRadius: 8 }}>
+                RC Verified
               </span>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* List of Sections with Icons */}
-        <div style={{ padding: '0 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="rm-card" style={{ padding: '4px 6px', overflow: 'hidden' }}>
-            {profileSections.map((item, index) => (
+        {/* Menu Sections List */}
+        <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: 18,
+              border: '1.5px solid #E2E8F0',
+              overflow: 'hidden',
+              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.03)'
+            }}
+          >
+            {sectionsToRender.map((item, index) => (
               <div
                 key={item.id}
                 onClick={item.action}
@@ -258,18 +385,19 @@ export const Screen26_Profile = () => {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '13px 12px',
+                  padding: '13px 14px',
                   cursor: 'pointer',
-                  borderBottom: index < profileSections.length - 1 ? '1px solid var(--rm-border-subtle)' : 'none'
+                  borderBottom: index < sectionsToRender.length - 1 ? '1px solid #F1F5F9' : 'none'
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <div
                     style={{
-                      width: 32,
-                      height: 32,
+                      width: 34,
+                      height: 34,
                       borderRadius: 10,
-                      background: 'rgba(5, 150, 105, 0.1)',
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center'
@@ -278,46 +406,47 @@ export const Screen26_Profile = () => {
                     {item.icon}
                   </div>
                   <div>
-                    <div style={{ fontSize: '0.88rem', fontWeight: '700', color: 'var(--rm-text-primary)' }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: '800', color: '#0F172A' }}>
                       {item.label}
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-muted)' }}>
+                    <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: 1 }}>
                       {item.detail}
                     </div>
                   </div>
                 </div>
 
-                <ChevronRight size={16} color="var(--rm-text-muted)" />
+                <ChevronRight size={16} color="#94A3B8" />
               </div>
             ))}
           </div>
 
-          {/* Logout Button */}
+          {/* Logout Button (Section 23: Reliably clears session state and routes to Login) */}
           <button
             onClick={handleLogout}
             style={{
               padding: '14px',
               borderRadius: 16,
               background: '#FEF2F2',
-              border: '1px solid #FECACA',
+              border: '1.5px solid #FECACA',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 8,
               color: '#DC2626',
-              fontSize: '0.92rem',
+              fontSize: '0.94rem',
               fontWeight: '800',
               cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(220, 38, 38, 0.08)'
+              boxShadow: '0 2px 8px rgba(220, 38, 38, 0.08)',
+              marginTop: 4
             }}
           >
             <LogOut size={18} />
-            <span>Logout</span>
+            <span>Logout Account</span>
           </button>
         </div>
       </div>
 
-      {/* 5-Tab Universal Bottom Navigation */}
+      {/* Role-Specific Android Bottom Navigation */}
       <AndroidBottomNav />
     </div>
   );

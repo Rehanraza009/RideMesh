@@ -1,26 +1,29 @@
 // ==============================================================================
-// RIDEMESH BRAND LOGO & CIRCULAR MOBILITY EMBLEM
-// Matches exact brand guidelines: Emerald Green + Mobility Pin + Clean Electric Car
+// RIDEMESH BRAND LOGO & OFFICIAL MOBILITY EMBLEM
+// Matches reference poster exactly:
+// Map Pin with 2 People (Green + Blue) & Winding Highway Road
+// Brand Text: "RideMesh", Tagline: "SHARE • SAVE • MOVE TOGETHER"
 // ==============================================================================
 import React from 'react';
 
 export const RideMeshLogo = ({
   variant = 'full', // 'emblem' | 'full' | 'horizontal'
-  size = 'md',      // 'sm' (32px) | 'md' (52px) | 'lg' (76px) | 'xl' (92px)
+  size = 'md',      // 'sm' (32px) | 'md' (52px) | 'lg' (76px) | 'xl' (96px)
   className = '',
   showTagline = true,
-  textColor = 'var(--rm-text-primary)'
+  textColor = '#0F2E5C'
 }) => {
   const sizeMap = {
-    sm: 32,
-    md: 52,
-    lg: 76,
-    xl: 92
+    sm: 34,
+    md: 54,
+    lg: 78,
+    xl: 96
   };
 
-  const px = sizeMap[size] || 52;
+  const px = sizeMap[size] || 54;
 
-  // The circular mobility emblem: Soft mint background, green leaf/road contour ring, electric car & location pin
+  // The official RideMesh Symbol from the reference image:
+  // Royal Blue Pin + Green/Cyan People + Winding Highway Road
   const EmblemSVG = (
     <svg
       width={px}
@@ -28,87 +31,86 @@ export const RideMeshLogo = ({
       viewBox="0 0 100 100"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      style={{ flexShrink: 0, filter: 'drop-shadow(0 6px 16px rgba(5, 150, 105, 0.25))' }}
+      style={{ flexShrink: 0 }}
+      aria-label="RideMesh Emblem"
     >
       <defs>
-        <linearGradient id="rmRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#10B981" />
-          <stop offset="50%" stopColor="#059669" />
-          <stop offset="100%" stopColor="#047857" />
+        {/* Soft shadow for emblem depth */}
+        <filter id="rmPinShadow" x="-10%" y="-10%" width="125%" height="125%" filterUnits="userSpaceOnUse">
+          <feDropShadow dx="0" dy="4" stdDeviation="4" floodColor="#1D4ED8" floodOpacity="0.22" />
+        </filter>
+        <linearGradient id="rmPinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#2563EB" />
+          <stop offset="100%" stopColor="#1D4ED8" />
         </linearGradient>
-        <linearGradient id="rmBgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#ECFDF5" />
-          <stop offset="100%" stopColor="#D1FAE5" />
+        <linearGradient id="rmRoadGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#334155" />
+          <stop offset="100%" stopColor="#0F172A" />
         </linearGradient>
       </defs>
 
-      {/* Outer Circle Background */}
-      <circle cx="50" cy="50" r="48" fill="url(#rmBgGrad)" />
+      {/* Main Location Pin Body */}
+      <path
+        d="M 50 4 
+           C 27.5 4, 10 21.5, 10 44 
+           C 10 58.5, 26 77, 44 93.5 
+           C 47.5 96.5, 52.5 96.5, 56 93.5 
+           C 74 77, 90 58.5, 90 44 
+           C 90 21.5, 72.5 4, 50 4 Z"
+        fill="url(#rmPinGrad)"
+        filter="url(#rmPinShadow)"
+      />
 
-      {/* Decorative Outer Road & Leaf Swirls */}
-      <circle cx="50" cy="50" r="45" stroke="url(#rmRingGrad)" strokeWidth="3" strokeDasharray="80 12 25 12" strokeLinecap="round" />
-      <path d="M 22 55 C 22 30, 42 16, 68 18" stroke="#059669" strokeWidth="2.5" strokeLinecap="round" opacity="0.75" />
-      <path d="M 78 45 C 80 65, 62 82, 38 82" stroke="#10B981" strokeWidth="2.5" strokeLinecap="round" opacity="0.6" />
+      {/* Inner White Cavity for People & Road */}
+      <path
+        d="M 50 12 
+           C 32.5 12, 18.5 26, 18.5 43.5 
+           C 18.5 54, 30 68, 44 81 
+           C 47.5 84, 52.5 84, 56 81 
+           C 70 68, 81.5 54, 81.5 43.5 
+           C 81.5 26, 67.5 12, 50 12 Z"
+        fill="#FFFFFF"
+      />
 
-      {/* Central Map Pin sitting at upper right */}
-      <g transform="translate(48, 14)">
+      {/* Community Person 1 (Left - Green) */}
+      <g transform="translate(32, 21)">
+        {/* Head */}
+        <circle cx="8" cy="8" r="6" fill="#10B981" />
+        {/* Shoulders */}
         <path
-          d="M8 0 C3.6 0 0 3.6 0 8 C0 14 8 22 8 22 C8 22 16 14 16 8 C16 3.6 12.4 0 8 0 Z"
-          fill="#059669"
+          d="M 1 23 C 1 17, 4 14, 8 14 C 12 14, 15 17, 15 23 Z"
+          fill="#10B981"
         />
-        <circle cx="8" cy="8" r="3.5" fill="#FFFFFF" />
       </g>
 
-      {/* Stylized Modern Electric Car (Crisp White with Green Accents) */}
-      <g transform="translate(20, 42)">
-        {/* Car Ground Shadow */}
-        <ellipse cx="30" cy="38" rx="26" ry="4" fill="#064E3B" opacity="0.2" />
-
-        {/* Car Body Outer Shell (White) */}
+      {/* Community Person 2 (Right - Cyan Blue) */}
+      <g transform="translate(52, 21)">
+        {/* Head */}
+        <circle cx="8" cy="8" r="6" fill="#0284C7" />
+        {/* Shoulders */}
         <path
-          d="M 8 24 
-             C 8 19, 13 13, 18 11 
-             C 22 9, 38 9, 42 11 
-             C 47 13, 52 19, 52 24 
-             L 55 26 
-             C 58 27.5, 59 30, 59 33 
-             L 59 36 
-             C 59 37.5, 57.5 38, 55 38 
-             L 5 38 
-             C 2.5 38, 1 37.5, 1 36 
-             L 1 33 
-             C 1 30, 2 27.5, 5 26 
-             Z"
-          fill="#FFFFFF"
-          stroke="#059669"
-          strokeWidth="2"
+          d="M 1 23 C 1 17, 4 14, 8 14 C 12 14, 15 17, 15 23 Z"
+          fill="#0284C7"
         />
-
-        {/* Windshield & Cabin Glass (Vibrant Green Mint) */}
-        <path
-          d="M 16 13 
-             C 19 11, 41 11, 44 13 
-             C 47 15, 49 20, 49 23 
-             L 11 23 
-             C 11 20, 13 15, 16 13 Z"
-          fill="#D1FAE5"
-          stroke="#059669"
-          strokeWidth="1.5"
-        />
-
-        {/* Front & Side Window divider */}
-        <line x1="30" y1="12" x2="30" y2="23" stroke="#059669" strokeWidth="1.5" />
-
-        {/* Headlights (Cyan/Yellow Glow) */}
-        <circle cx="5" cy="31" r="2.5" fill="#10B981" />
-        <circle cx="55" cy="31" r="2.5" fill="#10B981" />
-
-        {/* Wheels */}
-        <circle cx="13" cy="38" r="6" fill="#064E3B" />
-        <circle cx="13" cy="38" r="2.5" fill="#E2E8F0" />
-        <circle cx="47" cy="38" r="6" fill="#064E3B" />
-        <circle cx="47" cy="38" r="2.5" fill="#E2E8F0" />
       </g>
+
+      {/* Winding Highway Road emerging forward from under the passengers */}
+      <path
+        d="M 44 48 
+           C 40 58, 32 68, 33 88 
+           C 33 90, 48 93, 58 92 
+           C 66 82, 60 68, 56 48 Z"
+        fill="url(#rmRoadGrad)"
+      />
+
+      {/* Road Center Lane Dashes */}
+      <path
+        d="M 50 51 Q 48 68 47 89"
+        stroke="#FFFFFF"
+        strokeWidth="2.5"
+        strokeDasharray="4 3"
+        strokeLinecap="round"
+      />
     </svg>
   );
 
@@ -124,7 +126,7 @@ export const RideMeshLogo = ({
           <div
             style={{
               fontFamily: 'var(--rm-font-display)',
-              fontSize: px >= 52 ? '1.25rem' : '1.05rem',
+              fontSize: px >= 52 ? '1.3rem' : '1.1rem',
               fontWeight: '800',
               color: textColor,
               letterSpacing: '-0.02em',
@@ -136,14 +138,15 @@ export const RideMeshLogo = ({
           {showTagline && (
             <div
               style={{
-                fontSize: px >= 52 ? '0.74rem' : '0.65rem',
-                color: 'var(--rm-primary)',
-                fontWeight: '600',
-                letterSpacing: '-0.01em',
+                fontSize: px >= 52 ? '0.62rem' : '0.55rem',
+                color: '#2563EB',
+                fontWeight: '800',
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
                 marginTop: 2
               }}
             >
-              Match Smarter. Ride Together.
+              SHARE • SAVE • MOVE TOGETHER
             </div>
           )}
         </div>
@@ -166,12 +169,13 @@ export const RideMeshLogo = ({
       <h1
         style={{
           fontFamily: 'var(--rm-font-display)',
-          fontSize: size === 'xl' ? '2.1rem' : size === 'lg' ? '1.75rem' : '1.4rem',
-          fontWeight: '800',
+          fontSize: size === 'xl' ? '2.1rem' : size === 'lg' ? '1.8rem' : '1.45rem',
+          fontWeight: '900',
           color: textColor,
           letterSpacing: '-0.03em',
           marginTop: size === 'sm' ? 6 : 10,
-          marginBottom: 2
+          marginBottom: 2,
+          lineHeight: 1.1
         }}
       >
         RideMesh
@@ -179,13 +183,15 @@ export const RideMeshLogo = ({
       {showTagline && (
         <p
           style={{
-            fontSize: size === 'xl' ? '0.94rem' : size === 'lg' ? '0.86rem' : '0.78rem',
-            color: 'var(--rm-primary)',
-            fontWeight: '600',
-            letterSpacing: '-0.01em'
+            fontSize: size === 'xl' ? '0.78rem' : size === 'lg' ? '0.72rem' : '0.64rem',
+            color: '#2563EB',
+            fontWeight: '800',
+            letterSpacing: '0.09em',
+            textTransform: 'uppercase',
+            margin: '2px 0 0 0'
           }}
         >
-          Match Smarter. Ride Together.
+          SHARE • SAVE • MOVE TOGETHER
         </p>
       )}
     </div>

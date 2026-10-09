@@ -1,21 +1,20 @@
 // ==============================================================================
-// ANDROID BOTTOM NAVIGATION (MODE-AWARE 5-TAB NAVIGATION)
-// Dynamic tabs depending on activeMode:
-// Passenger: Home (8) | Rides (21) | Map (25) | Activity (24) | Profile (26)
-// Driver   : Home (22) | My Rides (21) | Map (25) | Earnings (25) | Profile (26)
+// ANDROID BOTTOM NAVIGATION (ROLE-BASED 4-TAB NAVIGATION)
+// Matches reference poster & Section 21 requirements:
+// Passenger: Home (8) | My Rides (21) | Bookings (21/30) | Profile (26)
+// Driver   : Home (22) | My Rides (21) | Earnings (25) | Profile (26)
 // ==============================================================================
 import React from 'react';
-import { Home, Compass, MapPin, Activity, User, TrendingUp, Calendar, Car } from 'lucide-react';
+import { Home, Calendar, BookmarkCheck, User, TrendingUp, Car } from 'lucide-react';
 import { useRideMesh } from '../../context/RideMeshContext';
 
 export const AndroidBottomNav = () => {
   const { activeMode, goToScreen, currentScreen } = useRideMesh();
 
-  // Driver Tabs
+  // DRIVER MODE (4 Tabs: Home | My Rides | Earnings | Profile)
   if (activeMode === 'driver') {
     const isHome = currentScreen === 22;
-    const isRides = currentScreen === 21 || currentScreen === 23;
-    const isMap = currentScreen === 12;
+    const isRides = currentScreen === 21 || currentScreen === 23 || currentScreen === 14;
     const isEarnings = currentScreen === 25;
     const isProfile = currentScreen === 26 || currentScreen === 27;
 
@@ -28,59 +27,46 @@ export const AndroidBottomNav = () => {
           aria-label="Home"
         >
           <div className="rm-nav-icon-wrap">
-            <Home size={20} strokeWidth={isHome ? 2.4 : 1.8} />
+            <Home size={22} strokeWidth={isHome ? 2.5 : 1.8} />
           </div>
           <span>Home</span>
           {isHome && <div className="rm-nav-dot" />}
         </button>
 
-        {/* 2. My Rides / Offer */}
+        {/* 2. My Rides */}
         <button
           className={`rm-nav-item ${isRides ? 'active' : ''}`}
           onClick={() => goToScreen(21)}
           aria-label="My Rides"
         >
           <div className="rm-nav-icon-wrap">
-            <Car size={20} strokeWidth={isRides ? 2.4 : 1.8} />
+            <Car size={22} strokeWidth={isRides ? 2.5 : 1.8} />
           </div>
           <span>My Rides</span>
           {isRides && <div className="rm-nav-dot" />}
         </button>
 
-        {/* 3. Map */}
-        <button
-          className={`rm-nav-item ${isMap ? 'active' : ''}`}
-          onClick={() => goToScreen(12)}
-          aria-label="Map"
-        >
-          <div className="rm-nav-icon-wrap">
-            <MapPin size={20} strokeWidth={isMap ? 2.4 : 1.8} />
-          </div>
-          <span>Map</span>
-          {isMap && <div className="rm-nav-dot" />}
-        </button>
-
-        {/* 4. Earnings */}
+        {/* 3. Earnings */}
         <button
           className={`rm-nav-item ${isEarnings ? 'active' : ''}`}
           onClick={() => goToScreen(25)}
           aria-label="Earnings"
         >
           <div className="rm-nav-icon-wrap">
-            <TrendingUp size={20} strokeWidth={isEarnings ? 2.4 : 1.8} />
+            <TrendingUp size={22} strokeWidth={isEarnings ? 2.5 : 1.8} />
           </div>
           <span>Earnings</span>
           {isEarnings && <div className="rm-nav-dot" />}
         </button>
 
-        {/* 5. Profile */}
+        {/* 4. Profile */}
         <button
           className={`rm-nav-item ${isProfile ? 'active' : ''}`}
           onClick={() => goToScreen(26)}
           aria-label="Profile"
         >
           <div className="rm-nav-icon-wrap">
-            <User size={20} strokeWidth={isProfile ? 2.4 : 1.8} />
+            <User size={22} strokeWidth={isProfile ? 2.5 : 1.8} />
           </div>
           <span>Profile</span>
           {isProfile && <div className="rm-nav-dot" />}
@@ -89,11 +75,10 @@ export const AndroidBottomNav = () => {
     );
   }
 
-  // Default: Passenger Mode Tabs
+  // PASSENGER MODE (4 Tabs: Home | My Rides | Bookings | Profile)
   const isHome = currentScreen === 8;
   const isRides = currentScreen === 21;
-  const isMap = currentScreen === 12;
-  const isActivity = currentScreen === 24;
+  const isBookings = currentScreen === 15 || currentScreen === 30 || currentScreen === 13;
   const isProfile = currentScreen === 26 || currentScreen === 27;
 
   return (
@@ -105,59 +90,46 @@ export const AndroidBottomNav = () => {
         aria-label="Home"
       >
         <div className="rm-nav-icon-wrap">
-          <Home size={20} strokeWidth={isHome ? 2.4 : 1.8} />
+          <Home size={22} strokeWidth={isHome ? 2.5 : 1.8} />
         </div>
         <span>Home</span>
         {isHome && <div className="rm-nav-dot" />}
       </button>
 
-      {/* 2. Rides */}
+      {/* 2. My Rides */}
       <button
         className={`rm-nav-item ${isRides ? 'active' : ''}`}
         onClick={() => goToScreen(21)}
-        aria-label="Rides"
+        aria-label="My Rides"
       >
         <div className="rm-nav-icon-wrap">
-          <Calendar size={20} strokeWidth={isRides ? 2.4 : 1.8} />
+          <Calendar size={22} strokeWidth={isRides ? 2.5 : 1.8} />
         </div>
-        <span>Rides</span>
+        <span>My Rides</span>
         {isRides && <div className="rm-nav-dot" />}
       </button>
 
-      {/* 3. Map */}
+      {/* 3. Bookings */}
       <button
-        className={`rm-nav-item ${isMap ? 'active' : ''}`}
-        onClick={() => goToScreen(12)}
-        aria-label="Map"
+        className={`rm-nav-item ${isBookings ? 'active' : ''}`}
+        onClick={() => goToScreen(21)} // Opens active/confirmed bookings in ride history
+        aria-label="Bookings"
       >
         <div className="rm-nav-icon-wrap">
-          <MapPin size={20} strokeWidth={isMap ? 2.4 : 1.8} />
+          <BookmarkCheck size={22} strokeWidth={isBookings ? 2.5 : 1.8} />
         </div>
-        <span>Map</span>
-        {isMap && <div className="rm-nav-dot" />}
+        <span>Bookings</span>
+        {isBookings && <div className="rm-nav-dot" />}
       </button>
 
-      {/* 4. Activity */}
-      <button
-        className={`rm-nav-item ${isActivity ? 'active' : ''}`}
-        onClick={() => goToScreen(24)}
-        aria-label="Activity"
-      >
-        <div className="rm-nav-icon-wrap">
-          <Activity size={20} strokeWidth={isActivity ? 2.4 : 1.8} />
-        </div>
-        <span>Activity</span>
-        {isActivity && <div className="rm-nav-dot" />}
-      </button>
-
-      {/* 5. Profile */}
+      {/* 4. Profile */}
       <button
         className={`rm-nav-item ${isProfile ? 'active' : ''}`}
         onClick={() => goToScreen(26)}
         aria-label="Profile"
       >
         <div className="rm-nav-icon-wrap">
-          <User size={20} strokeWidth={isProfile ? 2.4 : 1.8} />
+          <User size={22} strokeWidth={isProfile ? 2.5 : 1.8} />
         </div>
         <span>Profile</span>
         {isProfile && <div className="rm-nav-dot" />}
