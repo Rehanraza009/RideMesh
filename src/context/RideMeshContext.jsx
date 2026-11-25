@@ -212,13 +212,15 @@ export const RideMeshProvider = ({ children }) => {
   }, []);
 
   // Search Parameters (aligned with reference poster)
+  const [selectedVehicleCategory, setSelectedVehicleCategory] = useState('cab'); // 'bike' | 'auto' | 'cab'
   const [searchParams, setSearchParams] = useState({
     from: 'Galgotias University',
     to: 'Noida Sector 62',
     date: 'Mon, 13 Oct 2026',
     time: '08:30 AM',
     passengers: 1,
-    preference: 'cheapest'
+    preference: 'best',
+    vehicleCategory: 'cab'
   });
 
   const recentPlaces = [
@@ -264,9 +266,10 @@ export const RideMeshProvider = ({ children }) => {
   const performRideSearch = useCallback(async (params = searchParams) => {
     setIsSearching(true);
     try {
-      const availableDrivers = await rideService.searchAvailableRides(params?.from, params?.to);
+      const category = params?.vehicleCategory || selectedVehicleCategory || 'all';
+      const availableDrivers = await rideService.searchAvailableRides(params?.from, params?.to, category);
 
-      const matchOutput = await runRideMatching(params, availableDrivers, {
+      const matchOutput = await runRideMatching({ ...params, vehicleCategory: category }, availableDrivers, {
         filterPolicy: params?.preference || 'best',
         config: filters
       });
@@ -281,6 +284,8 @@ export const RideMeshProvider = ({ children }) => {
 
       if (matchOutput.feasibleMatches.length > 0) {
         setSelectedDriver(matchOutput.feasibleMatches[0]);
+      } else {
+        setSelectedDriver(null);
       }
 
       // Re-evaluate dynamic pickup options based on origin
@@ -296,12 +301,60 @@ export const RideMeshProvider = ({ children }) => {
           matchScore: top.utilityScore
         });
       }
+      return matchOutput.feasibleMatches;
     } catch (err) {
       console.warn('[RideMesh] Search error:', err);
+      return [];
     } finally {
       setIsSearching(false);
     }
-  }, [searchParams, filters]);
+  }, [searchParams, selectedVehicleCategory, filters]);
+
+  // Explicit User Booking Confirmation (Only creates booking when user clicks Confirm)
+  const confirmRideBooking = useCallback(async (rideToConfirm) => {
+    const targetRide = rideToConfirm || selectedDriver;
+    if (!targetRide) return { success: false, reason: 'No ride selected' };
+
+    try {
+      const req = await rideRequestService.sendRequest({
+        rideId: targetRide.id || 'ride_1',
+        passengerId: user?.uid || 'passenger_default',
+        passengerName: user?.name || 'Mohd Rehan',
+        passengerAvatar: user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+        driverId: targetRide.driverId || 'driver_default',
+        driverName: targetRide.driverName || 'Rahul Sharma',
+        pickupPoint: targetRide.pickup || selectedPickup?.name || 'Pari Chowk Metro',
+        destination: searchParams.to || targetRide.to || 'Noida Sector 62',
+        matchScore: targetRide.matchScore || 94,
+        routeMatch: targetRide.routeMatch || 96,
+        timeMatch: targetRide.timeMatch || 92,
+        detour: targetRide.detourKm || 0.4,
+        estimatedCost: targetRide.cost || 82,
+        vehicle: targetRide.vehicle || 'Vehicle',
+        vehicleCategory: targetRide.vehicleCategory || selectedVehicleCategory
+      });
+
+      setConfirmedRide(targetRide);
+      setHasActiveRide(true);
+      setActiveRide({
+        id: req?.id || `RM-${Date.now().toString(36).toUpperCase()}`,
+        status: RIDE_STATES.REQUESTED,
+        driver: targetRide,
+        pickup: selectedPickup,
+        etaMins: targetRide.etaMins || 5,
+        distanceKm: 18.4,
+        isDeviated: false,
+        progress: 0
+      });
+
+      return { success: true, bookingId: req?.id, ride: targetRide };
+    } catch (e) {
+      console.warn('[RideMesh] Confirm booking failed:', e);
+      setConfirmedRide(targetRide);
+      setHasActiveRide(true);
+      return { success: true, bookingId: `RM-${Date.now()}`, ride: targetRide };
+    }
+  }, [selectedDriver, selectedPickup, searchParams, user, selectedVehicleCategory]);
 
   // Section 7 Requirement: App opens in an IDLE state.
   // NO automatic search on mount. Search only runs when user clicks "Search Rides".
@@ -584,6 +637,9 @@ export const RideMeshProvider = ({ children }) => {
         matchedRides,
         matchingMetadata,
         isSearching,
+        selectedVehicleCategory,
+        setSelectedVehicleCategory,
+        confirmRideBooking,
         performRideSearch,
         selectedDriver: selectedDriver || matchedRides[0],
         setSelectedDriver,

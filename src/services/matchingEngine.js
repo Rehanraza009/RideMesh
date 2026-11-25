@@ -64,6 +64,18 @@ export function parseTimeToMinutes(timeStr) {
   return (hours * 60) + minutes;
 }
 
+export function inferVehicleCategory(vehicleName = '') {
+  if (!vehicleName) return 'cab';
+  const v = String(vehicleName).toLowerCase();
+  if (v.includes('bike') || v.includes('splendor') || v.includes('pulsar') || v.includes('activa') || v.includes('motorcycle') || v.includes('scooter') || v.includes('bullet') || v.includes('royal enfield') || v.includes('two-wheeler')) {
+    return 'bike';
+  }
+  if (v.includes('auto') || v.includes('rickshaw') || v.includes('bajaj re') || v.includes('tvs king') || v.includes('e-rickshaw') || v.includes('three-wheeler')) {
+    return 'auto';
+  }
+  return 'cab';
+}
+
 /**
  * Step A: Candidate Filtering (Hard Constraints)
  * Checks whether a driver offer can physically and logically serve a passenger request.
@@ -141,6 +153,19 @@ export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG
       code: 'DETOUR_LIMIT_EXCEEDED',
       reason: `Estimated detour of ${detourEstimateKm} km exceeds driver detour tolerance of ${driverMaxDetour} km.`
     };
+  }
+
+  // 6. Vehicle Category constraint (if explicitly selected by passenger)
+  const reqCategory = (passenger.vehicleCategory || passenger.vehicleType || passenger.selectedVehicle || '').toLowerCase();
+  if (reqCategory && reqCategory !== 'all') {
+    const driverCategory = (driver.vehicleCategory || inferVehicleCategory(driver.vehicle || '')).toLowerCase();
+    if (driverCategory && driverCategory !== reqCategory) {
+      return {
+        isFeasible: false,
+        code: 'VEHICLE_CATEGORY_MISMATCH',
+        reason: `Driver vehicle (${driver.vehicle || driverCategory}) does not match requested category (${reqCategory}).`
+      };
+    }
   }
 
   return { isFeasible: true };
@@ -341,6 +366,8 @@ export async function runRideMatching(passengerRequest, driverOffers = [], optio
     // Human explanation
     const explanation = generateMatchExplanation(driver, features, scoring.score);
 
+    const driverCategory = driver.vehicleCategory || inferVehicleCategory(driver.vehicle || '');
+
     feasibleMatches.push({
       id: driver.id || driver.driverId,
       driverId: driver.driverId || driver.id,
@@ -349,16 +376,18 @@ export async function runRideMatching(passengerRequest, driverOffers = [], optio
       rating: driver.driverRating || driver.rating || 4.8,
       reviewCount: driver.reviewCount || 120,
       vehicle: driver.vehicle || 'Hyundai i20',
+      vehicleCategory: driverCategory,
       plate: driver.plate || 'UP16AB1234',
       from: driver.from || passengerRequest.from,
       to: driver.to || passengerRequest.to,
       time: driver.departureTime || driver.time || passengerRequest.time || '08:30 AM',
       seatsLeft: driver.availableSeats ?? driver.seatsLeft ?? 2,
       pickup: driver.pickup || 'Pari Chowk Metro',
-      cost: scoring.subScores ? features.rawMetrics.fare.farePerSeat : 60,
+      cost: driver.cost || (scoring.subScores ? features.rawMetrics.fare.farePerSeat : 60),
       totalTripCost: features.rawMetrics.fare.breakdown.operatingCost,
-      etaMins: features.rawMetrics.pickupEtaMin,
+      etaMins: driver.etaMins || features.rawMetrics.pickupEtaMin,
       detourKm: features.rawMetrics.detourKm,
+      pickupDistanceKm: Number((features.rawMetrics.originOffsetKm || 0.4).toFixed(1)),
       matchScore: scoring.score,
       subScores: scoring.subScores,
       formulaText: scoring.formulaText,

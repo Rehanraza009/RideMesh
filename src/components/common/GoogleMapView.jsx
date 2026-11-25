@@ -28,7 +28,12 @@ export const GoogleMapView = ({
   showDeviation = false,
   carProgress = 40,
   height = '100%',
-  style = {}
+  style = {},
+  routeActive = false,
+  fromLocation = null,
+  toLocation = null,
+  distanceKm = null,
+  durationMin = null
 }) => {
   const mapContainerRef = useRef(null);
   const googleMapInstanceRef = useRef(null);
@@ -273,15 +278,17 @@ export const GoogleMapView = ({
             />
 
             {/* Active Green Carpool Route Polyline */}
-            {(mode === 'home-driver' || mode === 'pickup' || mode === 'tracking') && (
-              <path
-                d="M 320 440 C 260 340, 220 300, 200 250 S 140 150, 90 70"
-                fill="none"
-                stroke="#059669"
-                strokeWidth="6"
-                strokeLinecap="round"
-                strokeDasharray={showDeviation ? '8 6' : 'none'}
-              />
+            {(routeActive || (fromLocation && toLocation) || mode === 'home-driver' || mode === 'pickup' || mode === 'tracking') && (
+              <g>
+                <path
+                  d="M 320 440 C 260 340, 220 300, 200 250 S 140 150, 90 70"
+                  fill="none"
+                  stroke="#059669"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                  strokeDasharray={showDeviation ? '8 6' : 'none'}
+                />
+              </g>
             )}
 
             {/* Route Deviation line */}
@@ -300,8 +307,41 @@ export const GoogleMapView = ({
               </g>
             )}
 
-            {/* Mode: Home Passenger - Live Location Pin + Nearby Available Drivers */}
-            {mode === 'home-passenger' && (
+            {/* Selected Route Waypoint Markers (Pickup & Destination Pins) */}
+            {(routeActive || (fromLocation && toLocation)) && (
+              <g>
+                {/* Pickup Marker (Green Pin) at Origin */}
+                <g transform="translate(320, 440)">
+                  <circle cx="0" cy="0" r="18" fill="#10B981" opacity="0.3" className="rm-pulse-anim" />
+                  <circle cx="0" cy="0" r="10" fill="#059669" stroke="#FFFFFF" strokeWidth="2.5" />
+                  <circle cx="0" cy="0" r="3.5" fill="#FFFFFF" />
+                  <g transform="translate(14, -18)">
+                    <rect x="0" y="0" width="84" height="20" rx="6" fill="#FFFFFF" stroke="#059669" strokeWidth="1.5" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.1))" />
+                    <circle cx="8" cy="10" r="3" fill="#10B981" />
+                    <text x="46" y="14" fill="#0F172A" fontSize="7.5" fontWeight="800" textAnchor="middle">
+                      {typeof fromLocation === 'string' ? (fromLocation.split(' ')[0] || 'Pickup') : (fromLocation?.name?.split(' ')[0] || 'Pickup')}
+                    </text>
+                  </g>
+                </g>
+
+                {/* Destination Marker (Red Pin) at Terminus */}
+                <g transform="translate(90, 70)">
+                  <circle cx="0" cy="0" r="18" fill="#EF4444" opacity="0.3" className="rm-pulse-anim" />
+                  <circle cx="0" cy="0" r="10" fill="#DC2626" stroke="#FFFFFF" strokeWidth="2.5" />
+                  <circle cx="0" cy="0" r="3.5" fill="#FFFFFF" />
+                  <g transform="translate(14, -18)">
+                    <rect x="0" y="0" width="84" height="20" rx="6" fill="#FFFFFF" stroke="#DC2626" strokeWidth="1.5" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.1))" />
+                    <circle cx="8" cy="10" r="3" fill="#DC2626" />
+                    <text x="46" y="14" fill="#0F172A" fontSize="7.5" fontWeight="800" textAnchor="middle">
+                      {typeof toLocation === 'string' ? (toLocation.split(' ')[0] || 'Drop') : (toLocation?.name?.split(' ')[0] || 'Drop')}
+                    </text>
+                  </g>
+                </g>
+              </g>
+            )}
+
+            {/* Mode: Home Passenger - Live Location Pin + Nearby Available Drivers (only if route not active) */}
+            {mode === 'home-passenger' && (!routeActive && (!fromLocation || !toLocation)) && (
               <g>
                 {/* User Current Location Beacon */}
                 <g transform="translate(195, 275)">
@@ -460,8 +500,31 @@ export const GoogleMapView = ({
         </div>
       )}
 
-      {/* Google Maps SDK Status & Key Configuration Banner */}
-      {!isGoogleLoaded && (
+      {/* Floating Journey Route Status Badge */}
+      {(routeActive || (fromLocation && toLocation)) ? (
+        <div
+          style={{
+            position: 'absolute',
+            top: 12,
+            left: 14,
+            zIndex: 35,
+            background: 'rgba(255, 255, 255, 0.96)',
+            backdropFilter: 'blur(8px)',
+            border: '1.5px solid #10B981',
+            borderRadius: 14,
+            padding: '6px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            boxShadow: '0 4px 14px rgba(16, 185, 129, 0.18)'
+          }}
+        >
+          <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981' }} className="rm-pulse-anim" />
+          <span style={{ fontSize: '0.74rem', fontWeight: '800', color: '#064E3B' }}>
+            {distanceKm ? `${distanceKm} km` : '18.4 km'} • ~{durationMin ? `${durationMin} min` : '26 min'} Expressway Corridor
+          </span>
+        </div>
+      ) : (!isGoogleLoaded && (
         <div
           style={{
             position: 'absolute',
@@ -481,10 +544,10 @@ export const GoogleMapView = ({
         >
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#059669' }} />
           <span style={{ fontSize: '0.66rem', fontWeight: '700', color: '#064E3B' }}>
-            Google Maps Ready • GPS ({mapCenter.lat.toFixed(4)}, {mapCenter.lng.toFixed(4)})
+            Live Map Ready • GPS ({mapCenter.lat.toFixed(4)}, {mapCenter.lng.toFixed(4)})
           </span>
         </div>
-      )}
+      ))}
 
       {/* Floating Zoom & Recenter Controls */}
       <div
