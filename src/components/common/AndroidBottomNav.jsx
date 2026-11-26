@@ -5,7 +5,7 @@
 // Driver   : Home (22) | My Rides (21) | Earnings (25) | Profile (26)
 // ==============================================================================
 import React from 'react';
-import { Home, Calendar, BookmarkCheck, User, TrendingUp, Car } from 'lucide-react';
+import { Home, Calendar, User, TrendingUp, Car, Activity } from 'lucide-react';
 import { useRideMesh } from '../../context/RideMeshContext';
 
 export const AndroidBottomNav = () => {
@@ -75,10 +75,10 @@ export const AndroidBottomNav = () => {
     );
   }
 
-  // PASSENGER MODE (4 Tabs: Home | My Rides | Bookings | Profile)
+  // PASSENGER MODE (4 Tabs: Home | My Rides | Activity | Profile - Matches Figma Blueprint)
   const isHome = currentScreen === 8;
   const isRides = currentScreen === 21;
-  const isBookings = currentScreen === 15 || currentScreen === 30 || currentScreen === 13;
+  const isActivity = currentScreen === 24 || currentScreen === 25;
   const isProfile = currentScreen === 26 || currentScreen === 27;
 
   return (
@@ -109,17 +109,17 @@ export const AndroidBottomNav = () => {
         {isRides && <div className="rm-nav-dot" />}
       </button>
 
-      {/* 3. Bookings */}
+      {/* 3. Activity */}
       <button
-        className={`rm-nav-item ${isBookings ? 'active' : ''}`}
-        onClick={() => goToScreen(21)} // Opens active/confirmed bookings in ride history
-        aria-label="Bookings"
+        className={`rm-nav-item ${isActivity ? 'active' : ''}`}
+        onClick={() => goToScreen(25)}
+        aria-label="Activity"
       >
         <div className="rm-nav-icon-wrap">
-          <BookmarkCheck size={22} strokeWidth={isBookings ? 2.5 : 1.8} />
+          <Activity size={22} strokeWidth={isActivity ? 2.5 : 1.8} />
         </div>
-        <span>Bookings</span>
-        {isBookings && <div className="rm-nav-dot" />}
+        <span>Activity</span>
+        {isActivity && <div className="rm-nav-dot" />}
       </button>
 
       {/* 4. Profile */}

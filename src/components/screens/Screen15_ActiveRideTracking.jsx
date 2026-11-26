@@ -457,7 +457,7 @@ export const Screen15_ActiveRideTracking = () => {
         </div>
       ) : (
         /* ==================================================================== */
-        /* CASE B: PASSENGER MODE LIVE TRACKING BOTTOM SHEET (POSTER SCREEN 6)  */
+        /* CASE B: PASSENGER MODE LIVE TRACKING BOTTOM SHEET (FIGMA P-11)       */
         /* ==================================================================== */
         <div
           style={{
@@ -465,44 +465,118 @@ export const Screen15_ActiveRideTracking = () => {
             borderTopLeftRadius: 26,
             borderTopRightRadius: 26,
             boxShadow: '0 -10px 30px rgba(0, 0, 0, 0.14)',
-            padding: '16px 20px 22px 20px',
+            padding: '14px 18px 20px 18px',
             zIndex: 30,
-            borderTop: '1px solid #E2E8F0'
+            borderTop: '1px solid #E2E8F0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10
           }}
         >
-          {/* Handle */}
-          <div style={{ width: 36, height: 4, borderRadius: 2, background: '#CBD5E1', margin: '0 auto 12px auto' }} />
+          {/* Drag Handle */}
+          <div style={{ width: 36, height: 4, borderRadius: 2, background: '#CBD5E1', margin: '0 auto 4px auto' }} />
 
-          {/* Heading: "Driver arriving in 5 min • 1.2 km" (Poster Screen 6) */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#2563EB' }} />
-              <span style={{ fontSize: '1rem', fontWeight: '900', color: '#0F172A' }}>
-                Driver arriving in {etaMins} min
+          {/* 5-Stage Live Status Stepper (Figma P-11) */}
+          <div
+            style={{
+              background: '#F8FAFC',
+              borderRadius: 14,
+              padding: '8px 10px',
+              border: '1px solid #E2E8F0'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <span style={{ fontSize: '0.72rem', fontWeight: '800', color: '#2563EB', textTransform: 'uppercase' }}>
+                RIDE STATUS • STAGE 3 OF 5
               </span>
-              <span style={{ fontSize: '0.9rem', color: '#64748B', fontWeight: '700' }}>
+              <span style={{ fontSize: '0.72rem', fontWeight: '800', color: '#16A34A' }}>
+                Arriving in ~{etaMins}m
+              </span>
+            </div>
+
+            {/* Stepper Dots & Line */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative' }}>
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: 10,
+                  right: 10,
+                  height: 2,
+                  background: '#E2E8F0',
+                  zIndex: 1,
+                  transform: 'translateY(-50%)'
+                }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: 10,
+                  width: '50%',
+                  height: 2,
+                  background: '#2563EB',
+                  zIndex: 2,
+                  transform: 'translateY(-50%)'
+                }}
+              />
+
+              {[
+                { label: 'Requested', done: true },
+                { label: 'Assigned', done: true },
+                { label: 'Arriving', active: true },
+                { label: 'Started', pending: true },
+                { label: 'Completed', pending: true }
+              ].map((st, i) => (
+                <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 3, gap: 2 }}>
+                  <div
+                    style={{
+                      width: st.active ? 14 : 10,
+                      height: st.active ? 14 : 10,
+                      borderRadius: '50%',
+                      background: st.done ? '#2563EB' : st.active ? '#10B981' : '#CBD5E1',
+                      border: st.active ? '3px solid #D1FAE5' : 'none',
+                      boxShadow: st.active ? '0 0 0 2px #10B981' : 'none'
+                    }}
+                  />
+                  <span style={{ fontSize: '0.58rem', fontWeight: st.active ? '800' : '600', color: st.active ? '#0F172A' : '#64748B' }}>
+                    {st.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Heading: "Driver is on the way (Arriving in 3 min)" */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981' }} className="rm-pulse-anim" />
+              <span style={{ fontSize: '0.96rem', fontWeight: '900', color: '#0F172A' }}>
+                Driver is on the way
+              </span>
+              <span style={{ fontSize: '0.82rem', color: '#64748B', fontWeight: '700' }}>
                 • {distanceKm} km
               </span>
             </div>
 
-            <button
-              onClick={() => setShowEndRideModal(true)}
+            {/* Security OTP Badge */}
+            <div
               style={{
-                background: '#DCFCE7',
-                border: '1px solid #86EFAC',
+                background: '#EFF6FF',
+                border: '1.5px solid #BFDBFE',
                 borderRadius: 10,
-                padding: '4px 8px',
-                color: '#15803D',
-                fontSize: '0.7rem',
-                fontWeight: '800',
-                cursor: 'pointer'
+                padding: '3px 8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4
               }}
             >
-              Arrived? Complete
-            </button>
+              <span style={{ fontSize: '0.64rem', color: '#64748B', fontWeight: '700' }}>OTP</span>
+              <span style={{ fontSize: '0.84rem', fontWeight: '900', color: '#2563EB', letterSpacing: '0.05em' }}>4829</span>
+            </div>
           </div>
 
-          {/* Driver Row: Avatar + Rahul Sharma ⭐ 4.8 + Hyundai i20 - UP16AB1234 */}
+          {/* Driver Card */}
           <div
             style={{
               display: 'flex',
@@ -510,19 +584,18 @@ export const Screen15_ActiveRideTracking = () => {
               justifyContent: 'space-between',
               background: '#F8FAFC',
               borderRadius: 16,
-              padding: '10px 14px',
-              border: '1px solid #E2E8F0',
-              marginBottom: 14
+              padding: '10px 12px',
+              border: '1px solid #E2E8F0'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <img
                 src={driver.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150'}
                 alt={driver.driverName || 'Driver'}
                 style={{
-                  width: 46,
-                  height: 46,
-                  borderRadius: 14,
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
                   objectFit: 'cover',
                   border: '2px solid #2563EB'
                 }}
@@ -530,81 +603,157 @@ export const Screen15_ActiveRideTracking = () => {
 
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: '0.98rem', fontWeight: '800', color: '#0F172A' }}>
-                    {driver.driverName || 'Rahul Sharma'}
+                  <span style={{ fontSize: '0.92rem', fontWeight: '800', color: '#0F172A' }}>
+                    {driver.driverName || 'Rohit Kumar'}
                   </span>
-                  <ShieldCheck size={16} color="#10B981" />
+                  <ShieldCheck size={15} color="#10B981" />
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                  <Star size={12} fill="#F59E0B" color="#F59E0B" />
-                  <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#B45309' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 1 }}>
+                  <Star size={11} fill="#F59E0B" color="#F59E0B" />
+                  <span style={{ fontSize: '0.74rem', fontWeight: '800', color: '#B45309' }}>
                     {driver.rating || '4.8'}
+                  </span>
+                  <span style={{ color: '#94A3B8', fontSize: '0.70rem' }}>•</span>
+                  <span style={{ fontSize: '0.74rem', color: '#64748B', fontWeight: '600' }}>
+                    {driver.vehicle || 'Hero Splendor Plus'}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Vehicle info */}
+            {/* Vehicle Plate & Fare */}
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: '0.84rem', fontWeight: '800', color: '#0F172A' }}>
-                {driver.vehicle || 'Hyundai i20'}
-              </div>
-              <div style={{ fontSize: '0.74rem', color: '#64748B', fontFamily: 'monospace' }}>
+              <div style={{ fontSize: '0.74rem', color: '#0F172A', fontWeight: '800', background: '#FFFFFF', padding: '2px 6px', borderRadius: 6, border: '1px solid #CBD5E1', fontFamily: 'monospace' }}>
                 {driver.plate || 'UP16AB1234'}
+              </div>
+              <div style={{ fontSize: '0.76rem', color: '#059669', fontWeight: '800', marginTop: 3 }}>
+                ₹{driver.cost || 82}
               </div>
             </div>
           </div>
 
-          {/* Two Action Buttons: [Chat] and [Cancel] */}
-          <div style={{ display: 'flex', gap: 10 }}>
-            {/* Chat Button (White button with border) */}
+          {/* 4 Clean Action Buttons: Call | Chat | SOS | Cancel */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+            {/* 1. Call */}
+            <a
+              href={`tel:${driver.phone || '+919876543210'}`}
+              style={{
+                height: 42,
+                borderRadius: 14,
+                background: '#EFF6FF',
+                border: '1px solid #BFDBFE',
+                color: '#2563EB',
+                fontSize: '0.76rem',
+                fontWeight: '800',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textDecoration: 'none',
+                gap: 2
+              }}
+              aria-label="Call Captain"
+            >
+              <Phone size={15} />
+              <span>Call</span>
+            </a>
+
+            {/* 2. Chat */}
             <button
               onClick={() => goToScreen(18)} // In-App Chat
               style={{
-                flex: 1,
-                height: 46,
-                borderRadius: 23,
+                height: 42,
+                borderRadius: 14,
                 background: '#FFFFFF',
                 border: '1.5px solid #CBD5E1',
                 color: '#0F172A',
-                fontSize: '0.92rem',
+                fontSize: '0.76rem',
                 fontWeight: '800',
                 display: 'flex',
+                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 8,
                 cursor: 'pointer',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.04)'
+                gap: 2
               }}
+              aria-label="Chat Captain"
             >
-              <MessageSquare size={17} color="#2563EB" />
+              <MessageSquare size={15} color="#2563EB" />
               <span>Chat</span>
             </button>
 
-            {/* Cancel Button (Light red / white button with border) */}
+            {/* 3. SOS */}
+            <button
+              onClick={() => goToScreen(17)} // Emergency SOS
+              style={{
+                height: 42,
+                borderRadius: 14,
+                background: '#FEF2F2',
+                border: '1px solid #FECACA',
+                color: '#DC2626',
+                fontSize: '0.76rem',
+                fontWeight: '800',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                gap: 2
+              }}
+              aria-label="Emergency SOS"
+            >
+              <ShieldAlert size={15} />
+              <span>SOS</span>
+            </button>
+
+            {/* 4. Cancel */}
             <button
               onClick={() => setShowCancelModal(true)}
               style={{
-                flex: 1,
-                height: 46,
-                borderRadius: 23,
+                height: 42,
+                borderRadius: 14,
                 background: '#FFFFFF',
                 border: '1.5px solid #FCA5A5',
                 color: '#DC2626',
-                fontSize: '0.92rem',
+                fontSize: '0.76rem',
                 fontWeight: '800',
                 display: 'flex',
+                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 8,
-                cursor: 'pointer'
+                cursor: 'pointer',
+                gap: 2
               }}
+              aria-label="Cancel Ride"
             >
-              <X size={17} color="#DC2626" />
+              <X size={15} />
               <span>Cancel</span>
             </button>
           </div>
+
+          {/* Test Simulation: Arrived? Complete Ride (Opens Screen 19) */}
+          <button
+            onClick={() => setShowEndRideModal(true)}
+            style={{
+              width: '100%',
+              height: 36,
+              borderRadius: 10,
+              background: '#ECFDF5',
+              border: '1px solid #A7F3D0',
+              color: '#059669',
+              fontSize: '0.74rem',
+              fontWeight: '800',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6
+            }}
+          >
+            <CheckCircle2 size={14} />
+            <span>Captain Arrived? Tap to Complete Trip (Screen 19)</span>
+          </button>
         </div>
       )}
 

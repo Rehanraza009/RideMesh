@@ -73,6 +73,9 @@ export function inferVehicleCategory(vehicleName = '') {
   if (v.includes('auto') || v.includes('rickshaw') || v.includes('bajaj re') || v.includes('tvs king') || v.includes('e-rickshaw') || v.includes('three-wheeler')) {
     return 'auto';
   }
+  if (v.includes('ertiga') || v.includes('innova') || v.includes('xl') || v.includes('suv') || v.includes('7-seater') || v.includes('scorpio') || v.includes('marazzo')) {
+    return 'cab_xl';
+  }
   return 'cab';
 }
 

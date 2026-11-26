@@ -229,6 +229,36 @@ export const STARTER_RIDES = [
     detourKm: 0.8,
     etaMins: 7,
     status: RIDE_STATUS.SCHEDULED
+  },
+
+  // --- CAB XL (6-7 Seater Spacious SUV / MUV) ---
+  {
+    id: 'ride_cab_xl_1',
+    driverId: 'drv_cab_xl_1',
+    driverName: 'Gurpreet Singh',
+    driverAvatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150',
+    rating: 4.9,
+    reviewCount: 175,
+    vehicle: 'Maruti Suzuki Ertiga XL',
+    vehicleCategory: 'cab_xl',
+    plate: 'DL12AB8844',
+    from: 'Greater Noida',
+    to: 'Noida Sector 62',
+    time: '08:40 AM',
+    departureTime: '08:40 AM',
+    availableSeats: 5,
+    seatsLeft: 4,
+    occupiedSeats: 1,
+    pickup: 'Pari Chowk Metro',
+    cost: 145,
+    pricePerPassenger: 145,
+    verified: true,
+    matchScore: 93,
+    routeMatch: 95,
+    timeMatch: 91,
+    detourKm: 0.5,
+    etaMins: 6,
+    status: RIDE_STATUS.SCHEDULED
   }
 ];
 
@@ -322,12 +352,14 @@ export const rideService = {
     const pool = availableRides || STARTER_RIDES;
     const bikeCount = pool.filter(r => (r.vehicleCategory === 'bike' || (r.vehicle && r.vehicle.toLowerCase().includes('splendor') || r.vehicle?.toLowerCase().includes('bike')))).length;
     const autoCount = pool.filter(r => (r.vehicleCategory === 'auto' || (r.vehicle && r.vehicle.toLowerCase().includes('auto')))).length;
-    const cabCount = pool.filter(r => (r.vehicleCategory === 'cab' || (!r.vehicleCategory && !r.vehicle?.toLowerCase().includes('bike') && !r.vehicle?.toLowerCase().includes('auto')))).length;
+    const cabCount = pool.filter(r => (r.vehicleCategory === 'cab' || (!r.vehicleCategory && !r.vehicle?.toLowerCase().includes('bike') && !r.vehicle?.toLowerCase().includes('auto') && !r.vehicle?.toLowerCase().includes('xl') && !r.vehicle?.toLowerCase().includes('ertiga')))).length;
+    const cabXlCount = pool.filter(r => (r.vehicleCategory === 'cab_xl' || (r.vehicle && (r.vehicle.toLowerCase().includes('ertiga') || r.vehicle.toLowerCase().includes('innova') || r.vehicle.toLowerCase().includes('xl'))))).length;
 
     // Fares scaled by distance & category operating models
     const bikeFare = Math.max(30, Math.round(20 + distanceKm * 1.35));
     const autoFare = Math.max(50, Math.round(30 + distanceKm * 2.2));
     const cabFare = Math.max(80, Math.round(45 + distanceKm * 3.1));
+    const cabXlFare = Math.max(120, Math.round(65 + distanceKm * 4.2));
 
     return [
       {
@@ -356,15 +388,27 @@ export const rideService = {
       },
       {
         id: 'cab',
-        name: 'Cab',
+        name: 'Cab Go',
         icon: 'cab',
         estimatedFare: cabFare,
         etaMins: 5,
         durationMins: baseDuration,
         availableCount: cabCount,
         description: 'Comfortable AC • 4 seats',
-        tag: 'Premium Comfort',
-        savings: 'Save ~35%'
+        tag: 'Affordable Cab',
+        savings: 'Save ~40%'
+      },
+      {
+        id: 'cab_xl',
+        name: 'Cab XL',
+        icon: 'cab_xl',
+        estimatedFare: cabXlFare,
+        etaMins: 6,
+        durationMins: baseDuration,
+        availableCount: cabXlCount,
+        description: 'Spacious 6-7 Seater • 6 seats',
+        tag: 'Extra Space & Groups',
+        savings: 'Save ~30%'
       }
     ];
   },
