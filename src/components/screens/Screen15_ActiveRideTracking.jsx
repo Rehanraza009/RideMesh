@@ -32,7 +32,8 @@ import {
   ShieldAlert,
   Navigation,
   MapPin,
-  Flag
+  Flag,
+  ChevronRight
 } from 'lucide-react';
 import { rideService, RIDE_STATUS } from '../../services/rideService';
 
@@ -63,6 +64,10 @@ export const Screen15_ActiveRideTracking = () => {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showEndRideModal, setShowEndRideModal] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
+  // 6-Stage Ride Status Progression (Requirement 8)
+  // 1: Finding Captain, 2: Captain Assigned, 3: Captain Arriving,
+  // 4: Captain Reached Pickup, 5: Ride Started, 6: Ride Completed
+  const [rideStage, setRideStage] = useState(3);
 
   // Driver onboard passengers (from reference poster Screen 10)
   const [passengersOnboard] = useState([
@@ -476,7 +481,7 @@ export const Screen15_ActiveRideTracking = () => {
           {/* Drag Handle */}
           <div style={{ width: 36, height: 4, borderRadius: 2, background: '#CBD5E1', margin: '0 auto 4px auto' }} />
 
-          {/* 5-Stage Live Status Stepper (Figma P-11) */}
+          {/* 6-Stage Live Status Stepper (Requirement 8) */}
           <div
             style={{
               background: '#F8FAFC',
@@ -486,11 +491,17 @@ export const Screen15_ActiveRideTracking = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontSize: '0.72rem', fontWeight: '800', color: '#2563EB', textTransform: 'uppercase' }}>
-                RIDE STATUS • STAGE 3 OF 5
+              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: '#2563EB', textTransform: 'uppercase' }}>
+                STAGE {rideStage} OF 6 • {
+                  rideStage === 1 ? 'FINDING CAPTAIN' :
+                  rideStage === 2 ? 'CAPTAIN ASSIGNED' :
+                  rideStage === 3 ? 'CAPTAIN ARRIVING' :
+                  rideStage === 4 ? 'REACHED PICKUP' :
+                  rideStage === 5 ? 'RIDE STARTED' : 'RIDE COMPLETED'
+                }
               </span>
-              <span style={{ fontSize: '0.72rem', fontWeight: '800', color: '#16A34A' }}>
-                Arriving in ~{etaMins}m
+              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: rideStage >= 5 ? '#059669' : '#16A34A' }}>
+                {rideStage < 4 ? `ETA ~${etaMins}m` : rideStage === 4 ? 'At Doorstep' : rideStage === 5 ? 'In Transit' : 'Completed'}
               </span>
             </div>
 
@@ -500,8 +511,8 @@ export const Screen15_ActiveRideTracking = () => {
                 style={{
                   position: 'absolute',
                   top: '50%',
-                  left: 10,
-                  right: 10,
+                  left: 8,
+                  right: 8,
                   height: 2,
                   background: '#E2E8F0',
                   zIndex: 1,
@@ -512,49 +523,79 @@ export const Screen15_ActiveRideTracking = () => {
                 style={{
                   position: 'absolute',
                   top: '50%',
-                  left: 10,
-                  width: '50%',
+                  left: 8,
+                  width: `${Math.min(100, ((rideStage - 1) / 5) * 100)}%`,
                   height: 2,
                   background: '#2563EB',
                   zIndex: 2,
-                  transform: 'translateY(-50%)'
+                  transform: 'translateY(-50%)',
+                  transition: 'width 0.3s ease'
                 }}
               />
 
               {[
-                { label: 'Requested', done: true },
-                { label: 'Assigned', done: true },
-                { label: 'Arriving', active: true },
-                { label: 'Started', pending: true },
-                { label: 'Completed', pending: true }
-              ].map((st, i) => (
-                <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 3, gap: 2 }}>
+                { id: 1, label: 'Finding' },
+                { id: 2, label: 'Assigned' },
+                { id: 3, label: 'Arriving' },
+                { id: 4, label: 'Pickup' },
+                { id: 5, label: 'Started' },
+                { id: 6, label: 'Done' }
+              ].map(st => {
+                const isDone = rideStage > st.id;
+                const isActive = rideStage === st.id;
+                return (
                   <div
+                    key={st.id}
+                    onClick={() => setRideStage(st.id)}
                     style={{
-                      width: st.active ? 14 : 10,
-                      height: st.active ? 14 : 10,
-                      borderRadius: '50%',
-                      background: st.done ? '#2563EB' : st.active ? '#10B981' : '#CBD5E1',
-                      border: st.active ? '3px solid #D1FAE5' : 'none',
-                      boxShadow: st.active ? '0 0 0 2px #10B981' : 'none'
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      zIndex: 3,
+                      gap: 2,
+                      cursor: 'pointer'
                     }}
-                  />
-                  <span style={{ fontSize: '0.58rem', fontWeight: st.active ? '800' : '600', color: st.active ? '#0F172A' : '#64748B' }}>
-                    {st.label}
-                  </span>
-                </div>
-              ))}
+                    title={`Stage ${st.id}: ${st.label}`}
+                  >
+                    <div
+                      style={{
+                        width: isActive ? 14 : 10,
+                        height: isActive ? 14 : 10,
+                        borderRadius: '50%',
+                        background: isDone ? '#2563EB' : isActive ? '#10B981' : '#CBD5E1',
+                        border: isActive ? '3px solid #D1FAE5' : 'none',
+                        boxShadow: isActive ? '0 0 0 2px #10B981' : 'none',
+                        transition: 'all 0.2s ease'
+                      }}
+                    />
+                    <span
+                      style={{
+                        fontSize: '0.55rem',
+                        fontWeight: isActive ? '800' : '600',
+                        color: isActive ? '#0F172A' : '#64748B'
+                      }}
+                    >
+                      {st.label}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          {/* Heading: "Driver is on the way (Arriving in 3 min)" */}
+          {/* Contextual Status Heading Banner */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981' }} className="rm-pulse-anim" />
-              <span style={{ fontSize: '0.96rem', fontWeight: '900', color: '#0F172A' }}>
-                Driver is on the way
+              <span style={{ fontSize: '0.94rem', fontWeight: '900', color: '#0F172A' }}>
+                {rideStage === 1 && 'Finding nearby captain...'}
+                {rideStage === 2 && 'Captain Assigned • Preparing'}
+                {rideStage === 3 && `Driver is on the way (~${etaMins} min)`}
+                {rideStage === 4 && 'Captain reached pickup point!'}
+                {rideStage === 5 && 'Ride in progress • Safe trip active'}
+                {rideStage === 6 && 'Ride Completed! 🎉'}
               </span>
-              <span style={{ fontSize: '0.82rem', color: '#64748B', fontWeight: '700' }}>
+              <span style={{ fontSize: '0.80rem', color: '#64748B', fontWeight: '700' }}>
                 • {distanceKm} km
               </span>
             </div>
@@ -732,28 +773,59 @@ export const Screen15_ActiveRideTracking = () => {
             </button>
           </div>
 
-          {/* Test Simulation: Arrived? Complete Ride (Opens Screen 19) */}
-          <button
-            onClick={() => setShowEndRideModal(true)}
-            style={{
-              width: '100%',
-              height: 36,
-              borderRadius: 10,
-              background: '#ECFDF5',
-              border: '1px solid #A7F3D0',
-              color: '#059669',
-              fontSize: '0.74rem',
-              fontWeight: '800',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6
-            }}
-          >
-            <CheckCircle2 size={14} />
-            <span>Captain Arrived? Tap to Complete Trip (Screen 19)</span>
-          </button>
+          {/* Stage Progression & Complete Trip Actions */}
+          <div style={{ display: 'flex', gap: 8 }}>
+            {rideStage < 6 ? (
+              <button
+                onClick={() => setRideStage(prev => Math.min(6, prev + 1))}
+                style={{
+                  flex: 1,
+                  height: 38,
+                  borderRadius: 12,
+                  background: '#EFF6FF',
+                  border: '1px solid #BFDBFE',
+                  color: '#2563EB',
+                  fontSize: '0.74rem',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 4
+                }}
+              >
+                <span>Stage {rideStage + 1}: {
+                  rideStage + 1 === 2 ? 'Assigned' :
+                  rideStage + 1 === 3 ? 'Arriving' :
+                  rideStage + 1 === 4 ? 'Reached Pickup' :
+                  rideStage + 1 === 5 ? 'Start Ride' : 'Complete'
+                }</span>
+                <ChevronRight size={14} />
+              </button>
+            ) : null}
+
+            <button
+              onClick={() => setShowEndRideModal(true)}
+              style={{
+                flex: 1,
+                height: 38,
+                borderRadius: 12,
+                background: '#ECFDF5',
+                border: '1px solid #A7F3D0',
+                color: '#059669',
+                fontSize: '0.74rem',
+                fontWeight: '800',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4
+              }}
+            >
+              <CheckCircle2 size={14} />
+              <span>Complete Ride (Screen 19)</span>
+            </button>
+          </div>
         </div>
       )}
 
