@@ -103,7 +103,7 @@ export const Screen15_ActiveRideTracking = () => {
           text: `Tracking live ride on RideMesh. ETA: ${etaMins} mins.`,
           url: window.location.href
         });
-      } catch {}
+      } catch { }
     } else {
       alert('Live tracking link copied to clipboard.');
     }
@@ -120,7 +120,7 @@ export const Screen15_ActiveRideTracking = () => {
     setHasActiveRide(false);
     try {
       await rideService.updateRideStatus(driver.id || 'ride_1', RIDE_STATUS.COMPLETED);
-    } catch {}
+    } catch { }
     goToScreen(19); // Screen 19: Ride Completed -> Rating
   };
 
