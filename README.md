@@ -3,58 +3,57 @@
 # 🚗 RideMesh — Move Smarter.
 
 **An Intelligent Dynamic Carpooling and Real-Time Mobility Management System**  
-*Optimized for Indian Urban Corridors • OpenStreetMap Integration • Algorithmic Multi-Factor Matching*
+*Built for Indian Urban Corridors • React + Capacitor + Kotlin Jetpack Compose • Algorithmic Multi-Factor Matching*
 
 [![Build Status](https://img.shields.io/badge/Build-Passing-10B981?style=for-the-badge&logo=vite)](https://github.com/Rehanraza009/RideMesh)
 [![Unit Tests](https://img.shields.io/badge/Tests-18%2F18%20Passing-2563EB?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
-[![Capacitor Android](https://img.shields.io/badge/Capacitor-Android%20v8.5-38B2AC?style=for-the-badge&logo=android)](https://github.com/Rehanraza009/RideMesh)
-[![Map Provider](https://img.shields.io/badge/Map-OpenStreetMap%20(Zero%20Billing)-F59E0B?style=for-the-badge&logo=openstreetmap)](https://github.com/Rehanraza009/RideMesh)
+[![Android Compose](https://img.shields.io/badge/Android-Jetpack%20Compose%20%2B%20Capacitor-38B2AC?style=for-the-badge&logo=android)](https://github.com/Rehanraza009/RideMesh)
+[![MapLibre](https://img.shields.io/badge/Native%20Maps-MapLibre%20OSM-F59E0B?style=for-the-badge&logo=openstreetmap)](https://github.com/Rehanraza009/RideMesh)
 [![Market](https://img.shields.io/badge/Market-India%20(%E2%82%B9%20INR)-E11D48?style=for-the-badge)](https://github.com/Rehanraza009/RideMesh)
 
 </div>
 
 ---
 
-## 📌 Executive Summary
+## 📌 Overview
 
-**RideMesh** is an open, cost-effective, and intelligent dynamic carpooling platform engineered specifically for high-density urban transit corridors in India (such as the Greater Noida – Noida – Delhi Expressway). 
+**RideMesh** is a dynamic carpooling and real-time mobility management platform tailored for high-density Indian commuter corridors (such as the **Greater Noida – Noida – Delhi NCR Expressway**).
 
-Unlike conventional high-commission ride-hailing services, RideMesh operates on a **zero-billing OpenStreetMap mapping engine** and a transparent **Fair-Share Operating Cost Model**, saving commuters up to 50% on daily travel expenses while reducing traffic congestion and vehicular emissions.
+Instead of relying on high-commission solo cab dispatch, RideMesh combines **corridor-aware multi-factor ride matching**, **dynamic pickup-point optimization**, and a **transparent fair-share operating cost model** (₹ INR) across both a **React + Vite + Capacitor** mobile web application and a **Kotlin + Jetpack Compose + MapLibre** native Android codebase.
 
 ---
 
-## 📐 System Architecture (5-Layer Modular Design)
+## 📐 System Architecture (5-Layer Design)
 
 ```mermaid
 flowchart TD
-    subgraph L1["Layer 1: Commuter Interface (Figma Approved)"]
-        UI_PASS["Passenger App (P-01 to P-12)"]
-        UI_CAPT["Captain / Driver Dashboard"]
-        UI_ADMIN["Admin Verification Console"]
+    subgraph L1["Layer 1: Commuter & Operations UI"]
+        UI_PASS["Passenger Flow (Home, Discovery, Tracking, Chat, SOS)"]
+        UI_CAPT["Captain / Driver Dashboard & Ride Publishing"]
+        UI_ADMIN["Native Kotlin Admin & Verification Console"]
     end
 
-    subgraph L2["Layer 2: Mobility Application Services"]
-        AUTH["Firebase Authentication (+91 OTP / Google)"]
-        DISCOV["Immediate Corridor Ride Discovery"]
-        LIFECYCLE["5-Stage Ride Lifecycle Machine"]
+    subgraph L2["Layer 2: Application & Lifecycle Services"]
+        AUTH["Firebase Auth (+91 / Google / Email)"]
+        DISCOV["Immediate Debounced Corridor Discovery"]
+        LIFECYCLE["6-Stage Active Ride Progression & State Machine"]
     end
 
-    subgraph L3["Layer 3: Geospatial Intelligence & Decision Engine"]
-        MATCH["Multi-Factor Matching Engine\n(Score = w1·Route + w2·Time + w3·Pickup + w4·Cap - w5·Wait - w6·Detour)"]
-        OPT_PICK["Dynamic Pickup Point Optimizer (Walking vs Detour)"]
-        DEV_MON["Real-Time Route Deviation & Telemetry Service"]
-        COST["Fair-Share Cost & Fuel Split Calculator"]
+    subgraph L3["Layer 3: Geospatial Intelligence Engine"]
+        MATCH["Multi-Factor Matching Engine\n(Route, Time, Pickup, Capacity, Wait & Detour Penalties)"]
+        OPT_PICK["Dynamic Pickup Point Optimizer (Walk vs. Detour Utility)"]
+        DEV_MON["Route Deviation & Corridor Telemetry Monitor"]
+        COST["Fair-Share Operating Cost & Fuel Split Calculator"]
     end
 
-    subgraph L4["Layer 4: Data & Cloud Infrastructure"]
-        OSM["OpenStreetMap & Leaflet Geospatial Tiles (No Billing)"]
-        FIRESTORE["Cloud Firestore (Real-Time Subscriptions)"]
-        STORAGE["Firebase Cloud Storage (Encrypted KYC Docs)"]
+    subgraph L4["Layer 4: Mapping & Cloud Infrastructure"]
+        MAPS["MapLibre Native SDK (Android) & Interactive Map View (Web)"]
+        FIREBASE["Cloud Firestore, Realtime Database & Cloud Storage"]
     end
 
-    subgraph L5["Layer 5: Verification & Benchmark Reproducibility"]
-        TESTS["Node.js Test Suite (18/18 Passing Across 6 Modules)"]
-        BENCH["Scenario Evaluation Module & CSV Benchmark"]
+    subgraph L5["Layer 5: Verification & Benchmarking"]
+        TESTS["Node Test Runner (18/18 Unit Tests Across 6 Suites)"]
+        BENCH["Evaluation Engine & Deterministic CSV Benchmark"]
     end
 
     L1 --> L2
@@ -65,89 +64,94 @@ flowchart TD
 
 ---
 
-## 🌟 Key Application Features
+## 🌟 Core Features
 
-### 1. 🗺️ Zero-Billing OpenStreetMap Integration
-- **Independent Geospatial Infrastructure:** Completely free from proprietary Google Maps API billing limits.
-- **Corridor Route Visualization:** High-performance polyline rendering with interactive transit waypoints and real-time GPS telemetry.
-- **Dynamic Recenter & Waypoints:** Live user geolocation tracking with high-contrast pickup (🟢 Green) and destination (🔴 Red) beacons.
+### 1. 🧭 Streamlined Passenger Experience (`Screen8_HomePassenger.jsx`)
+- **Personalized Home & Map-First Layout:** Clean RideMesh header with greeting, unread notification indicator, profile shortcut, floating route summary pill, and GPS recenter button.
+- **In-Place Location Selection:** Direct editable Pickup (🟢) and Destination (🔴) inputs with instant clear controls, one-tap location swap, focus-aware verified transit hub chips (*Pari Chowk, Noida Sector 62, Galgotias University, Botanical Garden, Connaught Place, Knowledge Park II*), and same-location validation.
+- **Ride Timing & Riders:** Quick toggle between `Ride Now` and `Schedule`, plus an interactive rider count stepper (`1–4`).
+- **4 Indian Mobility Categories:**
+  - 🛵 **Bike** — Fastest through traffic (1 seat)
+  - 🛺 **Auto** — Eco-friendly urban transit (up to 3 seats)
+  - 🚗 **Cab Go** — Comfortable AC carpool (up to 4 seats)
+  - 🚙 **Cab XL** — Spacious 6–7 seater SUV/MUV carpool
+- **SmartShare Best Match Card:** Highlights the top-ranked captain with algorithmic compatibility score (`% Fit`), 4-metric breakdown (*Route Overlap, Added Waiting, Driver Detour, Estimated Savings*), verified badge, vehicle & plate info, and solo-vs-shared fare comparison.
+- **Explicit Booking Review Sheet:** Displays route summary, captain details, itemized fare breakdown (base fare, distance fare, SmartShare discount, platform fee), UPI/Cash payment selector, and an explicit **Confirm Booking** button before creating a booking.
 
-### 2. ⚡ 5-Step Seamless Passenger Flow (`P-03` to `P-11`)
-- **P-03 — Ride Home:** Maximized interactive map with compact floating destination search bar and quick transit hubs (*Pari Chowk, Sector 62, Galgotias University, Botanical Garden*).
-- **P-04 — Location Selection:** Clean pickup & destination inputs with one-tap location swap and duplicate-location validation.
-- **P-05 — Ride Timing:** Seamless selection between `⚡ Ride Now` (2-5 min pickup) and `📅 Schedule Ride`, with passenger counter stepper.
-- **P-06 — Vehicle Categories:** Dedicated Indian mobility cards:
-  - 🛵 **Bike:** ₹42 • 2 min away • Quickest in traffic
-  - 🛺 **Auto:** ₹70 • 3 min away • Eco-friendly 3-seater
-  - 🚗 **Cab Go:** ₹110 • 5 min away • AC Hatchback / Sedan
-  - 🚙 **Cab XL:** ₹145 • 6 min away • Spacious 6-7 seater MUV/SUV
-- **P-07 & P-08 — SmartShare Carpool Matching:**
-  - **Algorithmic Fit Badge:** Displays genuine compatibility (e.g., `88/100 Fit`).
-  - **4-Metric Transparency Grid:** Route overlap (88%), Added waiting (~2 min), Driver detour (+0.4 km), and Estimated savings (₹45).
-  - **Clear Savings:** Shared fare comparison (**₹82** vs ~~₹128~~ solo fare).
-- **P-09 — Dynamic Pickup Point Optimization:** Evaluates 3 intelligent meeting points (*Recommended 10m walk, Less Walking doorstep, Lower Detour*).
-- **P-10 — Trip Summary & Explicit Booking Confirmation:** Transparent itemized receipt (Base Fare, Distance, SmartShare discount, Platform fee) with UPI payment selection and strict explicit confirmation.
-- **P-11 — Live Ride Tracking:** 5-stage progress indicator (*Requested → Assigned → Arriving → Started → Completed*), Security OTP code (`4829`), Driver profile card, and instant Call, Chat, Emergency SOS, and Cancel options.
+### 2. 🛰️ 6-Stage Active Ride Tracking (`Screen15_ActiveRideTracking.jsx`)
+- Interactive **6-Stage Ride Status Stepper**:
+  1. **Finding Captain**
+  2. **Captain Assigned**
+  3. **Captain Arriving** (live ETA & distance countdown)
+  4. **Captain Reached Pickup**
+  5. **Ride Started**
+  6. **Ride Completed**
+- Includes **Security OTP Badge** (`4829`), Share Trip, direct **Call**, **In-App Chat** (`Screen18`), **Emergency SOS** (`Screen17`), and **Cancel Ride** confirmation dialog.
 
-### 3. 🛡️ Captain Verification & Safety
-- **Indian KYC Onboarding:** DL (Driving Licence), RC (Registration Certificate), Insurance, and PUC document uploads with verification state tracking.
-- **In-App Safety & Emergency SOS:** Direct one-tap SOS emergency trigger dispatching location telemetry.
+### 3. 📱 Role-Aware Navigation & Theme Support (`AndroidBottomNav.jsx`)
+- **Passenger Navigation:** 4 consistent tabs — **Home**, **My Rides**, **Activity**, and **Profile** with Android safe-area padding.
+- **Driver Navigation:** **Home**, **My Rides**, **Earnings**, and **Profile**.
+- **Light & Dark Themes:** Full CSS variable theming (`[data-theme="dark"]` & light defaults).
+
+### 4. 🤖 Native Android Module (`android/`)
+- **Kotlin + Jetpack Compose** (`compileSdk 35`, `minSdk 24`, Material 3, Navigation Compose) with ViewModels (including `AdminViewModel.kt`), Firebase Auth/Firestore/Realtime DB, Google Play Services Location, and **MapLibre Native Android SDK** (`org.maplibre.gl:android-sdk:11.5.2`) for OpenStreetMap rendering.
 
 ---
 
 ## 🧮 Algorithmic Formulation
 
-### 1. Multi-Factor Compatibility Score
-Candidate ranking calculates a normalized, reproducible weighted score:
+### 1. Multi-Factor Compatibility Score (`src/services/matchingEngine.js`)
+Feasible candidates are scored in $[0, 100]$ after passing hard constraints (driver status, seat availability, departure time tolerance, origin/destination proximity, detour limit, and selected vehicle category):
 
 $$\text{Score} = w_{\text{route}} \cdot S_{\text{route}} + w_{\text{time}} \cdot S_{\text{time}} + w_{\text{pickup}} \cdot S_{\text{pickup}} + w_{\text{cap}} \cdot S_{\text{cap}} - w_{\text{wait}} \cdot P_{\text{wait}} - w_{\text{detour}} \cdot P_{\text{detour}}$$
 
-Where:
-- $w_{\text{route}} = 0.35$ (corridor spatial overlap)
-- $w_{\text{time}} = 0.25$ (departure time window alignment)
-- $w_{\text{pickup}} = 0.15$ (proximity and pickup feasibility)
-- $w_{\text{capacity}} = 0.10$ (vehicle seat capacity fit)
-- $w_{\text{wait}} = 0.08$ (passenger wait penalty)
-- $w_{\text{detour}} = 0.07$ (driver detour penalty)
+Configured weights:
+- $w_{\text{route}} = 0.35$ — Spatial corridor overlap
+- $w_{\text{time}} = 0.25$ — Departure time window alignment
+- $w_{\text{pickup}} = 0.15$ — Pickup proximity & feasibility
+- $w_{\text{capacity}} = 0.10$ — Vehicle seat capacity fit
+- $w_{\text{wait}} = 0.08$ — Passenger waiting penalty
+- $w_{\text{detour}} = 0.07$ — Driver detour penalty
 
-### 2. Fair-Share Cost Calculation
-$$\text{Cost}_{\text{passenger}} = \frac{\text{Distance} \times \text{Rate}_{\text{category}} + \text{TollShare}}{1 + \text{Occupants}} + \text{PlatformFee}$$
+### 2. Fair-Share Cost Model (`src/services/costCalculator.js`)
+Passenger fuel and toll expenses are split transparently among vehicle occupants (`₹6.50/km` baseline operating cost + corridor toll allocation + `₹5` platform fee + 18% GST on platform fee).
 
 ---
 
-## 📂 Project Directory Structure
+## 📂 Project Structure
 
 ```text
 RideMesh/
-├── android/                        # Android Studio Native / Capacitor Project
-│   ├── app/src/main/
-│   │   ├── assets/public/          # Compiled Production Web Assets
-│   │   ├── java/com/ridemesh/app/  # Kotlin Android Activities & ViewModels
-│   │   └── AndroidManifest.xml     # Location & Network Permissions
+├── android/                                  # Native Android & Capacitor Project
+│   └── app/src/main/
+│       ├── assets/public/                    # Synced Vite production bundle
+│       ├── java/com/ridemesh/app/
+│       │   ├── data/                         # Repositories & data models
+│       │   ├── domain/                       # Domain logic
+│       │   ├── ui/                           # Compose screens, components & ViewModels
+│       │   ├── MainActivity.kt               # Main Android entry activity
+│       │   └── RideMeshApplication.kt        # Application setup
+│       └── AndroidManifest.xml
 ├── src/
 │   ├── components/
-│   │   ├── common/                 # Reusable UI (OSM Map, BottomNav, StatusBar)
-│   │   │   ├── GoogleMapView.jsx   # Leaflet OpenStreetMap Engine
-│   │   │   └── AndroidBottomNav.jsx # Role-Aware 4-Tab Navigation
-│   │   └── screens/                # Application Screens (P-01 to P-30)
-│   │       ├── Screen8_HomePassenger.jsx      # Passenger Experience & Matching
-│   │       ├── Screen15_ActiveRideTracking.jsx # Live Ride Tracking & Stepper
-│   │       └── Screen22_DriverDashboard.jsx   # Captain Operations & Ride Offers
-│   ├── context/
-│   │   └── RideMeshContext.jsx     # Global Application State & Store
-│   └── services/
-│       ├── matchingEngine.js       # Algorithmic Route-Aware Matcher
-│       ├── pickupOptimizer.js      # Optimal Meeting Point Selector
-│       ├── routeDeviationService.js # Corridor Telemetry & Deviation Alerts
-│       ├── costCalculator.js       # Transparent Fare Splitting
-│       └── rideService.js          # Firestore & Mobility Service Layer
-├── test/                           # Automated Verification Suite
-│   ├── matchingEngine.test.js      # Unit Tests for Multi-Factor Engine
-│   ├── pickupOptimizer.test.js     # Unit Tests for Pickup Selection
-│   └── costCalculator.test.js      # Tests for Operating Cost Calculation
-├── capacitor.config.json           # Capacitor Native Configuration
-├── package.json                    # Project Dependencies & Scripts
-└── vite.config.js                  # Vite Build Configuration
+│   │   ├── common/
+│   │   │   ├── AndroidBottomNav.jsx          # Role-based 4-tab bottom navigation
+│   │   │   ├── AndroidStatusBar.jsx          # Mobile status bar
+│   │   │   ├── GoogleMapView.jsx             # Map view (Google Maps JS SDK / interactive fallback)
+│   │   │   └── ...                           # Search sheets, pickers, notifications, modals
+│   │   └── screens/                          # Application screens (Screen1 – Screen30)
+│   │       ├── Screen8_HomePassenger.jsx     # Passenger Home, Location, Vehicle & Best Match UI
+│   │       ├── Screen15_ActiveRideTracking.jsx # 6-stage live tracking & safety controls
+│   │       ├── Screen22_DriverDashboard.jsx  # Captain dashboard
+│   │       └── ...
+│   ├── config/maps.js                        # Verified Delhi NCR hubs & map config
+│   ├── context/RideMeshContext.jsx           # Global state, auth, search & booking context
+│   └── services/                             # Matching, pickup optimization, cost & Firebase services
+├── test/
+│   └── matching.test.js                      # 18 automated unit tests across 6 suites
+├── capacitor.config.json
+├── package.json
+└── vite.config.js
 ```
 
 ---
@@ -155,50 +159,21 @@ RideMesh/
 ## 🚀 Getting Started
 
 ### Prerequisites
-- **Node.js**: v18.0.0 or higher
-- **npm**: v9.0.0 or higher
-- **Android Studio**: Iguana / Jellyfish / Ladybug (for building APK)
-- **Java JDK**: 17 or 21
+- **Node.js** v18+ & **npm** v9+
+- **Android Studio** & **Java JDK 17** (for native Android builds)
 
-### 1. Installation
+### Install & Run Web App
 ```bash
-# Clone the repository
 git clone https://github.com/Rehanraza009/RideMesh.git
 cd RideMesh
-
-# Install dependencies
 npm install
-```
-
-### 2. Running Web Development Server
-```bash
 npm run dev
-# Server running at http://localhost:5173
 ```
 
-### 3. Running Automated Test Suite
+### Run Automated Tests
 ```bash
 npm test
-# Executes all 18 unit tests across 6 test suites
 ```
-
-### 4. Compiling & Synchronizing Native Android Build
-```bash
-# Build production web bundle
-npm run build
-
-# Synchronize assets into Android Studio project
-npx cap sync android
-
-# Open project in Android Studio
-npx cap open android
-```
-
----
-
-## 🧪 Automated Test Verification
-
-RideMesh includes a built-in automated test suite covering all decision logic:
 
 ```text
 TAP version 13
@@ -208,16 +183,18 @@ ok 3 - Cost Calculator & Operating Model (2 tests)
 ok 4 - Ride-State Machine & Role Authorization (2 tests)
 ok 5 - Route Deviation Monitoring Service (2 tests)
 ok 6 - Research Evaluation Module & Benchmark Reproducibility (2 tests)
-1..6
-# tests 18
-# suites 6
-# pass 18
-# fail 0
+# tests 18 | suites 6 | pass 18 | fail 0
+```
+
+### Build & Sync Android Assets
+```bash
+npm run build
+npx cap sync android
+npx cap open android
 ```
 
 ---
 
-## 📄 License & Attribution
+## 📄 License
 
-Developed with ❤️ for the Indian Mobility Ecosystem.  
-Licensed under the [MIT License](LICENSE).
+Developed for the Indian Urban Mobility Ecosystem.
