@@ -75,9 +75,9 @@ export const AndroidBottomNav = () => {
     );
   }
 
-  // PASSENGER MODE (4 Tabs: Home | My Rides | Activity | Profile - Matches Figma Blueprint)
+  // PASSENGER MODE (4 Tabs: Home | Rides | Activity | Profile)
   const isHome = currentScreen === 8;
-  const isRides = currentScreen === 21;
+  const isRides = currentScreen === 21 || currentScreen === 10 || currentScreen === 11 || currentScreen === 12 || currentScreen === 13 || currentScreen === 15;
   const isActivity = currentScreen === 24 || currentScreen === 25;
   const isProfile = currentScreen === 26 || currentScreen === 27;
 
@@ -96,16 +96,16 @@ export const AndroidBottomNav = () => {
         {isHome && <div className="rm-nav-dot" />}
       </button>
 
-      {/* 2. My Rides */}
+      {/* 2. Rides */}
       <button
         className={`rm-nav-item ${isRides ? 'active' : ''}`}
         onClick={() => goToScreen(21)}
-        aria-label="My Rides"
+        aria-label="Rides"
       >
         <div className="rm-nav-icon-wrap">
           <Calendar size={22} strokeWidth={isRides ? 2.5 : 1.8} />
         </div>
-        <span>My Rides</span>
+        <span>Rides</span>
         {isRides && <div className="rm-nav-dot" />}
       </button>
 

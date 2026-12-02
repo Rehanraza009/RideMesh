@@ -15,6 +15,7 @@ import React, { useState } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { AndroidBottomNav } from '../common/AndroidBottomNav';
+import { RideMeshLogo } from '../common/RideMeshLogo';
 import {
   User,
   Car,
@@ -42,7 +43,7 @@ import {
 } from 'lucide-react';
 
 export const Screen26_Profile = () => {
-  const { user, role, activeMode, logout, goToScreen, setIsNotificationOpen } = useRideMesh();
+  const { user, role, activeMode, logout, goToScreen, setIsNotificationOpen, savedPlaces, rideHistory } = useRideMesh();
 
   const isDriver = role === 'driver' || activeMode === 'driver';
 
@@ -60,12 +61,16 @@ export const Screen26_Profile = () => {
   const vehicleName = user?.vehicle || 'Hyundai i20 (UP16AB1234)';
 
   // Passenger details
-  const passengerName = user?.name || 'Mohd Rehan';
+  const passengerName = user?.name || 'RideMesh Commuter';
   const passengerAvatar = user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
   const passengerEmail = user?.email || 'passenger@ridemesh.demo';
   const passengerPhone = user?.phone || '+91 98765 43210';
   const passengerRating = user?.rating || 4.9;
-  const passengerRides = user?.totalRides || 28;
+  const passengerRides = (rideHistory?.completed?.length || 0) + (rideHistory?.upcoming?.length || 0);
+  const savedPlaceSummary = [
+    savedPlaces?.home?.name ? `Home: ${savedPlaces.home.name}` : null,
+    savedPlaces?.work?.name ? `Work: ${savedPlaces.work.name}` : null
+  ].filter(Boolean).join(' • ');
 
   // Driver profile menu sections
   const driverSections = [
@@ -153,57 +158,57 @@ export const Screen26_Profile = () => {
     {
       id: 'personal',
       label: 'Personal Information',
-      icon: <User size={18} color="#2563EB" />,
+      icon: <User size={18} color="#2864F0" />,
       detail: passengerEmail,
       action: () => alert(`Passenger: ${passengerName}\nEmail: ${passengerEmail}\nPhone: ${passengerPhone}`)
     },
     {
       id: 'saved_places',
       label: 'Saved Locations',
-      icon: <MapPin size={18} color="#2563EB" />,
-      detail: 'Home, College, Work TechZone',
+      icon: <MapPin size={18} color="#2864F0" />,
+      detail: savedPlaceSummary || 'No saved places yet — set Home or Work from Search',
       action: () => goToScreen(8)
     },
     {
       id: 'payment',
       label: 'Payment Methods',
-      icon: <CreditCard size={18} color="#2563EB" />,
+      icon: <CreditCard size={18} color="#2864F0" />,
       detail: 'UPI (GPay/PhonePe) & Razorpay',
       action: () => goToScreen(30)
     },
     {
       id: 'rides',
       label: 'Ride History & Bookings',
-      icon: <Calendar size={18} color="#2563EB" />,
-      detail: `${passengerRides} completed trips`,
+      icon: <Calendar size={18} color="#2864F0" />,
+      detail: passengerRides > 0 ? `${passengerRides} booked/completed trips` : 'No trips booked yet',
       action: () => goToScreen(21)
     },
     {
       id: 'sustainability',
       label: 'Eco Impact & CO₂ Dashboard',
-      icon: <Leaf size={18} color="#16A34A" />,
+      icon: <Leaf size={18} color="#35D6B0" />,
       detail: 'CO₂ emissions saved & green badges',
       action: () => goToScreen(25)
     },
     {
       id: 'research_eval',
       label: 'Research Benchmark (Layer 5)',
-      icon: <BarChart3 size={18} color="#2563EB" />,
+      icon: <BarChart3 size={18} color="#2864F0" />,
       detail: 'Benchmark 4 matching strategies & export CSV',
       action: () => goToScreen(24)
     },
     {
       id: 'safety',
       label: 'Safety & Emergency Contacts',
-      icon: <Shield size={18} color="#16A34A" />,
+      icon: <Shield size={18} color="#35D6B0" />,
       detail: 'SOS trigger, Trusted Contacts',
       action: () => goToScreen(17)
     },
     {
       id: 'notifications',
       label: 'Notifications',
-      icon: <Bell size={18} color="#2563EB" />,
-      detail: 'Driver arrival & booking updates',
+      icon: <Bell size={18} color="#2864F0" />,
+      detail: 'Captain arrival & booking updates',
       action: () => setIsNotificationOpen(true)
     },
     {
@@ -216,7 +221,7 @@ export const Screen26_Profile = () => {
     {
       id: 'help',
       label: 'Help & Support',
-      icon: <HelpCircle size={18} color="#2563EB" />,
+      icon: <HelpCircle size={18} color="#2864F0" />,
       detail: '24/7 dedicated commuter care',
       action: () => alert('RideMesh Commuter Support:\nhelp@ridemesh.demo\nHelpline: 1800-RIDE-MESH')
     },
@@ -224,8 +229,8 @@ export const Screen26_Profile = () => {
       id: 'about',
       label: 'About RideMesh',
       icon: <FileText size={18} color="#64748B" />,
-      detail: 'Privacy terms & carpool ethics v2.4',
-      action: () => alert('RideMesh Mobility v2.4 (Android)\nSHARE • SAVE • MOVE TOGETHER')
+      detail: 'Connecting Mobility • v2.4',
+      action: () => alert('RideMesh — Connecting Mobility (v2.4 Android)')
     }
   ];
 
@@ -238,7 +243,7 @@ export const Screen26_Profile = () => {
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        background: '#F8FAFC',
+        background: 'var(--rm-bg, #F5F7FB)',
         justifyContent: 'space-between',
         position: 'relative'
       }}
@@ -249,9 +254,9 @@ export const Screen26_Profile = () => {
         {/* Role-Specific Header Card */}
         <div
           style={{
-            background: '#FFFFFF',
+            background: 'var(--rm-surface, #FFFFFF)',
             padding: '20px 20px 18px 20px',
-            borderBottom: '1px solid #E2E8F0',
+            borderBottom: '1px solid var(--rm-border, #E2E8F0)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -268,8 +273,8 @@ export const Screen26_Profile = () => {
                 height: '100%',
                 borderRadius: 26,
                 objectFit: 'cover',
-                border: '3px solid #2563EB',
-                boxShadow: '0 6px 18px rgba(37, 99, 235, 0.20)'
+                border: '3px solid var(--rm-primary, #2864F0)',
+                boxShadow: '0 6px 18px rgba(40, 100, 240, 0.20)'
               }}
             />
             <div
@@ -277,8 +282,8 @@ export const Screen26_Profile = () => {
                 position: 'absolute',
                 bottom: -4,
                 right: -4,
-                background: '#10B981',
-                color: '#FFFFFF',
+                background: 'var(--rm-accent, #35D6B0)',
+                color: '#101B35',
                 borderRadius: '50%',
                 padding: 4,
                 display: 'flex',
@@ -296,13 +301,13 @@ export const Screen26_Profile = () => {
                 fontFamily: 'var(--rm-font-display)',
                 fontSize: '1.35rem',
                 fontWeight: '900',
-                color: '#0F2E5C',
+                color: 'var(--rm-text-primary, #101B35)',
                 margin: 0
               }}
             >
               {isDriver ? driverName : passengerName}
             </h2>
-            <CheckCircle2 size={17} color="#2563EB" />
+            <CheckCircle2 size={17} color="#2864F0" />
           </div>
 
           {/* Role Pill Label */}
@@ -443,6 +448,12 @@ export const Screen26_Profile = () => {
             <LogOut size={18} />
             <span>Logout Account</span>
           </button>
+
+          {!isDriver && (
+            <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 6, opacity: 0.9 }}>
+              <RideMeshLogo variant="horizontal" size="sm" />
+            </div>
+          )}
         </div>
       </div>
 

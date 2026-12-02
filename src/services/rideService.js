@@ -12,7 +12,8 @@ import {
 import {
   estimateRoadDistanceKm,
   estimateDrivingMinutes,
-  resolveCoordinates
+  resolveCoordinates,
+  calculateRouteSummary
 } from './geoUtils';
 
 export const RIDE_STATUS = {
@@ -259,6 +260,92 @@ export const STARTER_RIDES = [
     detourKm: 0.5,
     etaMins: 6,
     status: RIDE_STATUS.SCHEDULED
+  },
+
+  // --- DELHI / NOIDA SECTOR 18 CORRIDOR CAPTAINS ---
+  {
+    id: 'ride_delhi_bike_1',
+    driverId: 'drv_delhi_bike_1',
+    driverName: 'Sandeep Yadav',
+    driverAvatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150',
+    rating: 4.8,
+    reviewCount: 142,
+    vehicle: 'Honda Shine 125',
+    vehicleCategory: 'bike',
+    plate: 'DL8SB4421',
+    from: 'Greater Noida',
+    to: 'Connaught Place',
+    time: '08:30 AM',
+    departureTime: '08:30 AM',
+    availableSeats: 1,
+    seatsLeft: 1,
+    occupiedSeats: 0,
+    pickup: 'Pari Chowk Metro',
+    cost: 88,
+    pricePerPassenger: 88,
+    verified: true,
+    matchScore: 91,
+    routeMatch: 93,
+    timeMatch: 89,
+    detourKm: 0.4,
+    etaMins: 3,
+    status: RIDE_STATUS.SCHEDULED
+  },
+  {
+    id: 'ride_delhi_auto_1',
+    driverId: 'drv_delhi_auto_1',
+    driverName: 'Ramesh Tiwari',
+    driverAvatar: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?w=150',
+    rating: 4.7,
+    reviewCount: 198,
+    vehicle: 'Bajaj RE CNG Auto',
+    vehicleCategory: 'auto',
+    plate: 'DL1R9921',
+    from: 'Greater Noida',
+    to: 'Connaught Place',
+    time: '08:35 AM',
+    departureTime: '08:35 AM',
+    availableSeats: 3,
+    seatsLeft: 2,
+    occupiedSeats: 1,
+    pickup: 'Knowledge Park II',
+    cost: 135,
+    pricePerPassenger: 135,
+    verified: true,
+    matchScore: 90,
+    routeMatch: 92,
+    timeMatch: 88,
+    detourKm: 0.5,
+    etaMins: 4,
+    status: RIDE_STATUS.SCHEDULED
+  },
+  {
+    id: 'ride_delhi_cab_1',
+    driverId: 'drv_delhi_cab_1',
+    driverName: 'Karan Mehta',
+    driverAvatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
+    rating: 4.9,
+    reviewCount: 230,
+    vehicle: 'Maruti Dzire Tour',
+    vehicleCategory: 'cab',
+    plate: 'DL1ZA7712',
+    from: 'Greater Noida',
+    to: 'Connaught Place',
+    time: '08:35 AM',
+    departureTime: '08:35 AM',
+    availableSeats: 3,
+    seatsLeft: 3,
+    occupiedSeats: 0,
+    pickup: 'Pari Chowk Metro',
+    cost: 185,
+    pricePerPassenger: 185,
+    verified: true,
+    matchScore: 93,
+    routeMatch: 95,
+    timeMatch: 92,
+    detourKm: 0.4,
+    etaMins: 5,
+    status: RIDE_STATUS.SCHEDULED
   }
 ];
 
@@ -313,101 +400,146 @@ export const rideService = {
     return firestoreSetDoc(COLLECTIONS.RIDES, rideId, { status });
   },
 
-  // Search available rides with optional vehicle category filtering
+  // Search available rides with fast Firestore timeout + instant starter pool fallback
   async searchAvailableRides(from = '', to = '', vehicleCategory = '') {
-    try {
-      const rides = await firestoreQueryDocs(COLLECTIONS.RIDES, [
-        { field: 'status', op: '==', value: RIDE_STATUS.SCHEDULED }
-      ]);
-
-      const candidatePool = (rides && rides.length > 0) ? rides : STARTER_RIDES;
-
-      if (!vehicleCategory || vehicleCategory === 'all') {
-        return candidatePool;
-      }
-
-      const targetCat = vehicleCategory.toLowerCase();
-      return candidatePool.filter(r => {
-        const cat = (r.vehicleCategory || (r.vehicle && r.vehicle.toLowerCase().includes('bike') ? 'bike' : (r.vehicle && r.vehicle.toLowerCase().includes('auto') ? 'auto' : 'cab')));
-        return cat.toLowerCase() === targetCat;
-      });
-    } catch {
-      // Fallback to in-memory starter rides on network or permission boundaries
-      const pool = STARTER_RIDES;
+    const filterPool = (pool) => {
       if (!vehicleCategory || vehicleCategory === 'all') {
         return pool;
       }
       const targetCat = vehicleCategory.toLowerCase();
-      return pool.filter(r => (r.vehicleCategory || 'cab').toLowerCase() === targetCat);
+      return pool.filter(r => {
+        const cat = (
+          r.vehicleCategory ||
+          (r.vehicle && r.vehicle.toLowerCase().includes('bike')
+            ? 'bike'
+            : r.vehicle && r.vehicle.toLowerCase().includes('auto')
+              ? 'auto'
+              : r.vehicle && (r.vehicle.toLowerCase().includes('xl') || r.vehicle.toLowerCase().includes('ertiga'))
+                ? 'cab_xl'
+                : 'cab')
+        );
+        return cat.toLowerCase() === targetCat;
+      });
+    };
+
+    try {
+      const firestorePromise = firestoreQueryDocs(COLLECTIONS.RIDES, [
+        { field: 'status', op: '==', value: RIDE_STATUS.SCHEDULED }
+      ]);
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve([]), 450));
+      const rides = await Promise.race([firestorePromise, timeoutPromise]);
+
+      const candidatePool = (rides && rides.length > 0) ? rides : STARTER_RIDES;
+      return filterPool(candidatePool);
+    } catch {
+      return filterPool(STARTER_RIDES);
     }
   },
 
-  // Calculate distance, duration, and dynamic vehicle category estimates for UI
-  getVehicleCategoryEstimates(from = 'Galgotias University', to = 'Noida Sector 62', availableRides = STARTER_RIDES) {
-    const p1 = resolveCoordinates(from);
-    const p2 = resolveCoordinates(to);
-    const distanceKm = estimateRoadDistanceKm(p1, p2) || 18.4;
-    const baseDuration = estimateDrivingMinutes(distanceKm, true) || 26;
+  // Calculate distance, duration, and dynamic Distance+Time vehicle fares for UI
+  getVehicleCategoryEstimates(
+    from = 'Galgotias University',
+    to = 'Noida Sector 62',
+    availableRides = STARTER_RIDES,
+    fromCoords = null,
+    toCoords = null
+  ) {
+    const summary = calculateRouteSummary(from, to, fromCoords, toCoords);
+    const distanceKm = summary.isValid ? summary.distanceKm : 18.4;
+    const baseDuration = summary.isValid ? summary.durationMin : 26;
 
-    const pool = availableRides || STARTER_RIDES;
-    const bikeCount = pool.filter(r => (r.vehicleCategory === 'bike' || (r.vehicle && r.vehicle.toLowerCase().includes('splendor') || r.vehicle?.toLowerCase().includes('bike')))).length;
+    const pool = (availableRides && availableRides.length > 0) ? availableRides : STARTER_RIDES;
+    const bikeCount = pool.filter(r => (r.vehicleCategory === 'bike' || (r.vehicle && (r.vehicle.toLowerCase().includes('splendor') || r.vehicle.toLowerCase().includes('bike'))))).length;
     const autoCount = pool.filter(r => (r.vehicleCategory === 'auto' || (r.vehicle && r.vehicle.toLowerCase().includes('auto')))).length;
     const cabCount = pool.filter(r => (r.vehicleCategory === 'cab' || (!r.vehicleCategory && !r.vehicle?.toLowerCase().includes('bike') && !r.vehicle?.toLowerCase().includes('auto') && !r.vehicle?.toLowerCase().includes('xl') && !r.vehicle?.toLowerCase().includes('ertiga')))).length;
     const cabXlCount = pool.filter(r => (r.vehicleCategory === 'cab_xl' || (r.vehicle && (r.vehicle.toLowerCase().includes('ertiga') || r.vehicle.toLowerCase().includes('innova') || r.vehicle.toLowerCase().includes('xl'))))).length;
 
-    // Fares scaled by distance & category operating models
-    const bikeFare = Math.max(30, Math.round(20 + distanceKm * 1.35));
-    const autoFare = Math.max(50, Math.round(30 + distanceKm * 2.2));
-    const cabFare = Math.max(80, Math.round(45 + distanceKm * 3.1));
-    const cabXlFare = Math.max(120, Math.round(65 + distanceKm * 4.2));
+    const formatDropTime = (minsFromNow) => {
+      const d = new Date(Date.now() + minsFromNow * 60000);
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    };
+
+    // Transparent Distance + Time Fare Calculation (Indian Mobility Model)
+    const bikeDur = Math.max(8, Math.round(baseDuration * 0.80));
+    const autoDur = Math.max(10, Math.round(baseDuration * 0.95));
+    const cabDur = Math.max(10, baseDuration);
+    const cabXlDur = Math.max(11, Math.round(baseDuration * 1.04));
+
+    const buildFare = (base, perKm, perMin, dur, minFare) => {
+      const distPart = Math.round(distanceKm * perKm);
+      const timePart = Math.round(dur * perMin);
+      const total = Math.max(minFare, base + distPart + timePart);
+      return { baseFare: base, distanceFare: distPart, timeFare: timePart, total };
+    };
+
+    const bikeCalc = buildFare(15, 1.4, 0.35, bikeDur, 25);
+    const autoCalc = buildFare(22, 2.3, 0.55, autoDur, 45);
+    const cabCalc = buildFare(35, 3.2, 0.75, cabDur, 75);
+    const cabXlCalc = buildFare(50, 4.4, 0.95, cabXlDur, 110);
 
     return [
       {
         id: 'bike',
         name: 'Bike',
+        subtitle: 'Quickest in traffic • 1 seat',
         icon: 'bike',
-        estimatedFare: bikeFare,
+        estimatedFare: bikeCalc.total,
+        fareBreakdown: bikeCalc,
+        distanceKm,
         etaMins: 2,
-        durationMins: Math.max(12, Math.round(baseDuration * 0.85)),
-        availableCount: bikeCount,
+        durationMins: bikeDur,
+        dropTimeLabel: formatDropTime(2 + bikeDur),
+        availableCount: Math.max(1, bikeCount),
         description: 'Fastest in traffic • 1 seat',
-        tag: 'Quick & Affordable',
+        tag: 'Fastest',
         savings: 'Save ~65%'
       },
       {
         id: 'auto',
         name: 'Auto',
+        subtitle: 'Doorstep pickup • 3 seats',
         icon: 'auto',
-        estimatedFare: autoFare,
+        estimatedFare: autoCalc.total,
+        fareBreakdown: autoCalc,
+        distanceKm,
         etaMins: 3,
-        durationMins: Math.max(15, Math.round(baseDuration * 0.95)),
-        availableCount: autoCount,
+        durationMins: autoDur,
+        dropTimeLabel: formatDropTime(3 + autoDur),
+        availableCount: Math.max(1, autoCount),
         description: 'Eco-friendly • 3 seats',
-        tag: 'Popular Choice',
+        tag: 'Popular',
         savings: 'Save ~50%'
       },
       {
         id: 'cab',
         name: 'Cab Go',
+        subtitle: 'AC Sedan / Hatch • 4 seats',
         icon: 'cab',
-        estimatedFare: cabFare,
+        estimatedFare: cabCalc.total,
+        fareBreakdown: cabCalc,
+        distanceKm,
         etaMins: 5,
-        durationMins: baseDuration,
-        availableCount: cabCount,
+        durationMins: cabDur,
+        dropTimeLabel: formatDropTime(5 + cabDur),
+        availableCount: Math.max(1, cabCount),
         description: 'Comfortable AC • 4 seats',
-        tag: 'Affordable Cab',
+        tag: 'SmartShare',
         savings: 'Save ~40%'
       },
       {
         id: 'cab_xl',
         name: 'Cab XL',
+        subtitle: 'Spacious SUV / MUV • 6 seats',
         icon: 'cab_xl',
-        estimatedFare: cabXlFare,
+        estimatedFare: cabXlCalc.total,
+        fareBreakdown: cabXlCalc,
+        distanceKm,
         etaMins: 6,
-        durationMins: baseDuration,
-        availableCount: cabXlCount,
+        durationMins: cabXlDur,
+        dropTimeLabel: formatDropTime(6 + cabXlDur),
+        availableCount: Math.max(1, cabXlCount),
         description: 'Spacious 6-7 Seater • 6 seats',
-        tag: 'Extra Space & Groups',
+        tag: 'Group',
         savings: 'Save ~30%'
       }
     ];

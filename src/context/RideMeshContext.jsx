@@ -13,6 +13,7 @@ import { sustainabilityService } from '../services/sustainabilityService';
 import { earningsService } from '../services/earningsService';
 import { runRideMatching } from '../services/matchingEngine';
 import { optimizePickupPoints } from '../services/pickupOptimizer';
+import { calculateRouteSummary } from '../services/geoUtils';
 import { RIDE_STATES, validateStateTransition } from '../services/rideLifecycle';
 
 const RideMeshContext = createContext(null);
@@ -223,17 +224,74 @@ export const RideMeshProvider = ({ children }) => {
     vehicleCategory: 'cab'
   });
 
-  const recentPlaces = [
-    { name: 'Noida Sector 62 (Electronic City)', category: 'Work', subtitle: 'TechZone, Expressway' },
-    { name: 'Knowledge Park III, Greater Noida', category: 'College', subtitle: 'Campus Sector' },
-    { name: 'DLF Mall of India, Noida Sector 18', category: 'Shopping', subtitle: 'Metro Station Area' },
-    { name: 'Botanical Garden Metro Station', category: 'Transit', subtitle: 'Blue / Magenta Line' }
-  ];
+  const [recentPlaces, setRecentPlaces] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ridemesh_recent_places');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [savedPlaces, setSavedPlaces] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ridemesh_saved_places');
+      const parsed = saved ? JSON.parse(saved) : null;
+      return parsed && typeof parsed === 'object' ? { home: parsed.home || null, work: parsed.work || null } : { home: null, work: null };
+    } catch {
+      return { home: null, work: null };
+    }
+  });
+
+  const addRecentPlace = useCallback((place) => {
+    const entry = typeof place === 'string'
+      ? { name: place, subtitle: '' }
+      : place;
+    if (!entry?.name || !entry.name.trim()) return;
+    setRecentPlaces((prev) => {
+      const filtered = prev.filter((item) => item.name?.toLowerCase() !== entry.name.toLowerCase());
+      const next = [entry, ...filtered].slice(0, 6);
+      try {
+        localStorage.setItem('ridemesh_recent_places', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const saveNamedPlace = useCallback((slot, place) => {
+    if (slot !== 'home' && slot !== 'work') return;
+    const entry = !place
+      ? null
+      : (typeof place === 'string' ? { name: place, subtitle: '' } : place);
+    setSavedPlaces((prev) => {
+      const next = { ...prev, [slot]: entry };
+      try {
+        localStorage.setItem('ridemesh_saved_places', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
   const selectDestination = useCallback((place) => {
-    setSearchParams(prev => ({ ...prev, to: place }));
+    const placeName = typeof place === 'string' ? place : place?.name;
+    const coords = typeof place === 'object' && place?.lat && place?.lng
+      ? { lat: place.lat, lng: place.lng }
+      : undefined;
+    if (placeName) {
+      addRecentPlace(typeof place === 'string' ? { name: placeName } : place);
+    }
+    setSearchParams(prev => ({
+      ...prev,
+      to: placeName || prev.to,
+      ...(coords ? { toCoords: coords } : {})
+    }));
     setIsDestinationSearchOpen(false);
-  }, []);
+  }, [addRecentPlace]);
 
   // Filter settings
   const [filters, setFilters] = useState({
@@ -266,7 +324,7 @@ export const RideMeshProvider = ({ children }) => {
   const performRideSearch = useCallback(async (params = searchParams) => {
     setIsSearching(true);
     try {
-      const category = params?.vehicleCategory || selectedVehicleCategory || 'all';
+      const category = params?.vehicleCategory || 'all';
       const availableDrivers = await rideService.searchAvailableRides(params?.from, params?.to, category);
 
       const matchOutput = await runRideMatching({ ...params, vehicleCategory: category }, availableDrivers, {
@@ -308,51 +366,117 @@ export const RideMeshProvider = ({ children }) => {
     } finally {
       setIsSearching(false);
     }
-  }, [searchParams, selectedVehicleCategory, filters]);
+  }, [searchParams, filters]);
 
   // Explicit User Booking Confirmation (Only creates booking when user clicks Confirm)
   const confirmRideBooking = useCallback(async (rideToConfirm) => {
     const targetRide = rideToConfirm || selectedDriver;
-    if (!targetRide) return { success: false, reason: 'No ride selected' };
+    if (!targetRide) {
+      return { success: false, error: 'Please select a ride option before confirming.' };
+    }
+
+    const fromLoc = (searchParams.from || targetRide.from || '').trim();
+    const toLoc = (searchParams.to || targetRide.to || '').trim();
+    if (!fromLoc || !toLoc) {
+      return { success: false, error: 'Please select both pickup and destination locations.' };
+    }
+    if (fromLoc.toLowerCase() === toLoc.toLowerCase()) {
+      return { success: false, error: 'Pickup and destination cannot be the same location.' };
+    }
+
+    const routeSummary = calculateRouteSummary(
+      fromLoc,
+      toLoc,
+      searchParams.fromCoords,
+      searchParams.toCoords
+    );
+    const bookingDistanceKm = targetRide.distanceKm || routeSummary.distanceKm || 0;
+    const bookingDurationMin = targetRide.durationMin || routeSummary.durationMin || 0;
 
     try {
       const req = await rideRequestService.sendRequest({
         rideId: targetRide.id || 'ride_1',
         passengerId: user?.uid || 'passenger_default',
-        passengerName: user?.name || 'Mohd Rehan',
-        passengerAvatar: user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+        passengerName: user?.name || 'RideMesh Passenger',
+        passengerAvatar: user?.avatar || '',
         driverId: targetRide.driverId || 'driver_default',
-        driverName: targetRide.driverName || 'Rahul Sharma',
-        pickupPoint: targetRide.pickup || selectedPickup?.name || 'Pari Chowk Metro',
-        destination: searchParams.to || targetRide.to || 'Noida Sector 62',
+        driverName: targetRide.driverName || targetRide.driver || 'Assigned Captain',
+        pickupPoint: selectedPickup?.name || targetRide.pickup || fromLoc,
+        from: fromLoc,
+        destination: toLoc,
         matchScore: targetRide.matchScore || 94,
         routeMatch: targetRide.routeMatch || 96,
         timeMatch: targetRide.timeMatch || 92,
         detour: targetRide.detourKm || 0.4,
-        estimatedCost: targetRide.cost || 82,
-        vehicle: targetRide.vehicle || 'Vehicle',
-        vehicleCategory: targetRide.vehicleCategory || selectedVehicleCategory
+        estimatedCost: targetRide.cost || 0,
+        vehicle: targetRide.vehicle || targetRide.vehicleCategory || 'Cab',
+        vehicleCategory: targetRide.vehicleCategory || selectedVehicleCategory,
+        distanceKm: bookingDistanceKm,
+        durationMin: bookingDurationMin
       });
 
-      setConfirmedRide(targetRide);
+      if (!req || !req.id) {
+        return { success: false, error: 'Booking request did not return a confirmation ID. Please try again.' };
+      }
+
+      const bookingId = req.id;
+      const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const dateLabel = new Date().toLocaleDateString([], { day: 'numeric', month: 'short' });
+
+      setConfirmedRide({
+        ...targetRide,
+        bookingId,
+        from: fromLoc,
+        to: toLoc,
+        pickup: selectedPickup?.name || targetRide.pickup || fromLoc,
+        distanceKm: bookingDistanceKm,
+        durationMin: bookingDurationMin
+      });
       setHasActiveRide(true);
       setActiveRide({
-        id: req?.id || `RM-${Date.now().toString(36).toUpperCase()}`,
+        id: bookingId,
+        rideId: targetRide.id || 'ride_1',
         status: RIDE_STATES.REQUESTED,
         driver: targetRide,
-        pickup: selectedPickup,
-        etaMins: targetRide.etaMins || 5,
-        distanceKm: 18.4,
+        pickup: selectedPickup || { name: fromLoc },
+        from: fromLoc,
+        to: toLoc,
+        fromCoords: searchParams.fromCoords || null,
+        toCoords: searchParams.toCoords || null,
+        etaMins: targetRide.etaMins || 4,
+        distanceKm: bookingDistanceKm,
+        durationMin: bookingDurationMin,
+        cost: targetRide.cost || 0,
         isDeviated: false,
-        progress: 0
+        progress: 0,
+        createdAt: new Date().toISOString()
       });
 
-      return { success: true, bookingId: req?.id, ride: targetRide };
-    } catch (e) {
-      console.warn('[RideMesh] Confirm booking failed:', e);
-      setConfirmedRide(targetRide);
-      setHasActiveRide(true);
-      return { success: true, bookingId: `RM-${Date.now()}`, ride: targetRide };
+      setRideHistory((prev) => ({
+        ...prev,
+        upcoming: [
+          {
+            id: bookingId,
+            date: dateLabel,
+            route: `${fromLoc} → ${toLoc}`,
+            pickupPoint: selectedPickup?.name || fromLoc,
+            time: nowLabel,
+            status: 'Confirmed',
+            driver: targetRide.driverName || targetRide.driver || 'Assigned Captain',
+            vehicle: targetRide.vehicle || targetRide.vehicleCategory || 'Cab',
+            cost: targetRide.cost || 0
+          },
+          ...(prev.upcoming || []).filter((r) => r.id !== bookingId)
+        ]
+      }));
+
+      return { success: true, bookingId, ride: targetRide };
+    } catch (err) {
+      console.error('[RideMesh] Booking confirmation failed:', err);
+      return {
+        success: false,
+        error: err?.message || 'Unable to confirm booking right now. Please check your connection and try again.'
+      };
     }
   }, [selectedDriver, selectedPickup, searchParams, user, selectedVehicleCategory]);
 
@@ -482,50 +606,94 @@ export const RideMeshProvider = ({ children }) => {
     }
   }, [user?.uid, activeMode]);
 
-  // Ride History
-  const [rideHistory, setRideHistory] = useState({
-    upcoming: [
-      {
-        id: 101,
-        date: 'Tomorrow, 11 Sep',
-        route: 'Greater Noida → Noida Sector 62',
-        time: '09:00 AM',
-        status: 'Confirmed',
-        driver: 'Rahul Sharma',
-        vehicle: 'Hyundai Creta (UP16AB****)',
-        cost: 82
+  // Ride History (Persisted real bookings only — no fake pre-populated history)
+  const [rideHistory, setRideHistory] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ridemesh_ride_history');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          upcoming: Array.isArray(parsed.upcoming) ? parsed.upcoming : [],
+          completed: Array.isArray(parsed.completed) ? parsed.completed : [],
+          cancelled: Array.isArray(parsed.cancelled) ? parsed.cancelled : []
+        };
       }
-    ],
-    completed: [
-      {
-        id: 102,
-        date: '8 Sep',
-        route: 'Noida → Delhi Connaught Place',
-        time: '06:15 PM',
-        cost: 95,
-        rating: 5.0,
-        driver: 'Aakash Verma'
-      },
-      {
-        id: 103,
-        date: '7 Sep',
-        route: 'Greater Noida → Noida Sector 18',
-        time: '08:45 AM',
-        cost: 78,
-        rating: 4.8,
-        driver: 'Sameer Khan'
-      },
-      {
-        id: 104,
-        date: '4 Sep',
-        route: 'Noida Sector 62 → Greater Noida Alpha 1',
-        time: '07:00 PM',
-        cost: 85,
-        rating: 4.9,
-        driver: 'Priya Mehta'
-      }
-    ]
+    } catch {
+      // ignore parse errors
+    }
+    return { upcoming: [], completed: [], cancelled: [] };
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ridemesh_ride_history', JSON.stringify(rideHistory));
+    } catch {
+      // ignore storage errors
+    }
+  }, [rideHistory]);
+
+  const cancelActiveBooking = useCallback(async (reason = 'Cancelled by passenger') => {
+    const current = activeRide;
+    if (current?.id) {
+      try {
+        await rideRequestService.cancelRequest(current.id);
+      } catch (err) {
+        console.warn('[RideMesh] Request cancellation sync warning:', err);
+      }
+      const routeText = `${current.from || 'Pickup'} → ${current.to || 'Destination'}`;
+      setRideHistory((prev) => ({
+        ...prev,
+        upcoming: (prev.upcoming || []).filter((r) => r.id !== current.id),
+        cancelled: [
+          {
+            id: current.id,
+            date: new Date().toLocaleDateString([], { day: 'numeric', month: 'short' }),
+            route: routeText,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            driver: current.driver?.driverName || current.driver?.driver || 'Captain',
+            cost: current.cost || current.driver?.cost || 0,
+            reason
+          },
+          ...(prev.cancelled || []).filter((r) => r.id !== current.id)
+        ]
+      }));
+    }
+    setActiveRide(null);
+    setHasActiveRide(false);
+    setConfirmedRide(null);
+  }, [activeRide]);
+
+  const completeActiveBooking = useCallback((ratingValue = null) => {
+    const current = activeRide || confirmedRide;
+    if (current) {
+      const bookingId = current.id || current.bookingId || `RM-${Date.now().toString(36).toUpperCase()}`;
+      const routeText = `${current.from || 'Pickup'} → ${current.to || 'Destination'}`;
+      setRideHistory((prev) => {
+        const exists = (prev.completed || []).some((r) => r.id === bookingId);
+        const updatedCompleted = exists
+          ? (prev.completed || []).map((r) => (r.id === bookingId && ratingValue ? { ...r, rating: ratingValue } : r))
+          : [
+              {
+                id: bookingId,
+                date: new Date().toLocaleDateString([], { day: 'numeric', month: 'short' }),
+                route: routeText,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                cost: current.cost || current.driver?.cost || 0,
+                rating: ratingValue,
+                driver: current.driver?.driverName || current.driverName || current.driver?.driver || 'Captain'
+              },
+              ...(prev.completed || [])
+            ];
+        return {
+          ...prev,
+          upcoming: (prev.upcoming || []).filter((r) => r.id !== bookingId),
+          completed: updatedCompleted
+        };
+      });
+    }
+    setActiveRide(null);
+    setHasActiveRide(false);
+  }, [activeRide, confirmedRide]);
 
   // Sustainability Data
   const [sustainabilityData] = useState(() => sustainabilityService.calculateImpact(24, 480));
@@ -623,6 +791,9 @@ export const RideMeshProvider = ({ children }) => {
         isDestinationSearchOpen,
         setIsDestinationSearchOpen,
         recentPlaces,
+        addRecentPlace,
+        savedPlaces,
+        saveNamedPlace,
         selectDestination,
         isAILoading,
         setIsAILoading,
@@ -640,6 +811,8 @@ export const RideMeshProvider = ({ children }) => {
         selectedVehicleCategory,
         setSelectedVehicleCategory,
         confirmRideBooking,
+        cancelActiveBooking,
+        completeActiveBooking,
         performRideSearch,
         selectedDriver: selectedDriver || matchedRides[0],
         setSelectedDriver,

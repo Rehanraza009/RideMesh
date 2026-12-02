@@ -164,29 +164,77 @@ export const CORRIDOR_LOCATIONS = {
   EXPRESSWAY_TOLL: { lat: 28.5020, lng: 77.4480, name: 'Expressway Toll Gate' },
   SECTOR_137_METRO: { lat: 28.5130, lng: 77.4080, name: 'Sector 137 Metro' },
   BOTANICAL_GARDEN: { lat: 28.5644, lng: 77.3344, name: 'Botanical Garden Metro' },
-  SECTOR_18_NOIDA: { lat: 28.5672, lng: 77.3211, name: 'Noida Sector 18 (Atta/Mall)' },
+  SECTOR_18_NOIDA: { lat: 28.5672, lng: 77.3211, name: 'DLF Mall / Noida Sector 18' },
   NOIDA_SECTOR_62: { lat: 28.6280, lng: 77.3649, name: 'Noida Sector 62 (Electronic City)' },
-  INDIRAPURAM_GHAZIABAD: { lat: 28.6410, lng: 77.3720, name: 'Indirapuram Habitat Centre' }
+  INDIRAPURAM_GHAZIABAD: { lat: 28.6410, lng: 77.3720, name: 'Indirapuram Habitat Centre' },
+  CONNAUGHT_PLACE: { lat: 28.6315, lng: 77.2167, name: 'Connaught Place (Inner Circle)' },
+  INDIA_GATE: { lat: 28.6129, lng: 77.2295, name: 'India Gate & Kartavya Path' }
 };
 
 /**
- * Resolve text name or place object to coordinates
+ * Resolve text name, coordinate string "(lat, lng)", or place object to coordinates
  */
-export function resolveCoordinates(place) {
+export function resolveCoordinates(place, fallbackCoords = null) {
+  if (fallbackCoords && typeof fallbackCoords.lat === 'number' && typeof fallbackCoords.lng === 'number') {
+    return fallbackCoords;
+  }
   if (!place) return CORRIDOR_LOCATIONS.PARI_CHOWK;
-  if (typeof place === 'object' && typeof place.lat === 'number') {
+  if (typeof place === 'object' && typeof place.lat === 'number' && typeof place.lng === 'number') {
     return place;
   }
 
-  const query = String(place).toLowerCase();
+  const raw = String(place);
+  // Extract inline GPS coordinates like "Current Location (28.4744, 77.5040)"
+  const coordMatch = raw.match(/\((-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\)/);
+  if (coordMatch) {
+    const lat = parseFloat(coordMatch[1]);
+    const lng = parseFloat(coordMatch[2]);
+    if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+      return { lat, lng, name: raw };
+    }
+  }
+
+  const query = raw.toLowerCase();
   if (query.includes('galgotias')) return CORRIDOR_LOCATIONS.GALGOTIAS_UNIVERSITY;
   if (query.includes('pari chowk')) return CORRIDOR_LOCATIONS.PARI_CHOWK;
   if (query.includes('knowledge park') || query.includes('kp')) return CORRIDOR_LOCATIONS.KNOWLEDGE_PARK_2;
   if (query.includes('alpha')) return CORRIDOR_LOCATIONS.ALPHA_1_COMMERCIAL;
+  if (query.includes('137')) return CORRIDOR_LOCATIONS.SECTOR_137_METRO;
   if (query.includes('botanical')) return CORRIDOR_LOCATIONS.BOTANICAL_GARDEN;
-  if (query.includes('18') || query.includes('dlf')) return CORRIDOR_LOCATIONS.SECTOR_18_NOIDA;
+  if (query.includes('18') || query.includes('dlf') || query.includes('atta')) return CORRIDOR_LOCATIONS.SECTOR_18_NOIDA;
   if (query.includes('62') || query.includes('electronic')) return CORRIDOR_LOCATIONS.NOIDA_SECTOR_62;
   if (query.includes('indirapuram')) return CORRIDOR_LOCATIONS.INDIRAPURAM_GHAZIABAD;
+  if (query.includes('connaught') || query.includes('cp')) return CORRIDOR_LOCATIONS.CONNAUGHT_PLACE;
+  if (query.includes('india gate') || query.includes('kartavya') || query.includes('delhi')) return CORRIDOR_LOCATIONS.INDIA_GATE;
+  if (query.includes('greater noida')) return CORRIDOR_LOCATIONS.PARI_CHOWK;
+  if (query.includes('noida')) return CORRIDOR_LOCATIONS.BOTANICAL_GARDEN;
 
   return CORRIDOR_LOCATIONS.PARI_CHOWK;
+}
+
+/**
+ * Compute full route summary (validity, road distance in km, duration in minutes, corridor label)
+ */
+export function calculateRouteSummary(from, to, fromCoords = null, toCoords = null) {
+  const cleanFrom = typeof from === 'string' ? from.trim() : (from?.name || '');
+  const cleanTo = typeof to === 'string' ? to.trim() : (to?.name || '');
+
+  if (!cleanFrom || !cleanTo || cleanFrom.toLowerCase() === cleanTo.toLowerCase()) {
+    return { isValid: false, distanceKm: 0, durationMin: 0, corridorLabel: '' };
+  }
+
+  const p1 = resolveCoordinates(from, fromCoords);
+  const p2 = resolveCoordinates(to, toCoords);
+  const distanceKm = Math.max(1.2, estimateRoadDistanceKm(p1, p2) || 1.2);
+  const isExpressway = distanceKm >= 8;
+  const durationMin = estimateDrivingMinutes(distanceKm, isExpressway);
+
+  return {
+    isValid: true,
+    distanceKm,
+    durationMin,
+    fromCoords: p1,
+    toCoords: p2,
+    corridorLabel: isExpressway ? 'Expressway Corridor' : 'City Transit Route'
+  };
 }

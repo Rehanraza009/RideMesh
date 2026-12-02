@@ -9,6 +9,7 @@ import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ArrowLeft, User, Mail, Phone, Lock, Eye, EyeOff, CheckSquare, Square, AlertCircle } from 'lucide-react';
 import { authService } from '../../services/authService';
+import { RideMeshLogo } from '../common/RideMeshLogo';
 
 export const Screen6_Signup = () => {
   const { goToScreen, goBack } = useRideMesh();
@@ -104,8 +105,8 @@ export const Screen6_Signup = () => {
           flexDirection: 'column'
         }}
       >
-        {/* Top Back Arrow */}
-        <div style={{ marginBottom: 12 }}>
+        {/* Top Back Arrow & RideMesh Logo */}
+        <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <button
             onClick={() => goToScreen(5)}
             style={{
@@ -116,12 +117,13 @@ export const Screen6_Signup = () => {
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              color: '#0F172A'
+              color: '#101B35'
             }}
             aria-label="Back to login"
           >
             <ArrowLeft size={24} />
           </button>
+          <RideMeshLogo variant="emblem" size="sm" />
         </div>
 
         {/* Title & Subtitle */}

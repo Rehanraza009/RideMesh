@@ -1,108 +1,181 @@
+// ==============================================================================
+// SCREEN 19: RIDE COMPLETED, RECEIPT & IMPACT SUMMARY (SECTION 13)
+// Displays real journey distance, duration, fare, payment method, captain details
+// and CO2 impact with seamless navigation to rating screen (Screen 20).
+// ==============================================================================
 import React, { useEffect } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
-import { CheckCircle2, Leaf, Car, DollarSign, ArrowRight } from 'lucide-react';
+import { CheckCircle2, Leaf, Car, Receipt, ArrowRight, Clock, ShieldCheck } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 export const Screen19_RideCompleted = () => {
-  const { goToScreen } = useRideMesh();
+  const { goToScreen, confirmedRide, selectedDriver, activeRide, completeActiveBooking } = useRideMesh();
+
+  const ride = confirmedRide || activeRide?.driver || selectedDriver || {
+    driverName: 'Captain',
+    avatar: '',
+    vehicle: 'RideMesh Vehicle',
+    plate: '',
+    cost: 0,
+    distanceKm: 0,
+    durationMin: 0,
+    paymentMethod: 'UPI'
+  };
+
+  const distanceKm = ride.distanceKm || activeRide?.distanceKm || 0;
+  const durationMin = ride.durationMin || activeRide?.durationMin || 0;
+  const totalFare = ride.cost || activeRide?.cost || 0;
+  const co2SavedKg = Number((distanceKm * 0.095).toFixed(1));
 
   useEffect(() => {
-    // Pop celebratory confetti
+    if (completeActiveBooking && (activeRide || confirmedRide)) {
+      completeActiveBooking();
+    }
     try {
       confetti({
-        particleCount: 80,
-        spread: 70,
+        particleCount: 70,
+        spread: 65,
         origin: { y: 0.6 },
-        colors: ['#10B981', '#059669', '#34D399', '#F59E0B']
+        colors: ['#2864F0', '#35D6B0', '#101B35', '#F59E0B']
       });
-    } catch (e) {
-      // safe fallback
-    }
+    } catch { }
   }, []);
 
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--rm-bg)', justifyContent: 'space-between' }}>
+    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--rm-bg)', justifyContent: 'space-between', overflowY: 'auto' }}>
       <div>
         <AndroidStatusBar />
 
-        <div style={{ padding: '30px 24px 0 24px', textAlign: 'center' }}>
-          {/* Big Green Success Badge */}
+        <div style={{ padding: '24px 20px 0 20px', textAlign: 'center' }}>
           <div
             style={{
-              width: 84,
-              height: 84,
+              width: 78,
+              height: 78,
               borderRadius: '50%',
-              background: '#ECFDF5',
+              background: 'var(--rm-green-light, #ECFDF5)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              margin: '0 auto 20px auto',
+              margin: '0 auto 16px auto',
               border: '3px solid #10B981',
-              boxShadow: '0 8px 24px rgba(16, 185, 129, 0.25)'
+              boxShadow: '0 8px 24px rgba(16, 185, 129, 0.22)'
             }}
           >
-            <CheckCircle2 size={48} color="#059669" />
+            <CheckCircle2 size={44} color="#059669" />
           </div>
 
-          <h2 style={{ fontFamily: 'var(--rm-font-display)', fontSize: '1.75rem', fontWeight: '800', color: 'var(--rm-text-primary)', marginBottom: 4 }}>
-            Ride Completed! 🎉
+          <h2 style={{ fontFamily: 'var(--rm-font-display)', fontSize: '1.6rem', fontWeight: '800', color: 'var(--rm-text-primary)', marginBottom: 4 }}>
+            Ride Completed
           </h2>
-          <p style={{ fontSize: '0.92rem', color: 'var(--rm-text-secondary)', marginBottom: 28 }}>
-            You travelled <strong style={{ color: 'var(--rm-text-primary)' }}>18.4 km</strong>
+          <p style={{ fontSize: '0.88rem', color: 'var(--rm-text-secondary)', marginBottom: 20 }}>
+            {distanceKm} km • ~{durationMin} min journey
           </p>
 
-          {/* Impact & Contribution Metrics Card */}
-          <div className="rm-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {/* Contribution */}
+          {/* Captain Details Card */}
+          <div className="rm-card" style={{ padding: '12px 14px', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {ride.avatar ? (
+                <img
+                  src={ride.avatar}
+                  alt={ride.driverName || 'Captain'}
+                  style={{ width: 42, height: 42, borderRadius: 12, objectFit: 'cover' }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 42,
+                    height: 42,
+                    borderRadius: 12,
+                    background: 'var(--rm-primary-light, #EFF6FF)',
+                    color: 'var(--rm-primary, #2864F0)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: '800',
+                    fontSize: '0.9rem'
+                  }}
+                >
+                  {(ride.driverName || 'RM').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontSize: '0.90rem', fontWeight: '800', color: 'var(--rm-text-primary)' }}>
+                    {ride.driverName || 'Assigned Captain'}
+                  </span>
+                  <ShieldCheck size={14} color="#35D6B0" />
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-secondary)' }}>
+                  {ride.vehicle || 'RideMesh Vehicle'} {ride.plate ? `• ${ride.plate}` : ''}
+                </div>
+              </div>
+            </div>
+            <span style={{ fontSize: '0.72rem', fontWeight: '800', color: 'var(--rm-primary)' }}>
+              {ride.paymentMethod || 'UPI'}
+            </span>
+          </div>
+
+          {/* Receipt & Impact Metrics Card */}
+          <div className="rm-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: '#ECFDF5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
-                  <DollarSign size={18} />
+                <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--rm-primary-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--rm-primary)' }}>
+                  <Receipt size={17} />
                 </div>
-                <span style={{ fontSize: '0.9rem', color: 'var(--rm-text-secondary)', fontWeight: '500' }}>Your Contribution</span>
+                <span style={{ fontSize: '0.88rem', color: 'var(--rm-text-secondary)', fontWeight: '600' }}>Total Fare Receipt</span>
               </div>
-              <span style={{ fontSize: '1.25rem', fontWeight: '800', color: 'var(--rm-primary)' }}>₹82</span>
+              <span style={{ fontSize: '1.22rem', fontWeight: '900', color: 'var(--rm-primary)' }}>₹{totalFare}</span>
             </div>
 
             <div style={{ height: 1, background: 'var(--rm-border-subtle)' }} />
 
-            {/* CO2 Saved */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: '#ECFDF5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
-                  <Leaf size={18} />
+                <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--rm-surface-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--rm-text-secondary)' }}>
+                  <Clock size={17} />
                 </div>
-                <span style={{ fontSize: '0.9rem', color: 'var(--rm-text-secondary)', fontWeight: '500' }}>CO₂ Saved</span>
+                <span style={{ fontSize: '0.86rem', color: 'var(--rm-text-secondary)', fontWeight: '500' }}>Duration & Distance</span>
               </div>
-              <span style={{ fontSize: '1.1rem', fontWeight: '800', color: '#059669' }}>1.7 kg</span>
+              <span style={{ fontSize: '0.92rem', fontWeight: '700', color: 'var(--rm-text-primary)' }}>{durationMin} min • {distanceKm} km</span>
             </div>
 
             <div style={{ height: 1, background: 'var(--rm-border-subtle)' }} />
 
-            {/* Vehicles Avoided */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: '#ECFDF5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
-                  <Car size={18} />
+                <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--rm-green-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
+                  <Leaf size={17} />
                 </div>
-                <span style={{ fontSize: '0.9rem', color: 'var(--rm-text-secondary)', fontWeight: '500' }}>Vehicles Avoided</span>
+                <span style={{ fontSize: '0.86rem', color: 'var(--rm-text-secondary)', fontWeight: '500' }}>CO₂ Saved</span>
               </div>
-              <span style={{ fontSize: '1.1rem', fontWeight: '800', color: '#059669' }}>1</span>
+              <span style={{ fontSize: '1rem', fontWeight: '800', color: '#059669' }}>{co2SavedKg} kg</span>
+            </div>
+
+            <div style={{ height: 1, background: 'var(--rm-border-subtle)' }} />
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--rm-green-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
+                  <Car size={17} />
+                </div>
+                <span style={{ fontSize: '0.86rem', color: 'var(--rm-text-secondary)', fontWeight: '500' }}>Vehicles Avoided</span>
+              </div>
+              <span style={{ fontSize: '1rem', fontWeight: '800', color: '#059669' }}>1</span>
             </div>
           </div>
         </div>
       </div>
 
       {/* Bottom CTA Buttons */}
-      <div style={{ padding: '24px 20px 34px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ padding: '20px 20px calc(24px + env(safe-area-inset-bottom, 0px)) 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <button className="rm-btn rm-btn-primary" onClick={() => goToScreen(20)}>
-          <span>Rate Your Ride</span>
+          <span>Rate & Review Captain</span>
           <ArrowRight size={18} />
         </button>
 
         <button className="rm-btn rm-btn-ghost" onClick={() => goToScreen(8)}>
-          Done
+          Back to Home
         </button>
       </div>
     </div>

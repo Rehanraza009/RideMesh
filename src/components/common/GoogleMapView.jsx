@@ -30,6 +30,7 @@ export const GoogleMapView = ({
   height = '100%',
   style = {},
   routeActive = false,
+  isRequesting = false,
   fromLocation = null,
   toLocation = null,
   distanceKm = null,
@@ -312,14 +313,17 @@ export const GoogleMapView = ({
               <g>
                 {/* Pickup Marker (Green Pin) at Origin */}
                 <g transform="translate(320, 440)">
-                  <circle cx="0" cy="0" r="18" fill="#10B981" opacity="0.3" className="rm-pulse-anim" />
-                  <circle cx="0" cy="0" r="10" fill="#059669" stroke="#FFFFFF" strokeWidth="2.5" />
+                  <circle cx="0" cy="0" r={isRequesting ? "34" : "18"} fill={isRequesting ? "#2563EB" : "#10B981"} opacity={isRequesting ? "0.28" : "0.3"} className="rm-pulse-anim" />
+                  {isRequesting && (
+                    <circle cx="0" cy="0" r="22" fill="#2563EB" opacity="0.22" className="rm-pulse-anim" />
+                  )}
+                  <circle cx="0" cy="0" r="10" fill={isRequesting ? "#2563EB" : "#059669"} stroke="#FFFFFF" strokeWidth="2.5" />
                   <circle cx="0" cy="0" r="3.5" fill="#FFFFFF" />
                   <g transform="translate(14, -18)">
-                    <rect x="0" y="0" width="84" height="20" rx="6" fill="#FFFFFF" stroke="#059669" strokeWidth="1.5" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.1))" />
-                    <circle cx="8" cy="10" r="3" fill="#10B981" />
+                    <rect x="0" y="0" width="84" height="20" rx="6" fill="#FFFFFF" stroke={isRequesting ? "#2563EB" : "#059669"} strokeWidth="1.5" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.1))" />
+                    <circle cx="8" cy="10" r="3" fill={isRequesting ? "#2563EB" : "#10B981"} />
                     <text x="46" y="14" fill="#0F172A" fontSize="7.5" fontWeight="800" textAnchor="middle">
-                      {typeof fromLocation === 'string' ? (fromLocation.split(' ')[0] || 'Pickup') : (fromLocation?.name?.split(' ')[0] || 'Pickup')}
+                      {isRequesting ? 'Finding...' : (typeof fromLocation === 'string' ? (fromLocation.split(' ')[0] || 'Pickup') : (fromLocation?.name?.split(' ')[0] || 'Pickup'))}
                     </text>
                   </g>
                 </g>

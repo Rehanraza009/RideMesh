@@ -59,7 +59,7 @@ export const DestinationSearchSheet = () => {
       style={{
         position: 'fixed',
         inset: 0,
-        background: '#FFFFFF',
+        background: 'var(--rm-bg, #FFFFFF)',
         zIndex: 1050,
         display: 'flex',
         flexDirection: 'column',
@@ -70,8 +70,8 @@ export const DestinationSearchSheet = () => {
       <div
         style={{
           padding: '16px 20px 14px 20px',
-          borderBottom: '1px solid #E2E8F0',
-          background: '#FFFFFF',
+          borderBottom: '1px solid var(--rm-border, #E2E8F0)',
+          background: 'var(--rm-surface, #FFFFFF)',
           boxShadow: '0 2px 10px rgba(0, 0, 0, 0.04)'
         }}
       >
