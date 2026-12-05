@@ -20,9 +20,9 @@
 
 **RideMesh** is a corridor-aware carpooling and multi-modal ride-hailing platform designed for high-density Indian commuter routes (such as **Greater Noida – Noida – Delhi NCR**).
 
-The repository contains:
-1. **Native Android App (`android/`)** — Powered by **Kotlin**, **Jetpack Compose**, **MapLibre Native Android SDK**, **OpenStreetMap** (Photon geocoding & road routing), **Google Play Services Fused Location**, and **Firebase** (`Auth`, `Firestore`, `Realtime Database`).
-2. **React + Vite Web Companion (`src/`)** — A modular Passenger & Captain web experience backed by **OpenStreetMap Nominatim** search, Firebase/`localStorage` persistence, and deterministic algorithmic unit tests.
+The repository contains two complementary applications:
+1. **Native Android App (`android/`)** — Active Android entry point (`MainActivity.kt` launches the Jetpack Compose `RideMeshNavGraph` directly). Built with **Kotlin**, **Jetpack Compose**, **MapLibre Native Android SDK**, **OpenStreetMap** (Photon geocoding & road routing), **Google Play Services Fused Location**, and **Firebase** (`Auth`, `Firestore`, `Realtime Database`).
+2. **React + Vite Web Companion (`src/`)** — A modular Passenger & Captain web application powered by **OpenStreetMap Nominatim** autocomplete, automatic **Firestore / `localStorage`** persistence fallback when `VITE_FIREBASE_*` environment variables are unset, and algorithmic Node unit tests (`capacitor.config.json` bundles Vite output separately from the native Compose UI).
 
 ---
 
@@ -95,9 +95,18 @@ flowchart TD
 ## Matching & Cost Formulation
 
 ### Multi-Factor Compatibility Score (`MatchingEngine`)
-Feasible candidates are scored in `[0, 100]` after passing hard filters (driver availability, seat capacity, departure time tolerance, corridor proximity, detour limit, and vehicle category):
+Feasible candidates are scored in `[0, 100]` after passing hard constraints (active driver status, seat availability, `<= 45 min` departure tolerance, `<= 5.0 km` origin proximity, `<= 6.0 km` destination proximity, `<= 4.5 km` detour limit, and vehicle category):
 
 $$\text{Score} = w_{\text{route}} \cdot S_{\text{route}} + w_{\text{time}} \cdot S_{\text{time}} + w_{\text{pickup}} \cdot S_{\text{pickup}} + w_{\text{cap}} \cdot S_{\text{cap}} - w_{\text{wait}} \cdot P_{\text{wait}} - w_{\text{detour}} \cdot P_{\text{detour}}$$
+
+| Weight | Value | Factor |
+| :--- | :---: | :--- |
+| `w_route` | `0.35` | Spatial corridor overlap |
+| `w_time` | `0.25` | Departure window alignment |
+| `w_pickup` | `0.15` | Pickup proximity & feasibility |
+| `w_capacity` | `0.10` | Available seat capacity fit |
+| `w_wait_penalty` | `0.08` | Passenger waiting time penalty |
+| `w_detour_penalty` | `0.07` | Driver corridor detour penalty |
 
 ### Transparent Multi-Modal Fare Model (`CostCalculator`)
 Fares scale transparently by vehicle class (**Bike**, **Auto**, **Cab Go**, **Cab XL**), road distance, duration, corridor toll sharing, and SmartShare occupant splitting in Indian Rupees (`₹ INR`).
@@ -109,19 +118,21 @@ Fares scale transparently by vehicle class (**Bike**, **Auto**, **Cab Go**, **Ca
 ```text
 RideMesh/
 ├── android/                                          # Native Android Kotlin + Compose Project
-│   └── app/src/main/
-│       ├── java/com/ridemesh/app/
-│       │   ├── data/                                 # Models & Repositories (Auth, Ride, Admin)
-│       │   ├── domain/                               # Matching, Pickup, Cost, OSM Geo, Lifecycle
-│       │   ├── ui/
-│       │   │   ├── components/                       # MapContainer, RideMeshBottomBar, RideMeshLogo
-│       │   │   ├── navigation/                       # Screen routes & RideMeshNavGraph
-│       │   │   ├── screens/                          # PassengerHomeScreen & all Compose screens
-│       │   │   ├── theme/                            # Material 3 colors & typography
-│       │   │   └── viewmodel/                        # Passenger, Driver, Auth, Admin ViewModels
-│       │   ├── MainActivity.kt                       # Jetpack Compose entry activity
-│       │   └── RideMeshApplication.kt                # MapLibre & crash handler initialization
-│       └── res/drawable/ridemesh_logo.png            # Canva RideMesh logo drawable
+│   └── app/src/
+│       ├── main/
+│       │   ├── java/com/ridemesh/app/
+│       │   │   ├── data/                             # Models & Repositories (Auth, Ride, Admin)
+│       │   │   ├── domain/                           # Matching, Pickup, Cost, OSM Geo, Lifecycle
+│       │   │   ├── ui/
+│       │   │   │   ├── components/                   # MapContainer, RideMeshBottomBar, RideMeshLogo
+│       │   │   │   ├── navigation/                   # Screen routes & RideMeshNavGraph
+│       │   │   │   ├── screens/                      # PassengerHomeScreen & all Compose screens
+│       │   │   │   ├── theme/                        # Material 3 colors & typography
+│       │   │   │   └── viewmodel/                    # Passenger, Driver, Auth, Admin ViewModels
+│       │   │   ├── MainActivity.kt                   # Jetpack Compose entry activity
+│       │   │   └── RideMeshApplication.kt            # MapLibre & crash handler initialization
+│       │   └── res/drawable/ridemesh_logo.png        # Canva RideMesh logo drawable
+│       └── test/java/com/ridemesh/app/               # Kotlin unit tests (Matching, OSM, Admin)
 ├── public/ridemesh-logo.png                          # Public web logo & favicon asset
 ├── src/
 │   ├── assets/ridemesh-logo.png                      # Bundled Vite Canva logo asset
@@ -151,6 +162,11 @@ cd android
 ```
 
 Or open the `android/` directory directly in Android Studio and run on an Android device/emulator (`minSdk 24`, `compileSdk 35`).
+
+Android test suites in `android/app/src/test/java/com/ridemesh/app/`:
+- `MatchingEngineTest.kt`
+- `OsmMappingTest.kt`
+- `AdminVerificationTest.kt`
 
 ### 2. Web App & Unit Tests (React + Vite)
 Requires **Node.js 18+** and **npm 9+**:
