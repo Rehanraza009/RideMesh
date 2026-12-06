@@ -109,7 +109,11 @@ $$\text{Score} = w_{\text{route}} \cdot S_{\text{route}} + w_{\text{time}} \cdot
 | `w_detour_penalty` | `0.07` | Driver corridor detour penalty |
 
 ### Transparent Multi-Modal Fare Model (`CostCalculator`)
-Fares scale transparently by vehicle class (**Bike**, **Auto**, **Cab Go**, **Cab XL**), road distance, duration, corridor toll sharing, and SmartShare occupant splitting in Indian Rupees (`₹ INR`).
+- **Native Android (`CostCalculator.kt`)**: Base + per-km + per-minute rates across **Bike** (`₹20` base, `₹5.50/km`), **Auto** (`₹30` base, `₹8.50/km`), **Cab Go** (`₹50` base, `₹12.00/km`), and **Cab XL** (`₹80` base, `₹16.50/km`), splitting route tolls (`₹30`) and operating costs transparently when SmartShare occupancy > 1.
+- **Web Companion (`costCalculator.js`)**: Divides trip operating expenditure (`₹6.50/km` + corridor toll `₹30`) across driver + co-riders plus platform maintenance fee (`₹5` + `18%` GST).
+
+### Dynamic Pickup Optimization (`PickupOptimizer`)
+Evaluates verified transit hubs (such as Metro gates, campus exits, and expressway service ramps) by balancing **passenger walking distance** against **driver corridor detour**, lighting/accessibility scores, and time saved.
 
 ---
 
@@ -184,6 +188,18 @@ Run tests and production bundle:
 npm test
 npm run build
 ```
+
+### 3. Firebase Configuration (Optional for Web Local Mode)
+For live cloud Firestore sync on the web app, define the following in `.env`:
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+- `VITE_FIREBASE_MEASUREMENT_ID`
+
+When `VITE_FIREBASE_*` keys are unset, `src/firebase/firestore.js` automatically falls back to `localStorage` persistence so the Passenger booking, search history, and tracking flows still operate locally.
 
 ---
 
