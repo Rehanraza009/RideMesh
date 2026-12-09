@@ -115,6 +115,10 @@ $$\text{Score} = w_{\text{route}} \cdot S_{\text{route}} + w_{\text{time}} \cdot
 ### Dynamic Pickup Optimization (`PickupOptimizer`)
 Evaluates verified transit hubs (such as Metro gates, campus exits, and expressway service ramps) by balancing **passenger walking distance** against **driver corridor detour**, lighting/accessibility scores, and time saved.
 
+### Corridor Safety & Research Evaluation (Layer 5)
+- **Route-Deviation Monitoring (`routeDeviationService.js` / `RouteDeviationMonitor.kt`)**: Evaluates GPS coordinates against the planned corridor polyline (`DEFAULT_THRESHOLD_METERS = 500 m`, `CONSECUTIVE_BREACH_COUNT = 2`, and `MIN_SPEED_MS = 1.5 m/s` anti-jitter threshold) without flagging traffic stops or missing telemetry as false deviations.
+- **Benchmark Evaluation Engine (`evaluationEngine.js` / `ResearchEvaluationEngine.kt`)**: Compares four strategies (*Nearest Driver*, *Fixed Pickup*, *Rule-Based Matching*, and *RideMesh Weighted Matching + Pickup Optimization*) across match success rate, latency, wait time, detour, fare (`₹`), acceptance rate, and CO₂ saved, with CSV export support.
+
 ---
 
 ## Project Structure
