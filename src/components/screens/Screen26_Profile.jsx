@@ -11,11 +11,21 @@
 //   (NO passenger booking controls, NO mode switch banner)
 // - Changing account type is done via Settings -> Logout -> Login.
 // ==============================================================================
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { RideMeshLogo } from '../common/RideMeshLogo';
+import { SUPPORTED_LANGUAGES } from '../../i18n/translations';
+import {
+  getFirebaseStorageStatus,
+  pickImageFromGallery,
+  readImageFileAsDataUrl,
+  compressImageDataUrl,
+  uploadProfilePhoto,
+  removeProfilePhoto
+} from '../../services/profilePhotoService';
 import {
   User,
   Car,
@@ -39,13 +49,137 @@ import {
   AlertTriangle,
   Settings,
   BarChart3,
-  Leaf
+  Leaf,
+  Globe,
+  Camera,
+  Image as ImageIcon,
+  Trash2,
+  X,
+  Loader2
 } from 'lucide-react';
 
 export const Screen26_Profile = () => {
-  const { user, role, activeMode, logout, goToScreen, setIsNotificationOpen, savedPlaces, rideHistory } = useRideMesh();
+  const { t } = useTranslation();
+  const {
+    user,
+    updateUserAvatar,
+    role,
+    activeMode,
+    logout,
+    goToScreen,
+    setIsNotificationOpen,
+    savedPlaces,
+    rideHistory,
+    language,
+    setIsLanguagePickerOpen
+  } = useRideMesh();
+  const currentLang = SUPPORTED_LANGUAGES.find(l => l.code === language) || SUPPORTED_LANGUAGES[0];
 
   const isDriver = role === 'driver' || activeMode === 'driver';
+
+  // Profile photo picker/preview/upload states
+  const fileInputRef = useRef(null);
+  const [isPhotoSheetOpen, setIsPhotoSheetOpen] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState(null); // { dataUrl, blob, width, height, sizeKb }
+  const [photoLoading, setPhotoLoading] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [photoSuccess, setPhotoSuccess] = useState('');
+  const storageStatus = getFirebaseStorageStatus();
+
+  const handleOpenPhotoSheet = () => {
+    setPhotoError('');
+    setPhotoSuccess('');
+    setPhotoPreview(null);
+    setIsPhotoSheetOpen(true);
+  };
+
+  const handleClosePhotoSheet = () => {
+    if (photoLoading) return;
+    setIsPhotoSheetOpen(false);
+    setPhotoPreview(null);
+    setPhotoError('');
+  };
+
+  const handleChooseFromGallery = async () => {
+    setPhotoError('');
+    setPhotoSuccess('');
+    const result = await pickImageFromGallery(fileInputRef);
+    if (result?.deferredToFileInput || result?.cancelled) {
+      return;
+    }
+    if (result?.error) {
+      setPhotoError(result.error);
+      return;
+    }
+    if (result?.dataUrl) {
+      try {
+        setPhotoLoading(true);
+        const compressed = await compressImageDataUrl(result.dataUrl, { maxDimension: 512, quality: 0.8 });
+        setPhotoPreview(compressed);
+      } catch (err) {
+        setPhotoError(err?.message || 'Unable to process selected image.');
+      } finally {
+        setPhotoLoading(false);
+      }
+    }
+  };
+
+  const handleWebFileSelected = async (e) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    setPhotoError('');
+    try {
+      setPhotoLoading(true);
+      const rawDataUrl = await readImageFileAsDataUrl(file);
+      const compressed = await compressImageDataUrl(rawDataUrl, { maxDimension: 512, quality: 0.8 });
+      setPhotoPreview(compressed);
+    } catch (err) {
+      setPhotoError(err?.message || 'Unable to read selected image.');
+    } finally {
+      setPhotoLoading(false);
+    }
+  };
+
+  const handleSavePreviewPhoto = async () => {
+    if (!photoPreview?.blob || photoLoading) return;
+    setPhotoLoading(true);
+    setPhotoError('');
+    setPhotoSuccess('');
+    try {
+      const targetUid = user?.uid;
+      const res = await uploadProfilePhoto(targetUid, photoPreview.blob);
+      if (!res?.success) {
+        setPhotoError(res?.error || 'Failed to upload profile photo.');
+        return;
+      }
+      updateUserAvatar(res.photoURL);
+      setPhotoSuccess('Profile photo updated.');
+      setPhotoPreview(null);
+      setTimeout(() => setIsPhotoSheetOpen(false), 750);
+    } finally {
+      setPhotoLoading(false);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    if (photoLoading) return;
+    setPhotoLoading(true);
+    setPhotoError('');
+    setPhotoSuccess('');
+    try {
+      const res = await removeProfilePhoto(user?.uid);
+      if (!res?.success) {
+        setPhotoError(res?.error || 'Failed to remove profile photo.');
+        return;
+      }
+      updateUserAvatar('');
+      setPhotoPreview(null);
+      setPhotoSuccess('Profile photo removed. Reverted to default avatar.');
+      setTimeout(() => setIsPhotoSheetOpen(false), 750);
+    } finally {
+      setPhotoLoading(false);
+    }
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -212,10 +346,17 @@ export const Screen26_Profile = () => {
       action: () => setIsNotificationOpen(true)
     },
     {
+      id: 'language',
+      label: t('home.language'),
+      icon: <Globe size={18} color="var(--rm-primary)" />,
+      detail: `${currentLang.nativeName} (${currentLang.englishName})`,
+      action: () => setIsLanguagePickerOpen(true)
+    },
+    {
       id: 'settings',
-      label: 'Settings',
+      label: t('nav.account'),
       icon: <Settings size={18} color="#64748B" />,
-      detail: 'Commute preferences & quiet ride',
+      detail: `${t('home.easyMode')} • ${t('home.voiceGuide')}`,
       action: () => goToScreen(27)
     },
     {
@@ -263,36 +404,66 @@ export const Screen26_Profile = () => {
             textAlign: 'center'
           }}
         >
-          {/* Avatar with Role Badge */}
-          <div style={{ position: 'relative', width: 84, height: 84, marginBottom: 12 }}>
-            <img
-              src={isDriver ? driverAvatar : passengerAvatar}
-              alt={isDriver ? driverName : passengerName}
+          {/* Circular Avatar with Camera Edit Icon */}
+          <div style={{ position: 'relative', width: 88, height: 88, marginBottom: 12 }}>
+            <button
+              type="button"
+              onClick={handleOpenPhotoSheet}
               style={{
                 width: '100%',
                 height: '100%',
-                borderRadius: 26,
-                objectFit: 'cover',
-                border: '3px solid var(--rm-primary, #2864F0)',
-                boxShadow: '0 6px 18px rgba(40, 100, 240, 0.20)'
+                borderRadius: '50%',
+                padding: 0,
+                border: '3px solid var(--rm-primary, #235347)',
+                overflow: 'hidden',
+                cursor: 'pointer',
+                background: 'var(--rm-primary-light, #DAF1DE)',
+                boxShadow: '0 6px 18px rgba(35, 83, 71, 0.22)'
               }}
-            />
-            <div
+              aria-label="Edit profile photo"
+            >
+              <img
+                src={isDriver ? driverAvatar : passengerAvatar}
+                alt={isDriver ? driverName : passengerName}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  display: 'block'
+                }}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenPhotoSheet}
               style={{
                 position: 'absolute',
-                bottom: -4,
-                right: -4,
-                background: 'var(--rm-accent, #35D6B0)',
-                color: '#101B35',
+                bottom: 0,
+                right: 0,
+                width: 30,
+                height: 30,
+                background: 'var(--rm-primary, #235347)',
+                color: '#DAF1DE',
                 borderRadius: '50%',
-                padding: 4,
+                border: '2px solid var(--rm-surface, #FFFFFF)',
+                padding: 0,
                 display: 'flex',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.15)'
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.22)'
               }}
+              aria-label="Change profile photo"
             >
-              <ShieldCheck size={16} />
-            </div>
+              <Camera size={14} />
+            </button>
           </div>
+
+          {photoSuccess && !isPhotoSheetOpen && (
+            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#15803D', marginBottom: 6 }}>
+              {photoSuccess}
+            </div>
+          )}
 
           {/* User Name & Verification Badge */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -456,6 +627,236 @@ export const Screen26_Profile = () => {
           )}
         </div>
       </div>
+
+      {/* Hidden Web Gallery File Picker Fallback */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleWebFileSelected}
+        style={{ display: 'none' }}
+      />
+
+      {/* Profile Photo Selection / Preview Modal */}
+      {isPhotoSheetOpen && (
+        <div
+          onClick={handleClosePhotoSheet}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(5, 31, 32, 0.68)',
+            zIndex: 9998,
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'center'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              background: 'var(--rm-surface, #FFFFFF)',
+              color: 'var(--rm-text-primary, #051F20)',
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderTop: '1px solid var(--rm-border, #C8E2CF)',
+              padding: '18px 18px calc(22px + env(safe-area-inset-bottom, 0px)) 18px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+              <h3 style={{ margin: 0, fontSize: '1.04rem', fontWeight: 800 }}>
+                Profile Photo
+              </h3>
+              <button
+                type="button"
+                onClick={handleClosePhotoSheet}
+                disabled={photoLoading}
+                style={{ background: 'none', border: 'none', color: 'var(--rm-text-muted)', cursor: 'pointer', padding: 4 }}
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {photoError && (
+              <div
+                style={{
+                  background: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  color: '#B91C1C',
+                  borderRadius: 12,
+                  padding: '10px 12px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  marginBottom: 12
+                }}
+              >
+                {photoError}
+              </div>
+            )}
+
+            {photoSuccess && (
+              <div
+                style={{
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  color: '#047857',
+                  borderRadius: 12,
+                  padding: '10px 12px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  marginBottom: 12
+                }}
+              >
+                {photoSuccess}
+              </div>
+            )}
+
+            {photoPreview ? (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+                <div
+                  style={{
+                    width: 120,
+                    height: 120,
+                    borderRadius: '50%',
+                    overflow: 'hidden',
+                    border: '3px solid var(--rm-primary, #235347)',
+                    background: 'var(--rm-surface-subtle, #E6F4E9)'
+                  }}
+                >
+                  <img
+                    src={photoPreview.dataUrl}
+                    alt="Selected profile preview"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                </div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-muted)', fontWeight: 600 }}>
+                  Compressed preview: {photoPreview.width}×{photoPreview.height}px • ~{photoPreview.sizeKb} KB
+                </div>
+
+                {!storageStatus.configured && (
+                  <div
+                    style={{
+                      width: '100%',
+                      background: '#FEF4DE',
+                      border: '1px solid #F6D58E',
+                      color: '#92400E',
+                      borderRadius: 12,
+                      padding: '8px 12px',
+                      fontSize: '0.74rem',
+                      fontWeight: 600
+                    }}
+                  >
+                    {storageStatus.message}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+                  <button
+                    type="button"
+                    disabled={photoLoading}
+                    onClick={handleChooseFromGallery}
+                    className="btn btn-outline-secondary flex-fill fw-bold"
+                    style={{ borderRadius: 12, minHeight: 44 }}
+                  >
+                    Choose Another
+                  </button>
+                  <button
+                    type="button"
+                    disabled={photoLoading}
+                    onClick={handleSavePreviewPhoto}
+                    className="btn flex-fill fw-bold d-flex align-items-center justify-content-center gap-2"
+                    style={{ background: '#235347', color: '#DAF1DE', borderRadius: 12, minHeight: 44 }}
+                  >
+                    {photoLoading && <Loader2 size={16} className="spin" />}
+                    <span>{photoLoading ? 'Uploading...' : 'Save Photo'}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={photoLoading}
+                  onClick={handleClosePhotoSheet}
+                  className="btn btn-link text-decoration-none fw-bold"
+                  style={{ color: 'var(--rm-text-muted)', fontSize: '0.84rem' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button
+                  type="button"
+                  disabled={photoLoading}
+                  onClick={handleChooseFromGallery}
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: 14,
+                    background: 'var(--rm-primary, #235347)',
+                    color: '#DAF1DE',
+                    border: 'none',
+                    fontSize: '0.92rem',
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {photoLoading ? <Loader2 size={18} /> : <ImageIcon size={18} />}
+                  <span>Choose from Gallery</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={photoLoading}
+                  onClick={handleRemovePhoto}
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: 14,
+                    background: '#FEF2F2',
+                    color: '#DC2626',
+                    border: '1px solid #FECACA',
+                    fontSize: '0.90rem',
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Trash2 size={17} />
+                  <span>Remove Photo</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={photoLoading}
+                  onClick={handleClosePhotoSheet}
+                  style={{
+                    width: '100%',
+                    padding: '11px 14px',
+                    borderRadius: 14,
+                    background: 'var(--rm-surface-subtle, #E6F4E9)',
+                    color: 'var(--rm-text-primary, #051F20)',
+                    border: '1px solid var(--rm-border, #C8E2CF)',
+                    fontSize: '0.88rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Role-Specific Android Bottom Navigation */}
       <AndroidBottomNav />

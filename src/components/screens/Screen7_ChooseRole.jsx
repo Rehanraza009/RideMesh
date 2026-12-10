@@ -4,6 +4,7 @@
 // or Captain cleanly, persisting the role across Firebase & localStorage.
 // ==============================================================================
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { RideMeshLogo } from '../common/RideMeshLogo';
@@ -13,6 +14,7 @@ import { auth, isFirebaseConfigured } from '../../firebase/config';
 import { sendEmailVerification } from 'firebase/auth';
 
 export const Screen7_ChooseRole = () => {
+  const { t } = useTranslation();
   const { goToScreen, role, setRole, setActiveMode, user } = useRideMesh();
   const [selected, setSelected] = useState(role === 'driver' ? 'driver' : 'passenger');
   const [verifyFeedback, setVerifyFeedback] = useState('');
@@ -24,17 +26,17 @@ export const Screen7_ChooseRole = () => {
   const roleOptions = [
     {
       id: 'passenger',
-      title: 'Passenger',
+      title: t('auth.passengerRole'),
       icon: <User size={24} />,
       desc: 'Book corridor rides, compare smart matches, or join SmartShare trips.',
-      badge: 'Ride & Share'
+      badge: t('home.rideNow')
     },
     {
       id: 'driver',
-      title: 'Captain',
+      title: t('auth.captainRole'),
       icon: <Car size={24} />,
       desc: 'Publish daily route listings, share empty seats, and earn per trip.',
-      badge: 'Offer Rides'
+      badge: t('captain.createRide')
     }
   ];
 
@@ -213,7 +215,7 @@ export const Screen7_ChooseRole = () => {
       {/* Continue Button */}
       <div className="px-4 pb-4 pt-3">
         <PrimaryButton onClick={handleContinue} icon={<ArrowRight size={18} />}>
-          {selected === 'driver' ? 'Continue as Captain' : 'Continue as Passenger'}
+          {t('auth.continueRole')} ({selected === 'driver' ? t('auth.captainRole') : t('auth.passengerRole')})
         </PrimaryButton>
       </div>
     </div>

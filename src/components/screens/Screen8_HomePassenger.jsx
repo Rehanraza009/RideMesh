@@ -13,11 +13,13 @@
 // ==============================================================================
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { GoogleMapView } from '../common/GoogleMapView';
 import { RideMeshLogo } from '../common/RideMeshLogo';
+import { PassengerHomeDashboard } from '../passenger/PassengerHomeDashboard';
 import { LocationSearchPanel } from '../passenger/LocationSearchPanel';
 import { TripPlanningSheet } from '../passenger/TripPlanningSheet';
 import { VehicleSelectionSheet } from '../passenger/VehicleSelectionSheet';
@@ -29,21 +31,30 @@ import {
 } from '../passenger/MatchingAndSmartShareView';
 import { rideService } from '../../services/rideService';
 import { calculateRouteSummary } from '../../services/geoUtils';
+import { startVoiceRecognition, speakText, stopSpeaking } from '../../services/voiceService';
 import {
   Bell,
   MapPin,
-  Search,
   ChevronDown,
   LocateFixed,
-  Navigation,
-  Home,
-  Briefcase,
-  Clock
+  Globe,
+  Mic,
+  MicOff,
+  Users,
+  X
 } from 'lucide-react';
 
 export const Screen8_HomePassenger = () => {
+  const { t } = useTranslation();
   const {
     user,
+    language,
+    setIsLanguagePickerOpen,
+    easyMode,
+    toggleEasyMode,
+    ttsEnabled,
+    toggleTtsEnabled,
+    rideHistory,
     searchParams,
     setSearchParams,
     setIsLocationPickerOpen,
@@ -93,6 +104,22 @@ export const Screen8_HomePassenger = () => {
   const [bookingError, setBookingError] = useState('');
   const confirmLockRef = useRef(false);
   const fareTimerRef = useRef(null);
+  const voiceSessionRef = useRef(null);
+
+  // Voice Input & Speech Assistance State (Stage 4)
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  const [voiceTargetField, setVoiceTargetField] = useState('to');
+  const [voiceState, setVoiceState] = useState('idle'); // 'idle' | 'listening' | 'error'
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [voiceStatusMsg, setVoiceStatusMsg] = useState('');
+  const [voiceBannerFeedback, setVoiceBannerFeedback] = useState('');
+
+  // Ride For Myself vs Someone Else State (Screen 7 flow integration)
+  const [isRideForModalOpen, setIsRideForModalOpen] = useState(false);
+  const [rideFor, setRideFor] = useState(searchParams?.rideFor || 'myself');
+  const [travellerName, setTravellerName] = useState(searchParams?.travellerName || '');
+  const [travellerPhone, setTravellerPhone] = useState(searchParams?.travellerPhone || '');
+  const [rideForError, setRideForError] = useState('');
 
   // Sync pickup when external LocationPickerModal updates searchParams.from
   useEffect(() => {
@@ -104,6 +131,8 @@ export const Screen8_HomePassenger = () => {
   useEffect(() => {
     return () => {
       if (fareTimerRef.current) clearTimeout(fareTimerRef.current);
+      if (voiceSessionRef.current?.stop) voiceSessionRef.current.stop();
+      stopSpeaking();
     };
   }, []);
 
@@ -179,8 +208,10 @@ export const Screen8_HomePassenger = () => {
     requestDeviceLocation();
     const lat = deviceLocation?.latitude || 28.4744;
     const lng = deviceLocation?.longitude || 77.5040;
+    const coords = { lat, lng };
     const label = `Current Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
-    setFromLocation(label, { lat, lng });
+    setFromLocation(label, coords);
+    return { label, coords };
   }, [deviceLocation, requestDeviceLocation, setFromLocation]);
 
   const handleSwapLocations = useCallback(() => {
@@ -204,31 +235,59 @@ export const Screen8_HomePassenger = () => {
     setHomeStep('search');
   }, []);
 
-  // Confirm Route from Search -> Trip Plan (Section 5)
-  const handleConfirmRouteToPlan = useCallback((fromVal, toVal, toCoords = null) => {
+  // STAGE 1 FIX: Single synchronous route validation & direct navigation to Vehicle Selection
+  const handleConfirmRouteToPlan = useCallback((fromVal, toVal, toCoords = null, fromCoords = null) => {
     const cleanFrom = (fromVal || '').trim();
     const cleanTo = (toVal || '').trim();
     if (!cleanFrom || !cleanTo || cleanFrom.toLowerCase() === cleanTo.toLowerCase()) {
-      setSearchInitialFocus('to');
+      setSearchInitialFocus(!cleanFrom ? 'from' : 'to');
       setSearchReturnStep('home');
       setHomeStep('search');
       return;
     }
+
+    const nextFromCoords = fromCoords || searchParams?.fromCoords || null;
+    const nextToCoords = toCoords || searchParams?.toCoords || null;
+    const syncSummary = calculateRouteSummary(cleanFrom, cleanTo, nextFromCoords, nextToCoords);
+
     setFromLocationState(cleanFrom);
     setToLocationState(cleanTo);
-    addRecentPlace({ name: cleanTo, ...(toCoords || {}) });
+    addRecentPlace({ name: cleanTo, ...(nextToCoords || {}) });
     setSearchParams(prev => ({
       ...prev,
       from: cleanFrom,
       to: cleanTo,
-      ...(toCoords ? { toCoords } : {})
+      ...(nextFromCoords ? { fromCoords: nextFromCoords } : {}),
+      ...(nextToCoords ? { toCoords: nextToCoords } : {})
     }));
-    setHomeStep('plan');
-  }, [setSearchParams, addRecentPlace]);
 
-  // Transition to Vehicle Selection with skeleton fare calculation (Never shows ₹0)
+    if (!syncSummary.isValid) {
+      setFareError('Could not resolve route for these locations. Please edit and retry.');
+      setIsCalculatingFares(false);
+      setHomeStep('vehicles');
+      return;
+    }
+
+    // Open Vehicle Selection immediately with skeleton loader while fares calculate
+    setFareError('');
+    setIsCalculatingFares(true);
+    setHomeStep('vehicles');
+
+    if (fareTimerRef.current) clearTimeout(fareTimerRef.current);
+    fareTimerRef.current = setTimeout(() => {
+      setIsCalculatingFares(false);
+    }, 220);
+  }, [searchParams?.fromCoords, searchParams?.toCoords, setSearchParams, addRecentPlace]);
+
+  // Explicit transition to Vehicle Selection with skeleton fare calculation (Never shows ₹0)
   const handleContinueToVehicles = useCallback(() => {
-    if (!routeMetrics.isValid) {
+    const syncSummary = calculateRouteSummary(
+      fromLocation,
+      toLocation,
+      searchParams?.fromCoords,
+      searchParams?.toCoords
+    );
+    if (!syncSummary.isValid) {
       setFareError('Please select a valid pickup and destination first.');
       setHomeStep('vehicles');
       return;
@@ -240,8 +299,8 @@ export const Screen8_HomePassenger = () => {
     if (fareTimerRef.current) clearTimeout(fareTimerRef.current);
     fareTimerRef.current = setTimeout(() => {
       setIsCalculatingFares(false);
-    }, 260);
-  }, [routeMetrics.isValid]);
+    }, 220);
+  }, [fromLocation, toLocation, searchParams?.fromCoords, searchParams?.toCoords]);
 
   // Run RideMesh AI Matching Engine for selected vehicle category (Section 8)
   const handleFindBestRide = useCallback(async () => {
@@ -324,7 +383,11 @@ export const Screen8_HomePassenger = () => {
         to: toLocation,
         distanceKm: routeMetrics.distanceKm,
         durationMin: selectedCategoryObj?.durationMins || routeMetrics.durationMin,
-        paymentMethod
+        paymentMethod,
+        rideFor,
+        ...(rideFor === 'someone_else'
+          ? { travellerName: travellerName.trim(), travellerPhone: travellerPhone.trim() }
+          : {})
       });
 
       if (!res?.success) {
@@ -354,6 +417,103 @@ export const Screen8_HomePassenger = () => {
   const cyclePaymentMethod = useCallback(() => {
     setPaymentMethod(prev => (prev === 'UPI' ? 'Cash' : prev === 'Cash' ? 'Card' : 'UPI'));
   }, []);
+
+  // Voice Search Trigger (Stage 4 - localized SpeechRecognition with safe fallbacks)
+  const handleStartVoiceSearch = useCallback((targetField = 'to') => {
+    if (voiceSessionRef.current?.stop) voiceSessionRef.current.stop();
+    setVoiceTargetField(targetField);
+    setVoiceTranscript('');
+    setVoiceStatusMsg(t('voice.listening'));
+    setVoiceState('listening');
+    setIsVoiceModalOpen(true);
+
+    voiceSessionRef.current = startVoiceRecognition({
+      langCode: language,
+      onResult: ({ rawTranscript, extractedQuery }) => {
+        const cleanQuery = extractedQuery || rawTranscript;
+        setVoiceTranscript(rawTranscript);
+        setVoiceStatusMsg('');
+        setVoiceState('idle');
+        setIsVoiceModalOpen(false);
+        if (targetField === 'from') {
+          setFromLocation(cleanQuery);
+        } else {
+          setToLocation(cleanQuery);
+        }
+        // Always open LocationSearchPanel so user confirms real geocoded results (never auto-books)
+        setSearchInitialFocus(targetField);
+        setSearchReturnStep('home');
+        setHomeStep('search');
+      },
+      onError: ({ message }) => {
+        setVoiceState('error');
+        setVoiceStatusMsg(message || t('voice.noSpeech'));
+        setVoiceBannerFeedback(message || t('voice.noSpeech'));
+      }
+    });
+  }, [language, t, setFromLocation, setToLocation]);
+
+  const handleCloseVoiceModal = useCallback(() => {
+    if (voiceSessionRef.current?.stop) voiceSessionRef.current.stop();
+    setIsVoiceModalOpen(false);
+    setVoiceState('idle');
+  }, []);
+
+  // Speak Home instructions in selected language (uses real Web Speech / device TTS)
+  const handleSpeakHomeInstructions = useCallback(() => {
+    if (!ttsEnabled) {
+      setVoiceBannerFeedback(t('voice.ttsDisabled'));
+      return;
+    }
+    speakText(t('voice.homeInstructions'), {
+      langCode: language,
+      enabled: ttsEnabled,
+      onUnsupported: (msg) => setVoiceBannerFeedback(msg || t('voice.ttsUnsupported'))
+    });
+  }, [ttsEnabled, language, t]);
+
+  // Speak actual calculated vehicle fare estimate (never hardcoded)
+  const handleSpeakSelectedFare = useCallback(() => {
+    if (!selectedCategoryObj || !selectedCategoryObj.estimatedFare) return;
+    if (!ttsEnabled) {
+      setVoiceBannerFeedback(t('voice.ttsDisabled'));
+      return;
+    }
+    const text = t('voice.fareAnnouncement', {
+      vehicle: selectedCategoryObj.name,
+      fare: selectedCategoryObj.estimatedFare
+    });
+    speakText(text, {
+      langCode: language,
+      enabled: ttsEnabled,
+      onUnsupported: (msg) => setVoiceBannerFeedback(msg || t('voice.ttsUnsupported'))
+    });
+  }, [selectedCategoryObj, ttsEnabled, language, t]);
+
+  // Ride For Someone Else confirmation
+  const handleConfirmRideFor = useCallback(() => {
+    if (rideFor === 'someone_else') {
+      const cleanName = travellerName.trim();
+      const digits = travellerPhone.replace(/\D/g, '');
+      if (cleanName.length < 2) {
+        setRideForError('Please enter the passenger name.');
+        return;
+      }
+      if (digits.length < 10) {
+        setRideForError('Please enter a valid 10-digit mobile number.');
+        return;
+      }
+    }
+    setRideForError('');
+    setSearchParams(prev => ({
+      ...prev,
+      rideFor,
+      travellerName: rideFor === 'someone_else' ? travellerName.trim() : '',
+      travellerPhone: rideFor === 'someone_else' ? travellerPhone.trim() : ''
+    }));
+    setIsRideForModalOpen(false);
+    openLocationSearch('to', 'home');
+  }, [rideFor, travellerName, travellerPhone, setSearchParams, openLocationSearch]);
 
   const isRoutePreviewActive = homeStep !== 'home' && routeMetrics.isValid;
   const mapMode = homeStep === 'pickup' ? 'pickup' : 'home-passenger';
@@ -387,512 +547,368 @@ export const Screen8_HomePassenger = () => {
     >
       <AndroidStatusBar />
 
-      {/* 1. TOP SECTION: RideMesh Branding + Current Location Dropdown + Notification + Profile */}
-      <div
-        style={{
-          padding: '8px 14px',
-          background: 'var(--rm-surface, #FFFFFF)',
-          borderBottom: '1px solid var(--rm-border, #E2E8F0)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          flexShrink: 0,
-          zIndex: 30
-        }}
-      >
-        {/* Left: Brand + Current Location Selector */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-          <RideMeshLogo variant="emblem" size="sm" />
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: '0.96rem', fontWeight: '900', color: 'var(--rm-text-primary, #0F2E5C)', lineHeight: 1.1 }}>
-              RideMesh
-            </div>
-            <button
-              type="button"
-              onClick={() => openLocationSearch('from')}
-              style={{
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 3,
-                color: 'var(--rm-primary, #2563EB)',
-                fontSize: '0.72rem',
-                fontWeight: '700',
-                cursor: 'pointer',
-                maxWidth: '100%'
-              }}
-            >
-              <MapPin size={11} style={{ flexShrink: 0 }} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {pickupShortLabel}
-              </span>
-              <ChevronDown size={12} style={{ flexShrink: 0 }} />
-            </button>
-          </div>
-        </div>
-
-        {/* Right: Notification & Profile Shortcut */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={() => setIsNotificationOpen(true)}
+      {/* 1 & 2 & 3. INITIAL PASSENGER HOME DASHBOARD VS ACTIVE BOOKING WORKSPACE */}
+      {homeStep === 'home' ? (
+        <PassengerHomeDashboard
+          user={user}
+          pickupShortLabel={pickupShortLabel}
+          recentPlaces={recentPlaces}
+          savedPlaces={savedPlaces}
+          rideHistory={rideHistory}
+          easyMode={easyMode}
+          ttsEnabled={ttsEnabled}
+          onToggleEasyMode={toggleEasyMode}
+          onToggleTts={toggleTtsEnabled}
+          onOpenSearch={(focus) => openLocationSearch(focus, 'home')}
+          onStartVehicleFlow={(catId) => {
+            setActiveCategory(catId);
+            setSelectedVehicleCategory(catId);
+            openLocationSearch('to', 'home');
+          }}
+          onOpenReserveFlow={() => {
+            setRideTimingMode('schedule');
+            openLocationSearch('to', 'home');
+          }}
+          onOpenRideForOthers={() => {
+            setRideFor('someone_else');
+            setRideForError('');
+            setIsRideForModalOpen(true);
+          }}
+          onOpenSmartShareFlow={() => openLocationSearch('to', 'home')}
+          onOpenQuickDestination={(place) =>
+            handleConfirmRouteToPlan(
+              fromLocation,
+              place.name,
+              place.lat && place.lng ? { lat: place.lat, lng: place.lng } : null
+            )
+          }
+          onStartVoiceSearch={() => handleStartVoiceSearch('to')}
+          onSpeakInstructions={handleSpeakHomeInstructions}
+          onOpenLanguagePicker={() => setIsLanguagePickerOpen(true)}
+          onOpenNotifications={() => setIsNotificationOpen(true)}
+          onOpenProfile={() => goToScreen(26)}
+          onOpenMyTrips={() => goToScreen(21)}
+          voiceBannerFeedback={voiceBannerFeedback}
+          onDismissVoiceBanner={() => setVoiceBannerFeedback('')}
+        />
+      ) : (
+        <>
+          {/* COMPACT TOP BAR DURING BOOKING STAGES */}
+          <div
             style={{
-              width: 36,
-              height: 36,
-              borderRadius: 12,
-              background: 'var(--rm-surface-subtle, #F8FAFC)',
-              border: '1px solid var(--rm-border, #E2E8F0)',
+              padding: '8px 14px',
+              background: 'var(--rm-surface, #FFFFFF)',
+              borderBottom: '1px solid var(--rm-border, #C8E2CF)',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--rm-text-primary, #1E293B)',
-              cursor: 'pointer',
-              position: 'relative'
+              justifyContent: 'space-between',
+              gap: 8,
+              flexShrink: 0,
+              zIndex: 30
             }}
-            aria-label="Notifications"
           >
-            <Bell size={17} />
-            <div
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: '50%',
-                background: 'var(--rm-primary, #2563EB)',
-                position: 'absolute',
-                top: 7,
-                right: 7
-              }}
-            />
-          </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+              <RideMeshLogo variant="emblem" size="sm" />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: '0.94rem', fontWeight: '900', color: 'var(--rm-text-primary, #051F20)', lineHeight: 1.1 }}>
+                  {t('brand.name')}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openLocationSearch('from', homeStep)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 3,
+                    color: 'var(--rm-primary, #235347)',
+                    fontSize: '0.72rem',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    maxWidth: '100%'
+                  }}
+                >
+                  <MapPin size={11} style={{ flexShrink: 0 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {pickupShortLabel}
+                  </span>
+                  <ChevronDown size={12} style={{ flexShrink: 0 }} />
+                </button>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => goToScreen(26)}
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 12,
-              border: '1.5px solid var(--rm-primary, #2563EB)',
-              padding: 0,
-              overflow: 'hidden',
-              cursor: 'pointer',
-              background: 'var(--rm-primary-light, #EFF6FF)'
-            }}
-            aria-label="Profile"
-          >
-            <img
-              src={user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120'}
-              alt="Profile"
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-            />
-          </button>
-        </div>
-      </div>
-
-      {/* 2. MAP AREA: Large on Initial Home; Clean Upper Half during Planning/Discovery */}
-      <div
-        style={{
-          flex: homeStep === 'home' ? '1 1 60%' : '0 0 40%',
-          minHeight: homeStep === 'home' ? '260px' : '185px',
-          position: 'relative',
-          overflow: 'hidden',
-          background: '#E2E8F0',
-          transition: 'flex 0.22s ease'
-        }}
-      >
-        <GoogleMapView
-          mode={mapMode}
-          center={
-            deviceLocation?.latitude
-              ? { lat: deviceLocation.latitude, lng: deviceLocation.longitude }
-              : undefined
-          }
-          height="100%"
-          routeActive={isRoutePreviewActive}
-          fromLocation={isRoutePreviewActive ? fromLocation : null}
-          toLocation={isRoutePreviewActive ? toLocation : null}
-          distanceKm={isRoutePreviewActive ? routeMetrics.distanceKm : null}
-          durationMin={isRoutePreviewActive ? routeMetrics.durationMin : null}
-          pickupPoints={mapPoints}
-          selectedPickup={selectedPickup?.name}
-          onSelectPickup={handleSelectPickupOption}
-        />
-
-        {/* Minimal Floating GPS Recenter Button */}
-        <button
-          type="button"
-          onClick={handleUseCurrentGps}
-          style={{
-            position: 'absolute',
-            bottom: 18,
-            right: 14,
-            width: 40,
-            height: 40,
-            borderRadius: '50%',
-            background: 'var(--rm-surface, #FFFFFF)',
-            border: '1px solid var(--rm-border, #CBD5E1)',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.16)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'var(--rm-primary, #2563EB)',
-            cursor: 'pointer',
-            zIndex: 35
-          }}
-          title="Recenter to Current Location"
-          aria-label="Current Location"
-        >
-          <LocateFixed size={19} />
-        </button>
-      </div>
-
-      {/* 3. BOTTOM SHEET CONTENT BY JOURNEY STAGE */}
-      <div
-        style={{
-          flex: homeStep === 'home' ? '0 0 auto' : '1 1 60%',
-          minHeight: 0,
-          background: 'var(--rm-surface, #FFFFFF)',
-          borderTopLeftRadius: 24,
-          borderTopRightRadius: 24,
-          marginTop: -12,
-          boxShadow: '0 -8px 24px rgba(15, 23, 42, 0.08)',
-          borderTop: '1px solid var(--rm-border, #E2E8F0)',
-          display: 'flex',
-          flexDirection: 'column',
-          zIndex: 25,
-          overflow: 'hidden'
-        }}
-      >
-        {/* Drag Handle */}
-        <div style={{ padding: '8px 0 4px 0', display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
-          <div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--rm-border, #CBD5E1)' }} />
-        </div>
-
-        {/* STAGE 1: MINIMAL UBER-INSPIRED HOME (SECTION 3) */}
-        {homeStep === 'home' && (
-          <div style={{ padding: '4px 16px 14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* Prominent Destination Search Trigger */}
-            <button
-              type="button"
-              onClick={() => openLocationSearch('to')}
-              style={{
-                width: '100%',
-                background: 'var(--rm-surface-subtle, #F1F5F9)',
-                border: '1.5px solid var(--rm-border, #E2E8F0)',
-                borderRadius: 16,
-                padding: '13px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                cursor: 'pointer',
-                textAlign: 'left'
-              }}
-            >
-              <div
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setIsLanguagePickerOpen(true)}
                 style={{
                   width: 34,
                   height: 34,
                   borderRadius: 10,
-                  background: 'var(--rm-primary, #2563EB)',
-                  color: '#FFFFFF',
+                  background: 'var(--rm-surface-subtle, #E6F4E9)',
+                  border: '1px solid var(--rm-border, #C8E2CF)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  flexShrink: 0
-                }}
-              >
-                <Search size={18} />
-              </div>
-              <span style={{ fontSize: '0.96rem', fontWeight: '800', color: 'var(--rm-text-primary, #101B35)' }}>
-                Where to?
-              </span>
-            </button>
-
-            {/* Quick Shortcuts: Current Location + Only User-Saved Places */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  handleUseCurrentGps();
-                  openLocationSearch('to');
-                }}
-                style={{
-                  flex: '1 1 0',
-                  minWidth: 110,
-                  padding: '9px 10px',
-                  borderRadius: 12,
-                  background: 'var(--rm-surface, #FFFFFF)',
-                  border: '1px solid var(--rm-border, #E2E8F0)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  fontSize: '0.74rem',
-                  fontWeight: '700',
-                  color: 'var(--rm-text-primary, #101B35)',
+                  color: 'var(--rm-text-primary, #051F20)',
                   cursor: 'pointer'
                 }}
+                aria-label={t('home.language')}
               >
-                <Navigation size={13} color="#35D6B0" />
-                <span>Current Loc</span>
+                <Globe size={16} />
               </button>
 
-              {savedPlaces?.home?.name && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const h = savedPlaces.home;
-                    handleConfirmRouteToPlan(
-                      fromLocation,
-                      h.name,
-                      h.lat && h.lng ? { lat: h.lat, lng: h.lng } : null
-                    );
-                  }}
-                  style={{
-                    flex: '1 1 0',
-                    minWidth: 90,
-                    padding: '9px 10px',
-                    borderRadius: 12,
-                    background: 'var(--rm-surface, #FFFFFF)',
-                    border: '1px solid var(--rm-border, #E2E8F0)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    fontSize: '0.74rem',
-                    fontWeight: '700',
-                    color: 'var(--rm-text-primary, #101B35)',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Home size={13} color="#2864F0" />
-                  <span>Home</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsNotificationOpen(true)}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  background: 'var(--rm-surface-subtle, #E6F4E9)',
+                  border: '1px solid var(--rm-border, #C8E2CF)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--rm-text-primary, #051F20)',
+                  cursor: 'pointer',
+                  position: 'relative'
+                }}
+                aria-label={t('home.notifications')}
+              >
+                <Bell size={16} />
+              </button>
 
-              {savedPlaces?.work?.name && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const w = savedPlaces.work;
-                    handleConfirmRouteToPlan(
-                      fromLocation,
-                      w.name,
-                      w.lat && w.lng ? { lat: w.lat, lng: w.lng } : null
-                    );
-                  }}
-                  style={{
-                    flex: '1 1 0',
-                    minWidth: 90,
-                    padding: '9px 10px',
-                    borderRadius: 12,
-                    background: 'var(--rm-surface, #FFFFFF)',
-                    border: '1px solid var(--rm-border, #E2E8F0)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    fontSize: '0.74rem',
-                    fontWeight: '700',
-                    color: 'var(--rm-text-primary, #101B35)',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Briefcase size={13} color="#2864F0" />
-                  <span>Work</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => goToScreen(26)}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  border: '1.5px solid var(--rm-primary, #235347)',
+                  padding: 0,
+                  overflow: 'hidden',
+                  cursor: 'pointer',
+                  background: 'var(--rm-primary-light, #DAF1DE)'
+                }}
+                aria-label={t('nav.account')}
+              >
+                <img
+                  src={user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120'}
+                  alt="Profile"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              </button>
+            </div>
+          </div>
 
-              {!savedPlaces?.home?.name && !savedPlaces?.work?.name && (
-                <button
-                  type="button"
-                  onClick={() => openLocationSearch('to')}
-                  style={{
-                    flex: '1 1 0',
-                    minWidth: 110,
-                    padding: '9px 10px',
-                    borderRadius: 12,
-                    background: 'var(--rm-surface, #FFFFFF)',
-                    border: '1px dashed var(--rm-border, #CBD5E1)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    fontSize: '0.74rem',
-                    fontWeight: '700',
-                    color: 'var(--rm-text-secondary, #64748B)',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <MapPin size={13} color="#2864F0" />
-                  <span>Set Saved Places</span>
-                </button>
-              )}
+          {/* 2. COMPACT HORIZONTAL 200PX ROUTE PREVIEW MAP */}
+          <div
+            style={{
+              flex: '0 0 200px',
+              minHeight: '195px',
+              height: '200px',
+              margin: '8px 14px 4px 14px',
+              borderRadius: '16px',
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              position: 'relative',
+              overflow: 'hidden',
+              background: 'var(--rm-surface-subtle, #E6F4E9)',
+              transition: 'all 0.22s ease'
+            }}
+          >
+            <GoogleMapView
+              mode={mapMode}
+              center={
+                deviceLocation?.latitude
+                  ? { lat: deviceLocation.latitude, lng: deviceLocation.longitude }
+                  : undefined
+              }
+              height="100%"
+              routeActive={isRoutePreviewActive}
+              fromLocation={isRoutePreviewActive ? fromLocation : null}
+              toLocation={isRoutePreviewActive ? toLocation : null}
+              fromCoords={isRoutePreviewActive ? routeMetrics.fromCoords : null}
+              toCoords={isRoutePreviewActive ? routeMetrics.toCoords : null}
+              distanceKm={isRoutePreviewActive ? routeMetrics.distanceKm : null}
+              durationMin={isRoutePreviewActive ? routeMetrics.durationMin : null}
+              pickupPoints={mapPoints}
+              selectedPickup={selectedPickup?.name}
+              onSelectPickup={handleSelectPickupOption}
+            />
+
+            <button
+              type="button"
+              onClick={handleUseCurrentGps}
+              style={{
+                position: 'absolute',
+                bottom: 12,
+                right: 12,
+                width: 38,
+                height: 38,
+                borderRadius: '50%',
+                background: 'var(--rm-surface, #FFFFFF)',
+                border: '1px solid var(--rm-border, #C8E2CF)',
+                boxShadow: '0 4px 12px rgba(0,0,0,0.16)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--rm-primary, #235347)',
+                cursor: 'pointer',
+                zIndex: 35
+              }}
+              title={t('home.currentLocation')}
+              aria-label={t('home.currentLocation')}
+            >
+              <LocateFixed size={18} />
+            </button>
+          </div>
+
+          {/* 3. BOTTOM SHEET CONTENT BY JOURNEY STAGE */}
+          <div
+            style={{
+              flex: '1 1 60%',
+              minHeight: 0,
+              background: 'var(--rm-surface, #FFFFFF)',
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              marginTop: -6,
+              boxShadow: '0 -8px 24px rgba(5, 31, 32, 0.08)',
+              borderTop: '1px solid var(--rm-border, #C8E2CF)',
+              display: 'flex',
+              flexDirection: 'column',
+              zIndex: 25,
+              overflow: 'hidden'
+            }}
+          >
+            <div style={{ padding: '8px 0 4px 0', display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
+              <div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--rm-border, #C8E2CF)' }} />
             </div>
 
-            {/* Recent Destinations (only rendered when real searches exist) */}
-            {recentPlaces && recentPlaces.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.68rem', fontWeight: '800', color: 'var(--rm-text-muted, #64748B)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Recent Searches
-                </span>
-                {recentPlaces.slice(0, 2).map((place, idx) => (
-                  <button
-                    key={`${place.name}_${idx}`}
-                    type="button"
-                    onClick={() =>
-                      handleConfirmRouteToPlan(
-                        fromLocation,
-                        place.name,
-                        place.lat && place.lng ? { lat: place.lat, lng: place.lng } : null
-                      )
-                    }
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      padding: '8px 10px',
-                      borderRadius: 12,
-                      background: 'var(--rm-surface-subtle, #F5F7FB)',
-                      border: '1px solid var(--rm-border, #E2E8F0)',
-                      cursor: 'pointer',
-                      textAlign: 'left'
-                    }}
-                  >
-                    <Clock size={15} color="#64748B" style={{ flexShrink: 0 }} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: '0.80rem', fontWeight: '700', color: 'var(--rm-text-primary, #101B35)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {place.name}
-                      </div>
-                      {(place.category || place.subtitle) && (
-                        <div style={{ fontSize: '0.66rem', color: 'var(--rm-text-secondary, #64748B)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {[place.category, place.subtitle].filter(Boolean).join(' • ')}
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                ))}
-              </div>
+            {homeStep === 'plan' && (
+              <TripPlanningSheet
+                fromLocation={fromLocation}
+                toLocation={toLocation}
+                stopLocation={stopLocation}
+                setStopLocation={setStopLocation}
+                routeMetrics={routeMetrics}
+                rideTimingMode={rideTimingMode}
+                setRideTimingMode={setRideTimingMode}
+                scheduledDate={scheduledDate}
+                setScheduledDate={setScheduledDate}
+                scheduledTime={scheduledTime}
+                setScheduledTime={setScheduledTime}
+                passengerCount={activeCategory === 'bike' ? 1 : passengerCount}
+                setPassengerCount={(count) => {
+                  const limit = activeCategory === 'bike' ? 1 : activeCategory === 'auto' ? 3 : activeCategory === 'cab' ? 4 : 6;
+                  setPassengerCount(Math.max(1, Math.min(limit, count)));
+                }}
+                maxSeats={activeCategory === 'bike' ? 1 : activeCategory === 'auto' ? 3 : activeCategory === 'cab' ? 4 : 6}
+                selectedVehicleName={selectedCategoryObj?.name || ''}
+                ctaLabel={t('booking.findBestRide')}
+                onEditLocations={() => openLocationSearch('to', 'vehicles')}
+                onOpenSmartShare={handleOpenSmartShare}
+                onContinueToVehicles={handleFindBestRide}
+              />
+            )}
+
+            {homeStep === 'vehicles' && (
+              <VehicleSelectionSheet
+                fromLocation={fromLocation}
+                toLocation={toLocation}
+                categoryEstimates={categoryEstimates}
+                activeCategory={activeCategory}
+                onSelectCategory={(id) => {
+                  setActiveCategory(id);
+                  setSelectedVehicleCategory(id);
+                  if (id === 'bike') setPassengerCount(1);
+                }}
+                routeMetrics={routeMetrics}
+                isCalculatingFares={isCalculatingFares}
+                fareError={fareError}
+                onRetryFares={handleContinueToVehicles}
+                onEditLocations={() => openLocationSearch('to', 'vehicles')}
+                paymentMethod={paymentMethod}
+                onCyclePaymentMethod={cyclePaymentMethod}
+                onBackToPlan={() => openLocationSearch('to', 'home')}
+                onContinueToTiming={() => setHomeStep('plan')}
+                onFindBestRide={handleFindBestRide}
+                onSpeakFare={handleSpeakSelectedFare}
+              />
+            )}
+
+            {homeStep === 'matches' && (
+              <BestMatchResultsPanel
+                categoryName={selectedCategoryObj?.name || 'Ride'}
+                rides={categoryMatches}
+                isSearching={isSearching}
+                selectedPickup={selectedPickup}
+                routeMetrics={routeMetrics}
+                onBackToVehicles={() => setHomeStep('vehicles')}
+                onSelectRide={handleSelectRideCandidate}
+                onOpenPickupOptimizer={() => setHomeStep('pickup')}
+                onOpenSmartShare={handleOpenSmartShare}
+                onSwitchCategory={() => setHomeStep('vehicles')}
+              />
+            )}
+
+            {homeStep === 'smartshare' && (
+              <SmartSharePanel
+                fromLocation={fromLocation}
+                toLocation={toLocation}
+                rideTimingMode={rideTimingMode}
+                scheduledDate={scheduledDate}
+                scheduledTime={scheduledTime}
+                sharedRides={smartShareRides}
+                selectedPickup={selectedPickup}
+                routeMetrics={routeMetrics}
+                onBack={() => setHomeStep('plan')}
+                onSelectSharedRide={(ride) => {
+                  setChosenRide(ride);
+                  setSelectedDriver(ride);
+                  setHomeStep('pickup');
+                }}
+              />
+            )}
+
+            {homeStep === 'pickup' && (
+              <PickupOptimizationPanel
+                pickupOptions={pickupOptions || []}
+                selectedPickup={selectedPickup}
+                onSelectPickupOption={handleSelectPickupOption}
+                onBack={() => setHomeStep(chosenRide ? 'matches' : 'vehicles')}
+                onConfirmPickup={() => setHomeStep('confirm')}
+              />
+            )}
+
+            {homeStep === 'confirm' && (
+              <RideConfirmationPanel
+                selectedCategoryObj={selectedCategoryObj}
+                selectedRide={chosenRide}
+                fromLocation={fromLocation}
+                stopLocation={stopLocation}
+                toLocation={toLocation}
+                optimizedPickup={selectedPickup}
+                routeMetrics={routeMetrics}
+                paymentMethod={paymentMethod}
+                onCyclePaymentMethod={cyclePaymentMethod}
+                isConfirmingBooking={isConfirmingBooking}
+                bookingError={bookingError}
+                onBack={() => {
+                  setBookingError('');
+                  setHomeStep('matches');
+                }}
+                onConfirmBooking={handleConfirmBooking}
+              />
             )}
           </div>
-        )}
+        </>
+      )}
 
-        {/* STAGE 3: TRIP PLANNING SCREEN (SECTION 5) */}
-        {homeStep === 'plan' && (
-          <TripPlanningSheet
-            fromLocation={fromLocation}
-            toLocation={toLocation}
-            stopLocation={stopLocation}
-            setStopLocation={setStopLocation}
-            routeMetrics={routeMetrics}
-            rideTimingMode={rideTimingMode}
-            setRideTimingMode={setRideTimingMode}
-            scheduledDate={scheduledDate}
-            setScheduledDate={setScheduledDate}
-            scheduledTime={scheduledTime}
-            setScheduledTime={setScheduledTime}
-            passengerCount={passengerCount}
-            setPassengerCount={setPassengerCount}
-            onEditLocations={() => openLocationSearch('to', 'plan')}
-            onOpenSmartShare={handleOpenSmartShare}
-            onContinueToVehicles={handleContinueToVehicles}
-          />
-        )}
-
-        {/* STAGE 4: VEHICLE SELECTION & FARE DISCOVERY (SECTIONS 6 & 7) */}
-        {homeStep === 'vehicles' && (
-          <VehicleSelectionSheet
-            categoryEstimates={categoryEstimates}
-            activeCategory={activeCategory}
-            onSelectCategory={(id) => {
-              setActiveCategory(id);
-              setSelectedVehicleCategory(id);
-            }}
-            routeMetrics={routeMetrics}
-            isCalculatingFares={isCalculatingFares}
-            fareError={fareError}
-            onRetryFares={handleContinueToVehicles}
-            paymentMethod={paymentMethod}
-            onCyclePaymentMethod={cyclePaymentMethod}
-            onBackToPlan={() => setHomeStep('plan')}
-            onFindBestRide={handleFindBestRide}
-          />
-        )}
-
-        {/* STAGE 5: BEST MATCHING RESULTS (SECTION 8) */}
-        {homeStep === 'matches' && (
-          <BestMatchResultsPanel
-            categoryName={selectedCategoryObj?.name || 'Ride'}
-            rides={categoryMatches}
-            isSearching={isSearching}
-            selectedPickup={selectedPickup}
-            routeMetrics={routeMetrics}
-            onBackToVehicles={() => setHomeStep('vehicles')}
-            onSelectRide={handleSelectRideCandidate}
-            onOpenPickupOptimizer={() => setHomeStep('pickup')}
-            onOpenSmartShare={handleOpenSmartShare}
-            onSwitchCategory={() => setHomeStep('vehicles')}
-          />
-        )}
-
-        {/* STAGE 6: DEDICATED SMARTSHARE CARPOOL EXPERIENCE (SECTION 9) */}
-        {homeStep === 'smartshare' && (
-          <SmartSharePanel
-            fromLocation={fromLocation}
-            toLocation={toLocation}
-            rideTimingMode={rideTimingMode}
-            scheduledDate={scheduledDate}
-            scheduledTime={scheduledTime}
-            sharedRides={smartShareRides}
-            selectedPickup={selectedPickup}
-            routeMetrics={routeMetrics}
-            onBack={() => setHomeStep('plan')}
-            onSelectSharedRide={(ride) => {
-              setChosenRide(ride);
-              setSelectedDriver(ride);
-              setHomeStep('pickup');
-            }}
-          />
-        )}
-
-        {/* STAGE 7: PICKUP POINT OPTIMISATION (SECTION 10) */}
-        {homeStep === 'pickup' && (
-          <PickupOptimizationPanel
-            pickupOptions={pickupOptions || []}
-            selectedPickup={selectedPickup}
-            onSelectPickupOption={handleSelectPickupOption}
-            onBack={() => setHomeStep(chosenRide ? 'matches' : 'vehicles')}
-            onConfirmPickup={() => setHomeStep('confirm')}
-          />
-        )}
-
-        {/* STAGE 8: EXPLICIT RIDE CONFIRMATION (SECTION 11) */}
-        {homeStep === 'confirm' && (
-          <RideConfirmationPanel
-            selectedCategoryObj={selectedCategoryObj}
-            selectedRide={chosenRide}
-            fromLocation={fromLocation}
-            stopLocation={stopLocation}
-            toLocation={toLocation}
-            optimizedPickup={selectedPickup}
-            routeMetrics={routeMetrics}
-            paymentMethod={paymentMethod}
-            onCyclePaymentMethod={cyclePaymentMethod}
-            isConfirmingBooking={isConfirmingBooking}
-            bookingError={bookingError}
-            onBack={() => {
-              setBookingError('');
-              setHomeStep('matches');
-            }}
-            onConfirmBooking={handleConfirmBooking}
-          />
-        )}
-      </div>
-
-      {/* DEDICATED LOCATION SEARCH OVERLAY (SECTION 4) */}
+      {/* DEDICATED LOCATION SEARCH OVERLAY */}
       {homeStep === 'search' && (
         <LocationSearchPanel
           fromLocation={fromLocation}
@@ -905,10 +921,206 @@ export const Screen8_HomePassenger = () => {
           onSwap={handleSwapLocations}
           onUseCurrentGps={handleUseCurrentGps}
           onOpenMapPicker={() => setIsLocationPickerOpen(true)}
+          onStartVoiceSearch={handleStartVoiceSearch}
           onBack={() => setHomeStep(searchReturnStep)}
           onConfirmRoute={handleConfirmRouteToPlan}
           initialFocus={searchInitialFocus}
         />
+      )}
+
+      {/* VOICE INPUT MODAL (STAGE 4) */}
+      {isVoiceModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(5, 31, 32, 0.72)',
+            zIndex: 9998,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 360,
+              background: 'var(--rm-surface, #FFFFFF)',
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              borderRadius: 24,
+              padding: 22,
+              textAlign: 'center',
+              boxShadow: 'var(--rm-shadow-lg)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={handleCloseVoiceModal}
+                style={{ background: 'none', border: 'none', color: 'var(--rm-text-muted)', cursor: 'pointer' }}
+                aria-label={t('voice.cancelVoice')}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div
+              style={{
+                width: 68,
+                height: 68,
+                borderRadius: '50%',
+                margin: '4px auto 14px auto',
+                background: voiceState === 'error' ? 'var(--rm-danger-bg)' : 'var(--rm-primary)',
+                color: voiceState === 'error' ? 'var(--rm-danger)' : '#DAF1DE',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              {voiceState === 'error' ? <MicOff size={28} /> : <Mic size={28} />}
+            </div>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: '800', marginBottom: 6 }}>
+              {voiceState === 'listening'
+                ? t('voice.listening')
+                : voiceState === 'error'
+                  ? t('voice.speakDestination')
+                  : t('voice.recognized')}
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--rm-text-secondary)', marginBottom: 14 }}>
+              {voiceStatusMsg || voiceTranscript || t('voice.tryExample')}
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              {voiceState === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => handleStartVoiceSearch(voiceTargetField)}
+                  className="btn btn-success flex-fill fw-bold"
+                  style={{ background: '#235347', borderColor: '#235347' }}
+                >
+                  {t('booking.retry')}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  handleCloseVoiceModal();
+                  openLocationSearch(voiceTargetField, 'home');
+                }}
+                className="btn btn-outline-secondary flex-fill fw-bold"
+              >
+                {t('voice.manualSearchFallback')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RIDE FOR MYSELF VS SOMEONE ELSE MODAL (SCREEN 7 FLOW) */}
+      {isRideForModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(5, 31, 32, 0.68)',
+            zIndex: 9997,
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'center'
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 440,
+              background: 'var(--rm-surface, #FFFFFF)',
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderTop: '1px solid var(--rm-border)',
+              padding: '18px 18px 24px 18px'
+            }}
+          >
+            <div className="d-flex align-items-center justify-content-between mb-3">
+              <div className="d-flex align-items-center gap-2">
+                <Users size={20} color="var(--rm-primary)" />
+                <h3 className="m-0 fw-bold" style={{ fontSize: '1.04rem' }}>
+                  {t('home.services.rideForOthers')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsRideForModalOpen(false)}
+                className="btn btn-sm btn-light rounded-circle"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="d-flex gap-2 mb-3">
+              <button
+                type="button"
+                onClick={() => setRideFor('myself')}
+                className="btn flex-fill fw-bold"
+                style={{
+                  background: rideFor === 'myself' ? '#235347' : 'var(--rm-surface-subtle)',
+                  color: rideFor === 'myself' ? '#DAF1DE' : 'var(--rm-text-primary)',
+                  border: '1px solid var(--rm-border)'
+                }}
+              >
+                Myself
+              </button>
+              <button
+                type="button"
+                onClick={() => setRideFor('someone_else')}
+                className="btn flex-fill fw-bold"
+                style={{
+                  background: rideFor === 'someone_else' ? '#235347' : 'var(--rm-surface-subtle)',
+                  color: rideFor === 'someone_else' ? '#DAF1DE' : 'var(--rm-text-primary)',
+                  border: '1px solid var(--rm-border)'
+                }}
+              >
+                Someone Else
+              </button>
+            </div>
+
+            {rideFor === 'someone_else' && (
+              <div className="d-flex flex-column gap-2 mb-3">
+                <input
+                  type="text"
+                  className="form-control"
+                  value={travellerName}
+                  onChange={(e) => setTravellerName(e.target.value)}
+                  placeholder="Traveller full name"
+                />
+                <input
+                  type="tel"
+                  className="form-control"
+                  value={travellerPhone}
+                  onChange={(e) => setTravellerPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                />
+                <div style={{ fontSize: '0.70rem', color: 'var(--rm-text-muted)' }}>
+                  Your account stays the booking owner. Personal contact numbers are kept private.
+                </div>
+              </div>
+            )}
+
+            {rideForError && (
+              <div className="text-danger fw-semibold mb-2" style={{ fontSize: '0.78rem' }}>
+                {rideForError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleConfirmRideFor}
+              className="btn w-100 fw-bold py-2"
+              style={{ background: '#235347', color: '#DAF1DE', borderRadius: 14, minHeight: 46 }}
+            >
+              {t('booking.continue')}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* 4. BOTTOM NAVIGATION BAR (SECTION 14) */}

@@ -6,6 +6,7 @@
 // Completed Trip Card (rate driver, review, trip details) + 5-Tab Navigation
 // ==============================================================================
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 
 export const Screen21_RideHistory = () => {
+  const { t } = useTranslation();
   const { rideHistory, activeRide, goToScreen } = useRideMesh();
   const [activeTab, setActiveTab] = useState(activeRide ? 'active' : 'upcoming'); // 'upcoming' | 'active' | 'completed' | 'cancelled'
 
@@ -43,7 +45,7 @@ export const Screen21_RideHistory = () => {
       <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 16 }}>
         <AndroidStatusBar />
         <ScreenHeader
-          title="My Trips"
+          title={t('home.services.myTrips')}
           showBack={true}
           onBack={() => goToScreen(8)}
         />
@@ -59,10 +61,10 @@ export const Screen21_RideHistory = () => {
           }}
         >
           {[
-            { id: 'upcoming', label: 'Upcoming' },
-            { id: 'active', label: 'Active', badge: activeRide ? 'LIVE' : null },
-            { id: 'completed', label: 'Completed' },
-            { id: 'cancelled', label: 'Cancelled' }
+            { id: 'upcoming', label: t('status.upcoming') },
+            { id: 'active', label: t('status.active'), badge: activeRide ? 'LIVE' : null },
+            { id: 'completed', label: t('status.completed') },
+            { id: 'cancelled', label: t('status.cancelled') }
           ].map(tab => {
             const isSelected = activeTab === tab.id;
             return (

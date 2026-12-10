@@ -9,6 +9,7 @@
 // 3. Neha Gupta ⭐ 4.5 (10 rides) | Galgotias -> Noida Sec 62 | Mon, 13 Oct • 08:30 AM | [Accept] [Reject]
 // ==============================================================================
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 
 export const Screen14_RequestReceived = () => {
+  const { t } = useTranslation();
   const { goToScreen, setHasActiveRide, setConfirmedRide } = useRideMesh();
 
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'accepted'
@@ -150,7 +152,7 @@ export const Screen14_RequestReceived = () => {
       <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 20 }}>
         <AndroidStatusBar />
         <ScreenHeader
-          title="Ride Requests"
+          title={t('captain.requests')}
           showBack={true}
           onBack={() => goToScreen(22)} // Back to Driver Dashboard
         />

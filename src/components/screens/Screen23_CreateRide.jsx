@@ -10,6 +10,7 @@
 // Primary CTA: "Publish Ride" (Solid Blue)
 // ==============================================================================
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -27,6 +28,7 @@ import {
 import { rideService } from '../../services/rideService';
 
 export const Screen23_CreateRide = () => {
+  const { t } = useTranslation();
   const { goToScreen, user, setHasActiveRide, setConfirmedRide } = useRideMesh();
 
   const [fromLocation, setFromLocation] = useState('Galgotias University');
@@ -100,7 +102,7 @@ export const Screen23_CreateRide = () => {
       <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 20 }}>
         <AndroidStatusBar />
         <ScreenHeader
-          title="Create a Ride"
+          title={t('captain.createRide')}
           showBack={true}
           onBack={() => goToScreen(22)} // Back to Driver Dashboard
         />
@@ -497,7 +499,7 @@ export const Screen23_CreateRide = () => {
             boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)'
           }}
         >
-          <span>Publish Ride</span>
+          <span>{t('captain.publishRide')}</span>
           <ArrowRight size={18} strokeWidth={2.5} />
         </button>
       </div>

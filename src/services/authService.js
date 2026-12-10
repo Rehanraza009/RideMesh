@@ -152,11 +152,20 @@ export const authService = {
       account = DEMO_ACCOUNTS[0]; // Fallback to Passenger
     }
 
+    const uid = `demo_${account.id}`;
+    let savedProfile = null;
+    try {
+      savedProfile = await userService.getProfile(uid);
+    } catch {
+      // ignore local read issue
+    }
+    const persistedPhoto = savedProfile?.photoURL !== undefined ? savedProfile.photoURL : account.avatar;
+
     const mockUser = {
-      uid: `demo_${account.id}`,
+      uid,
       email: account.email,
       displayName: account.name,
-      photoURL: account.avatar
+      photoURL: persistedPhoto
     };
 
     const mockProfile = {
@@ -164,7 +173,7 @@ export const authService = {
       email: account.email,
       fullName: account.name,
       phoneNumber: account.phone,
-      photoURL: account.avatar,
+      photoURL: persistedPhoto,
       role: account.role,
       activeMode: account.defaultMode,
       rating: account.rating,

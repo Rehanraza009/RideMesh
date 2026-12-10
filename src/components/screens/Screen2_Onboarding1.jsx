@@ -8,10 +8,12 @@ import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { RideMeshLogo } from '../common/RideMeshLogo';
 import { PrimaryButton, SecondaryButton } from '../common/RideMeshUI';
-import { ArrowRight, MapPin, ShieldCheck, Users, Sun, Moon } from 'lucide-react';
+import { ArrowRight, MapPin, ShieldCheck, Users, Sun, Moon, Globe } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 export const Screen2_Onboarding1 = () => {
-  const { goToScreen, theme, toggleTheme } = useRideMesh();
+  const { t } = useTranslation();
+  const { goToScreen, theme, toggleTheme, setIsLanguagePickerOpen } = useRideMesh();
 
   const handleGetStarted = () => {
     localStorage.setItem('ridemesh_onboarded', 'true');
@@ -31,25 +33,43 @@ export const Screen2_Onboarding1 = () => {
       <div>
         <AndroidStatusBar />
 
-        {/* Header Row: Official Horizontal Logo + Theme Toggle */}
+        {/* Header Row: Official Horizontal Logo + Language + Theme Toggle */}
         <div className="d-flex align-items-center justify-content-between px-4 pt-2 pb-1">
           <RideMeshLogo variant="horizontal" size="sm" showTagline={false} />
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="btn btn-sm d-inline-flex align-items-center gap-1 rounded-pill px-3 py-1"
-            style={{
-              backgroundColor: 'var(--rm-surface)',
-              border: '1px solid var(--rm-border)',
-              color: 'var(--rm-text-primary)',
-              fontSize: '0.75rem',
-              fontWeight: 600
-            }}
-            aria-label="Toggle light or dark theme"
-          >
-            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
-          </button>
+          <div className="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsLanguagePickerOpen(true)}
+              className="btn btn-sm d-inline-flex align-items-center gap-1 rounded-pill px-2 py-1"
+              style={{
+                backgroundColor: 'var(--rm-surface)',
+                border: '1px solid var(--rm-border)',
+                color: 'var(--rm-text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600
+              }}
+              aria-label={t('auth.chooseLanguage')}
+            >
+              <Globe size={14} />
+              <span>{t('home.footer.language')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="btn btn-sm d-inline-flex align-items-center gap-1 rounded-pill px-3 py-1"
+              style={{
+                backgroundColor: 'var(--rm-surface)',
+                border: '1px solid var(--rm-border)',
+                color: 'var(--rm-text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600
+              }}
+              aria-label="Toggle light or dark theme"
+            >
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Mobility Illustration Card */}

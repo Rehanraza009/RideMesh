@@ -35,6 +35,9 @@ export const TripPlanningSheet = ({
   setScheduledTime,
   passengerCount,
   setPassengerCount,
+  maxSeats = 6,
+  selectedVehicleName = '',
+  ctaLabel = 'Find Best Ride',
   onEditLocations,
   onOpenSmartShare,
   onContinueToVehicles
@@ -43,6 +46,7 @@ export const TripPlanningSheet = ({
 
   const timeSlots = ['08:30 AM', '09:00 AM', '09:30 AM', '05:30 PM', '06:30 PM'];
   const dateOptions = ['Today', 'Tomorrow'];
+  const cappedPassengers = Math.min(passengerCount, maxSeats);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -390,7 +394,7 @@ export const TripPlanningSheet = ({
           className="rm-btn rm-btn-primary"
           style={{ borderRadius: 14, fontWeight: '800' }}
         >
-          <span>Choose Vehicle</span>
+          <span>{selectedVehicleName ? `${ctaLabel} (${selectedVehicleName})` : ctaLabel}</span>
           <ArrowRight size={18} />
         </button>
       </div>

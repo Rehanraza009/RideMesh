@@ -4,6 +4,7 @@
 // Bootstrap 5 validation + Firebase registration.
 // ==============================================================================
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { RideMeshLogo } from '../common/RideMeshLogo';
@@ -12,6 +13,7 @@ import { User, Mail, Phone, Lock, Eye, EyeOff, CheckSquare, Square } from 'lucid
 import { authService } from '../../services/authService';
 
 export const Screen6_Signup = () => {
+  const { t } = useTranslation();
   const { goToScreen, setAuthSession } = useRideMesh();
 
   const [fullName, setFullName] = useState('');
@@ -115,10 +117,10 @@ export const Screen6_Signup = () => {
               letterSpacing: '-0.02em'
             }}
           >
-            Create Account
+            {t('auth.createAccount')}
           </h1>
           <p className="mb-3" style={{ fontSize: '0.86rem', color: 'var(--rm-text-muted)' }}>
-            Join RideMesh for route-matched shared rides and smarter daily travel.
+            {t('auth.signupSubtitle')}
           </p>
 
           {errorMsg && <div className="mb-3"><ToastBanner message={errorMsg} type="error" onClose={() => setErrorMsg('')} /></div>}
@@ -128,7 +130,7 @@ export const Screen6_Signup = () => {
               {/* Full Name */}
               <div>
                 <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
-                  Full Name
+                  {t('auth.fullName')}
                 </label>
                 <div className="position-relative d-flex align-items-center">
                   <User size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
@@ -146,7 +148,7 @@ export const Screen6_Signup = () => {
               {/* Email */}
               <div>
                 <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
-                  Email Address
+                  {t('auth.email')}
                 </label>
                 <div className="position-relative d-flex align-items-center">
                   <Mail size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
@@ -164,7 +166,7 @@ export const Screen6_Signup = () => {
               {/* Phone */}
               <div>
                 <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
-                  Phone Number
+                  {t('auth.phone')}
                 </label>
                 <div className="position-relative d-flex align-items-center">
                   <Phone size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
@@ -182,7 +184,7 @@ export const Screen6_Signup = () => {
               {/* Password */}
               <div>
                 <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
-                  Password
+                  {t('auth.password')}
                 </label>
                 <div className="position-relative d-flex align-items-center">
                   <Lock size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
@@ -209,7 +211,7 @@ export const Screen6_Signup = () => {
               {/* Confirm Password */}
               <div>
                 <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
-                  Confirm Password
+                  {t('auth.confirmPassword')}
                 </label>
                 <div className="position-relative d-flex align-items-center">
                   <Lock size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
@@ -250,7 +252,7 @@ export const Screen6_Signup = () => {
               </button>
 
               <PrimaryButton type="submit" loading={loading}>
-                {loading ? 'Creating Account...' : 'Create Account'}
+                {loading ? t('booking.loading') : t('auth.createAccount')}
               </PrimaryButton>
             </form>
           </div>
@@ -267,7 +269,7 @@ export const Screen6_Signup = () => {
             className="btn btn-link p-0 fw-bold text-decoration-none"
             style={{ color: 'var(--rm-primary)', fontSize: '0.86rem' }}
           >
-            Login
+            {t('auth.loginBtn')}
           </button>
         </div>
       </div>

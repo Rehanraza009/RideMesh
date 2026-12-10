@@ -6,6 +6,7 @@
 // - Payment selector + Primary CTA: "Find Best Ride"
 // ==============================================================================
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   Bike,
@@ -15,7 +16,8 @@ import {
   CreditCard,
   AlertCircle,
   RotateCcw,
-  Check
+  Check,
+  Volume2
 } from 'lucide-react';
 
 export const AutoRickshawIcon = ({ size = 22, color = 'currentColor' }) => (
@@ -46,6 +48,8 @@ const CAPACITY_MAP = {
 };
 
 export const VehicleSelectionSheet = ({
+  fromLocation = '',
+  toLocation = '',
   categoryEstimates = [],
   activeCategory,
   onSelectCategory,
@@ -53,11 +57,15 @@ export const VehicleSelectionSheet = ({
   isCalculatingFares = false,
   fareError = '',
   onRetryFares,
+  onEditLocations,
   paymentMethod,
   onCyclePaymentMethod,
   onBackToPlan,
-  onFindBestRide
+  onContinueToTiming,
+  onFindBestRide,
+  onSpeakFare
 }) => {
+  const { t } = useTranslation();
   const sortedCategories = [...categoryEstimates].sort((a, b) => a.estimatedFare - b.estimatedFare);
   const selectedCat = sortedCategories.find(c => c.id === activeCategory) || sortedCategories[0];
 
@@ -66,56 +74,99 @@ export const VehicleSelectionSheet = ({
       {/* Header */}
       <div
         style={{
-          padding: '4px 16px 8px 16px',
+          padding: '6px 16px 8px 16px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          borderBottom: '1px solid var(--rm-border-subtle, #E2E8F0)',
+          borderBottom: '1px solid var(--rm-border-subtle, #DCEEE0)',
           flexShrink: 0
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <button
-            onClick={onBackToPlan}
+            onClick={onEditLocations || onBackToPlan}
             style={{
-              width: 30,
-              height: 30,
+              width: 32,
+              height: 32,
               borderRadius: 10,
-              background: 'var(--rm-surface-subtle, #F1F5F9)',
-              border: '1px solid var(--rm-border, #E2E8F0)',
+              background: 'var(--rm-surface-subtle, #E6F4E9)',
+              border: '1px solid var(--rm-border, #C8E2CF)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'var(--rm-text-primary, #0F172A)',
-              cursor: 'pointer'
+              color: 'var(--rm-text-primary, #051F20)',
+              cursor: 'pointer',
+              flexShrink: 0
             }}
-            aria-label="Back to trip plan"
+            aria-label="Edit pickup and destination"
           >
-            <ArrowLeft size={15} />
+            <ArrowLeft size={16} />
           </button>
-          <div>
-            <h3 style={{ fontSize: '0.96rem', fontWeight: '900', color: 'var(--rm-text-primary, #0F172A)', margin: 0 }}>
-              Choose a ride
+          <div style={{ minWidth: 0 }}>
+            <h3 style={{ fontSize: '0.98rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)', margin: 0 }}>
+              {t('booking.chooseRide')}
             </h3>
-            <span style={{ fontSize: '0.68rem', color: 'var(--rm-text-secondary, #64748B)', fontWeight: '600' }}>
-              {isCalculatingFares ? 'Calculating fare...' : `${routeMetrics.distanceKm} km • ~${routeMetrics.durationMin} min trip`}
+            <span style={{ fontSize: '0.70rem', color: 'var(--rm-text-muted, #527366)', fontWeight: '600' }}>
+              {isCalculatingFares
+                ? t('booking.calculatingFare')
+                : `${routeMetrics.distanceKm} km • ~${routeMetrics.durationMin} min est.`}
             </span>
           </div>
         </div>
 
-        <span
+        <div className="d-flex align-items-center gap-1 flex-shrink-0">
+          {onSpeakFare && !isCalculatingFares && selectedCat?.estimatedFare > 0 && (
+            <button
+              type="button"
+              onClick={onSpeakFare}
+              className="btn btn-sm px-2 py-1 d-flex align-items-center gap-1 fw-bold"
+              style={{
+                fontSize: '0.70rem',
+                color: 'var(--rm-primary, #235347)',
+                background: 'var(--rm-primary-light, #DAF1DE)',
+                border: '1px solid var(--rm-primary-border, #8EB69B)',
+                borderRadius: 10
+              }}
+              aria-label={t('home.listenInstructions')}
+            >
+              <Volume2 size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onEditLocations || onBackToPlan}
+            className="btn btn-sm px-2 py-1 fw-bold"
+            style={{
+              fontSize: '0.70rem',
+              color: 'var(--rm-primary, #235347)',
+              background: 'var(--rm-primary-light, #DAF1DE)',
+              border: '1px solid var(--rm-primary-border, #8EB69B)',
+              borderRadius: 10
+            }}
+          >
+            {t('booking.editRoute')}
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Journey Summary Strip */}
+      {(fromLocation || toLocation) && (
+        <div
+          className="mx-3 mt-2 px-3 py-2 rounded-3 d-flex align-items-center justify-content-between gap-2"
           style={{
-            fontSize: '0.68rem',
-            fontWeight: '800',
-            color: isCalculatingFares ? 'var(--rm-primary, #2563EB)' : 'var(--rm-green-text, #059669)',
-            background: isCalculatingFares ? 'var(--rm-primary-light, #EFF6FF)' : 'var(--rm-green-light, #ECFDF5)',
-            padding: '3px 8px',
-            borderRadius: 10
+            background: 'var(--rm-surface-tint, #EDF8EF)',
+            border: '1px solid var(--rm-border, #C8E2CF)',
+            fontSize: '0.74rem'
           }}
         >
-          {isCalculatingFares ? 'Calculating fare' : 'Fares ready'}
-        </span>
-      </div>
+          <span className="text-truncate fw-semibold" style={{ color: 'var(--rm-text-primary)' }}>
+            {fromLocation} → {toLocation}
+          </span>
+          <span className="flex-shrink-0 fw-bold" style={{ color: 'var(--rm-primary)' }}>
+            {t('booking.estFare')}
+          </span>
+        </div>
+      )}
 
       {/* Scrollable Vehicle List */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '10px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -140,20 +191,31 @@ export const VehicleSelectionSheet = ({
             <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-secondary, #64748B)' }}>
               {fareError}
             </div>
-            <button
-              onClick={onRetryFares}
-              className="rm-btn rm-btn-sm rm-btn-outline-primary"
-              style={{ width: 'auto', marginTop: 4 }}
-            >
-              <RotateCcw size={14} />
-              <span>Retry Fare Calculation</span>
-            </button>
+            <div className="d-flex gap-2 mt-1">
+              <button
+                onClick={onRetryFares}
+                className="rm-btn rm-btn-sm rm-btn-outline-primary"
+                style={{ width: 'auto' }}
+              >
+                <RotateCcw size={14} />
+                <span>Retry</span>
+              </button>
+              {onEditLocations && (
+                <button
+                  onClick={onEditLocations}
+                  className="rm-btn rm-btn-sm rm-btn-secondary"
+                  style={{ width: 'auto' }}
+                >
+                  <span>Edit Locations</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : isCalculatingFares ? (
           /* Skeleton Loader - Never displays ₹0 */
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: '0.74rem', fontWeight: '700', color: 'var(--rm-primary, #2563EB)', textAlign: 'center', padding: '2px 0' }}>
-              Calculating fare for distance & journey time...
+            <div style={{ fontSize: '0.76rem', fontWeight: '700', color: 'var(--rm-primary, #235347)', textAlign: 'center', padding: '2px 0' }}>
+              {t('booking.calculatingFare')}
             </div>
             {[1, 2, 3, 4].map((n) => (
               <div
@@ -199,8 +261,8 @@ export const VehicleSelectionSheet = ({
                   border: isSelected ? '2px solid var(--rm-primary, #2563EB)' : '1px solid var(--rm-border, #E2E8F0)',
                   cursor: 'pointer',
                   textAlign: 'left',
-                  transition: 'border-color 0.12s ease, background-color 0.12s ease',
-                  boxShadow: isSelected ? '0 3px 10px rgba(37, 99, 235, 0.12)' : 'none'
+                  transition: 'border-color 0.16s ease, background-color 0.16s ease',
+                  boxShadow: isSelected ? 'var(--rm-shadow-sm)' : 'none'
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
@@ -209,8 +271,8 @@ export const VehicleSelectionSheet = ({
                       width: 42,
                       height: 42,
                       borderRadius: 12,
-                      background: isSelected ? 'var(--rm-primary, #2563EB)' : 'var(--rm-surface-subtle, #F1F5F9)',
-                      color: isSelected ? '#FFFFFF' : 'var(--rm-text-primary, #0F172A)',
+                      background: isSelected ? 'var(--rm-primary, #235347)' : 'var(--rm-surface-subtle, #E6F4E9)',
+                      color: isSelected ? '#FFFFFF' : 'var(--rm-text-primary, #051F20)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -225,39 +287,39 @@ export const VehicleSelectionSheet = ({
 
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontSize: '0.92rem', fontWeight: '800', color: 'var(--rm-text-primary, #0F172A)' }}>
+                      <span style={{ fontSize: '0.92rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)' }}>
                         {cat.name}
                       </span>
                       <span
                         style={{
                           fontSize: '0.64rem',
                           fontWeight: '700',
-                          color: 'var(--rm-text-secondary, #475569)',
-                          background: 'var(--rm-surface-subtle, #F1F5F9)',
+                          color: 'var(--rm-text-secondary, #235347)',
+                          background: 'var(--rm-surface-subtle, #E6F4E9)',
                           padding: '1px 6px',
                           borderRadius: 6
                         }}
                       >
                         {capacityLabel}
                       </span>
-                      {isSelected && <Check size={14} color="#2563EB" strokeWidth={3} />}
+                      {isSelected && <Check size={14} color="var(--rm-primary)" strokeWidth={3} />}
                     </div>
 
-                    <div style={{ fontSize: '0.70rem', color: 'var(--rm-text-secondary, #64748B)', fontWeight: '600', marginTop: 1 }}>
+                    <div style={{ fontSize: '0.70rem', color: 'var(--rm-text-muted, #527366)', fontWeight: '600', marginTop: 1 }}>
                       {cat.description}
                     </div>
-                    <div style={{ fontSize: '0.68rem', color: 'var(--rm-green-text, #059669)', fontWeight: '700', marginTop: 1 }}>
-                      {cat.etaMins} min away • ~{cat.durationMins} min ride • {cat.availableCount} nearby
+                    <div style={{ fontSize: '0.68rem', color: 'var(--rm-primary, #235347)', fontWeight: '700', marginTop: 1 }}>
+                      ~{cat.durationMins} min ride{cat.availableCount > 0 ? ` • ${cat.availableCount} listing(s)` : ''}
                     </div>
                   </div>
                 </div>
 
                 <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 8 }}>
-                  <div style={{ fontSize: '1.04rem', fontWeight: '900', color: isSelected ? 'var(--rm-primary, #2563EB)' : 'var(--rm-text-primary, #0F2E5C)' }}>
-                    {cat.estimatedFare > 0 ? `₹${cat.estimatedFare}` : '—'}
+                  <div style={{ fontSize: '0.62rem', color: 'var(--rm-text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>
+                    {t('booking.estFare')}
                   </div>
-                  <div style={{ fontSize: '0.62rem', color: 'var(--rm-text-muted, #94A3B8)', fontWeight: '600' }}>
-                    Drop {cat.dropTimeLabel}
+                  <div style={{ fontSize: '1.04rem', fontWeight: '900', color: isSelected ? 'var(--rm-primary, #235347)' : 'var(--rm-text-primary, #051F20)' }}>
+                    {cat.estimatedFare > 0 ? `₹${cat.estimatedFare}` : '—'}
                   </div>
                 </div>
               </button>
@@ -266,13 +328,13 @@ export const VehicleSelectionSheet = ({
         )}
       </div>
 
-      {/* Bottom Sticky Payment + Find Best Ride CTA */}
+      {/* Bottom Sticky Payment + Continue / Find Best Ride CTA */}
       {!fareError && (
         <div
           style={{
             padding: '10px 16px 12px 16px',
             background: 'var(--rm-surface, #FFFFFF)',
-            borderTop: '1px solid var(--rm-border, #E2E8F0)',
+            borderTop: '1px solid var(--rm-border, #C8E2CF)',
             display: 'flex',
             alignItems: 'center',
             gap: 10,
@@ -286,27 +348,27 @@ export const VehicleSelectionSheet = ({
               height: 46,
               padding: '0 12px',
               borderRadius: 12,
-              background: 'var(--rm-surface-subtle, #F8FAFC)',
-              border: '1px solid var(--rm-border, #CBD5E1)',
+              background: 'var(--rm-surface-subtle, #E6F4E9)',
+              border: '1px solid var(--rm-border, #C8E2CF)',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
               fontSize: '0.76rem',
               fontWeight: '800',
-              color: 'var(--rm-text-primary, #0F172A)',
+              color: 'var(--rm-text-primary, #051F20)',
               cursor: 'pointer',
               flexShrink: 0
             }}
             title="Switch payment method"
           >
-            <CreditCard size={15} color="#2563EB" />
+            <CreditCard size={15} color="var(--rm-primary)" />
             <span>{paymentMethod}</span>
           </button>
 
           <button
             type="button"
             disabled={isCalculatingFares || !selectedCat}
-            onClick={onFindBestRide}
+            onClick={onContinueToTiming || onFindBestRide}
             className="rm-btn rm-btn-primary"
             style={{
               flex: 1,
@@ -320,8 +382,8 @@ export const VehicleSelectionSheet = ({
             <Sparkles size={16} />
             <span>
               {isCalculatingFares
-                ? 'Calculating fare...'
-                : `Find Best Ride • ₹${selectedCat?.estimatedFare || ''}`}
+                ? t('booking.calculatingFare')
+                : `${t('booking.continue')} • ${selectedCat?.name || ''} ₹${selectedCat?.estimatedFare || ''}`}
             </span>
           </button>
         </div>

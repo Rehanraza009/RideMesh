@@ -5,10 +5,12 @@
 // Driver   : Home (22) | My Rides (21) | Earnings (25) | Profile (26)
 // ==============================================================================
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Home, Calendar, User, TrendingUp, Car, Activity } from 'lucide-react';
 import { useRideMesh } from '../../context/RideMeshContext';
 
 export const AndroidBottomNav = () => {
+  const { t } = useTranslation();
   const { activeMode, goToScreen, currentScreen } = useRideMesh();
 
   // DRIVER MODE (4 Tabs: Home | My Rides | Earnings | Profile)
@@ -29,7 +31,7 @@ export const AndroidBottomNav = () => {
           <div className="rm-nav-icon-wrap">
             <Home size={22} strokeWidth={isHome ? 2.5 : 1.8} />
           </div>
-          <span>Home</span>
+          <span>{t('nav.home')}</span>
           {isHome && <div className="rm-nav-dot" />}
         </button>
 
@@ -37,12 +39,12 @@ export const AndroidBottomNav = () => {
         <button
           className={`rm-nav-item ${isRides ? 'active' : ''}`}
           onClick={() => goToScreen(21)}
-          aria-label="My Rides"
+          aria-label={t('nav.rides')}
         >
           <div className="rm-nav-icon-wrap">
             <Car size={22} strokeWidth={isRides ? 2.5 : 1.8} />
           </div>
-          <span>My Rides</span>
+          <span>{t('nav.rides')}</span>
           {isRides && <div className="rm-nav-dot" />}
         </button>
 
@@ -50,12 +52,12 @@ export const AndroidBottomNav = () => {
         <button
           className={`rm-nav-item ${isEarnings ? 'active' : ''}`}
           onClick={() => goToScreen(25)}
-          aria-label="Earnings"
+          aria-label={t('nav.earnings')}
         >
           <div className="rm-nav-icon-wrap">
             <TrendingUp size={22} strokeWidth={isEarnings ? 2.5 : 1.8} />
           </div>
-          <span>Earnings</span>
+          <span>{t('nav.earnings')}</span>
           {isEarnings && <div className="rm-nav-dot" />}
         </button>
 
@@ -63,12 +65,12 @@ export const AndroidBottomNav = () => {
         <button
           className={`rm-nav-item ${isProfile ? 'active' : ''}`}
           onClick={() => goToScreen(26)}
-          aria-label="Profile"
+          aria-label={t('nav.account')}
         >
           <div className="rm-nav-icon-wrap">
             <User size={22} strokeWidth={isProfile ? 2.5 : 1.8} />
           </div>
-          <span>Profile</span>
+          <span>{t('nav.account')}</span>
           {isProfile && <div className="rm-nav-dot" />}
         </button>
       </nav>
@@ -92,20 +94,20 @@ export const AndroidBottomNav = () => {
         <div className="rm-nav-icon-wrap">
           <Home size={22} strokeWidth={isHome ? 2.5 : 1.8} />
         </div>
-        <span>Home</span>
+        <span>{t('nav.home')}</span>
         {isHome && <div className="rm-nav-dot" />}
       </button>
 
-      {/* 2. Rides */}
+      {/* 2. Services */}
       <button
         className={`rm-nav-item ${isRides ? 'active' : ''}`}
         onClick={() => goToScreen(21)}
-        aria-label="Rides"
+        aria-label={t('nav.services')}
       >
         <div className="rm-nav-icon-wrap">
           <Calendar size={22} strokeWidth={isRides ? 2.5 : 1.8} />
         </div>
-        <span>Rides</span>
+        <span>{t('nav.services')}</span>
         {isRides && <div className="rm-nav-dot" />}
       </button>
 
@@ -113,25 +115,25 @@ export const AndroidBottomNav = () => {
       <button
         className={`rm-nav-item ${isActivity ? 'active' : ''}`}
         onClick={() => goToScreen(25)}
-        aria-label="Activity"
+        aria-label={t('nav.activity')}
       >
         <div className="rm-nav-icon-wrap">
           <Activity size={22} strokeWidth={isActivity ? 2.5 : 1.8} />
         </div>
-        <span>Activity</span>
+        <span>{t('nav.activity')}</span>
         {isActivity && <div className="rm-nav-dot" />}
       </button>
 
-      {/* 4. Profile */}
+      {/* 4. Account */}
       <button
         className={`rm-nav-item ${isProfile ? 'active' : ''}`}
         onClick={() => goToScreen(26)}
-        aria-label="Profile"
+        aria-label={t('nav.account')}
       >
         <div className="rm-nav-icon-wrap">
           <User size={22} strokeWidth={isProfile ? 2.5 : 1.8} />
         </div>
-        <span>Profile</span>
+        <span>{t('nav.account')}</span>
         {isProfile && <div className="rm-nav-dot" />}
       </button>
     </nav>

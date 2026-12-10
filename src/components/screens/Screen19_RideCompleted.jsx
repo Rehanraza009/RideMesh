@@ -4,12 +4,14 @@
 // and CO2 impact with seamless navigation to rating screen (Screen 20).
 // ==============================================================================
 import React, { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { CheckCircle2, Leaf, Car, Receipt, ArrowRight, Clock, ShieldCheck } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 export const Screen19_RideCompleted = () => {
+  const { t } = useTranslation();
   const { goToScreen, confirmedRide, selectedDriver, activeRide, completeActiveBooking } = useRideMesh();
 
   const ride = confirmedRide || activeRide?.driver || selectedDriver || {
@@ -66,7 +68,7 @@ export const Screen19_RideCompleted = () => {
           </div>
 
           <h2 style={{ fontFamily: 'var(--rm-font-display)', fontSize: '1.6rem', fontWeight: '800', color: 'var(--rm-text-primary)', marginBottom: 4 }}>
-            Ride Completed
+            {t('status.rideCompleted')}
           </h2>
           <p style={{ fontSize: '0.88rem', color: 'var(--rm-text-secondary)', marginBottom: 20 }}>
             {distanceKm} km • ~{durationMin} min journey

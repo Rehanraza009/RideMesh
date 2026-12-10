@@ -2,7 +2,7 @@
 // RIDEMESH APPLICATION ROUTER & ROLE-BASED ACCESS SHELL (Phase 2 Architecture)
 // Uses React Router HashRouter synced bidirectionally with RideMeshContext.
 // ==============================================================================
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { HashRouter, useLocation, useNavigate } from 'react-router-dom';
 import { RideMeshProvider, useRideMesh } from './context/RideMeshContext';
 import { App as CapApp } from '@capacitor/app';
@@ -48,6 +48,7 @@ import { DestinationSearchSheet } from './components/common/DestinationSearchShe
 import { LocationPickerModal } from './components/common/LocationPickerModal';
 import { LocationPermissionModal } from './components/common/LocationPermissionModal';
 import { AIMatchingLoader } from './components/common/AIMatchingLoader';
+import { LanguageSelectionModal, Screen29_LanguageSelection } from './components/common/LanguageSelectionModal';
 
 const ForgotPasswordScreen = () => <Screen5_Login initialView="forgot" />;
 
@@ -80,6 +81,7 @@ const SCREEN_COMPONENTS = {
   26: Screen26_Profile,
   27: Screen27_Settings,
   28: ForgotPasswordScreen,
+  29: Screen29_LanguageSelection,
   30: Screen30_Payment
 };
 
@@ -112,6 +114,7 @@ export const SCREEN_PATHS = {
   26: '/passenger/profile',
   27: '/passenger/settings',
   28: '/forgot-password',
+  29: '/languages',
   30: '/passenger/payment'
 };
 
@@ -146,6 +149,7 @@ const PATH_TO_SCREEN = {
   '/passenger/smartshare': 25,
   '/passenger/profile': 26,
   '/passenger/settings': 27,
+  '/languages': 29,
   '/passenger/payment': 30
 };
 
@@ -168,18 +172,27 @@ const MobileAppViewport = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Sync URL hash path -> currentScreen (supports browser Back/Forward)
+  const currentScreenRef = useRef(currentScreen);
+  currentScreenRef.current = currentScreen;
+  const lastSyncedPathRef = useRef(location.pathname);
+  const backStateRef = useRef({ currentScreen, isNotificationOpen, goBack, setIsNotificationOpen });
+  backStateRef.current = { currentScreen, isNotificationOpen, goBack, setIsNotificationOpen };
+
+  // Sync URL hash path -> currentScreen ONLY when URL changes externally (browser/hardware back/forward)
   useEffect(() => {
+    if (location.pathname === lastSyncedPathRef.current) return;
+    lastSyncedPathRef.current = location.pathname;
     const mapped = PATH_TO_SCREEN[location.pathname];
-    if (mapped && mapped !== currentScreen) {
+    if (mapped && mapped !== currentScreenRef.current) {
       setCurrentScreen(mapped);
     }
-  }, [location.pathname, currentScreen, setCurrentScreen]);
+  }, [location.pathname, setCurrentScreen]);
 
-  // Sync currentScreen -> URL path
+  // Sync currentScreen -> URL path cleanly without fighting Effect 1
   useEffect(() => {
     const targetPath = SCREEN_PATHS[currentScreen] || '/splash';
     if (location.pathname !== targetPath && !(location.pathname === '/verify' && currentScreen === 7)) {
+      lastSyncedPathRef.current = targetPath;
       navigate(targetPath, { replace: currentScreen === 1 });
     }
   }, [currentScreen, location.pathname, navigate]);
@@ -192,8 +205,8 @@ const MobileAppViewport = () => {
     const isAuthenticated = Boolean(user && user.uid);
     const resolvedMode = activeMode || (role === 'driver' ? 'driver' : 'passenger');
 
-    // Unauthenticated users cannot enter protected screens (>= 7)
-    if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28) {
+    // Unauthenticated users cannot enter protected screens (>= 7 except Forgot Password & Languages)
+    if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28 && currentScreen !== 29) {
       goToScreen(hasOnboarded ? 5 : 2);
       return;
     }
@@ -204,19 +217,26 @@ const MobileAppViewport = () => {
     }
   }, [authInitialized, user, role, activeMode, currentScreen, goToScreen]);
 
-  // Android Hardware Back Button Listener (Capacitor)
+  // Android Hardware Back Button Listener (Capacitor - registered once cleanly)
   useEffect(() => {
     let listenerHandler = null;
 
     const setupBackHandler = async () => {
       try {
         listenerHandler = await CapApp.addListener('backButton', () => {
-          if (isNotificationOpen) {
-            setIsNotificationOpen(false);
-          } else if (currentScreen === 8 || currentScreen === 22) {
+          const {
+            currentScreen: activeScreenNum,
+            isNotificationOpen: notifOpen,
+            goBack: handleBack,
+            setIsNotificationOpen: setNotifOpen
+          } = backStateRef.current;
+
+          if (notifOpen) {
+            setNotifOpen(false);
+          } else if (activeScreenNum === 8 || activeScreenNum === 22) {
             CapApp.minimizeApp().catch(() => {});
           } else {
-            goBack();
+            handleBack();
           }
         });
       } catch {
@@ -231,7 +251,7 @@ const MobileAppViewport = () => {
         listenerHandler.remove();
       }
     };
-  }, [currentScreen, isNotificationOpen, goBack, setIsNotificationOpen]);
+  }, []);
 
   const isAuthenticated = Boolean(user && user.uid);
   const resolvedMode = activeMode || (role === 'driver' ? 'driver' : 'passenger');
@@ -239,7 +259,7 @@ const MobileAppViewport = () => {
 
   if (!authInitialized) {
     ActiveScreen = Screen1_Splash;
-  } else if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28) {
+  } else if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28 && currentScreen !== 29) {
     const hasOnboarded = localStorage.getItem('ridemesh_onboarded') === 'true';
     ActiveScreen = hasOnboarded ? Screen5_Login : Screen2_Onboarding1;
   } else if (isAuthenticated && resolvedMode !== 'driver' && CAPTAIN_ONLY_SCREENS.has(currentScreen)) {
@@ -265,6 +285,7 @@ const MobileAppViewport = () => {
       <LocationPickerModal />
       <LocationPermissionModal />
       <AIMatchingLoader />
+      <LanguageSelectionModal />
     </div>
   );
 };

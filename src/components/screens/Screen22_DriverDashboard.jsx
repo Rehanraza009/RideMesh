@@ -14,6 +14,7 @@
 // Bottom Navigation: Home | Rides | Earnings | Profile
 // ==============================================================================
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { AndroidBottomNav } from '../common/AndroidBottomNav';
@@ -36,12 +37,14 @@ import {
 } from 'lucide-react';
 
 export const Screen22_DriverDashboard = () => {
+  const { t } = useTranslation();
   const {
     user,
     role,
     toggleActiveMode,
     goToScreen,
     setIsNotificationOpen,
+    setIsLanguagePickerOpen,
     hasActiveRide,
     confirmedRide
   } = useRideMesh();
@@ -112,10 +115,10 @@ export const Screen22_DriverDashboard = () => {
                 lineHeight: 1.1
               }}
             >
-              Hello, {driverName}
+              {t('home.greeting', { name: driverName })}
             </h2>
             <span style={{ fontSize: '0.72rem', color: isOnline ? '#16A34A' : '#64748B', fontWeight: '700' }}>
-              {isOnline ? '● Active & Ready to Drive' : '○ Offline'}
+              {isOnline ? `● ${t('captain.goOnline')}` : `○ ${t('captain.offline')}`}
             </span>
           </div>
         </div>
@@ -162,7 +165,7 @@ export const Screen22_DriverDashboard = () => {
         >
           <div>
             <div style={{ fontSize: '0.96rem', fontWeight: '800', color: '#0F172A' }}>
-              Go Online
+              {t('captain.goOnline')}
             </div>
             <div style={{ fontSize: '0.76rem', color: '#64748B', marginTop: 2 }}>
               Receive carpool ride requests along your route
@@ -254,7 +257,7 @@ export const Screen22_DriverDashboard = () => {
             }}
           >
             <PlusCircle size={18} />
-            <span>Create Ride</span>
+            <span>{t('captain.createRide')}</span>
           </button>
 
           <button
@@ -276,7 +279,7 @@ export const Screen22_DriverDashboard = () => {
             }}
           >
             <Inbox size={18} />
-            <span>Requests (3)</span>
+            <span>{t('captain.requests')} (3)</span>
           </button>
         </div>
 
@@ -399,7 +402,7 @@ export const Screen22_DriverDashboard = () => {
 
               <div>
                 <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
-                  My Rides
+                  {t('nav.rides')}
                 </div>
                 <div style={{ fontSize: '0.74rem', color: '#64748B' }}>
                   View upcoming & past

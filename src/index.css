@@ -62,13 +62,13 @@
   --rm-shadow-green: 0 6px 18px -2px rgba(11, 43, 38, 0.25);
   --rm-shadow-danger: 0 6px 18px -2px rgba(200, 62, 59, 0.30);
 
-  /* Radii & Typography */
+  /* Radii & Typography (Latin + Indian Regional Scripts) */
   --rm-radius-sm: 10px;
   --rm-radius-md: 14px;
   --rm-radius-lg: 18px;
   --rm-radius-xl: 24px;
   --rm-radius-full: 9999px;
-  --rm-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --rm-font: 'Inter', 'Noto Sans Devanagari', 'Noto Sans Bengali', 'Noto Sans Tamil', 'Noto Sans Telugu', 'Noto Sans Gujarati', 'Noto Sans Gurmukhi', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --rm-font-display: 'Plus Jakarta Sans', var(--rm-font);
 
   /* Bootstrap 5 Variable Overrides */
@@ -635,4 +635,46 @@ html, body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Horizontal Scroll Sliders (no clipped/vertical jitter) */
+.rm-horizontal-slider {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rm-horizontal-slider::-webkit-scrollbar {
+  display: none;
+}
+
+.rm-horizontal-slide {
+  scroll-snap-align: start;
+  flex-shrink: 0;
+}
+
+/* Easy Mode Accessibility (Larger readable typography & 52px+ targets) */
+html.rm-easy-mode body {
+  font-size: 16.5px;
+}
+
+html.rm-easy-mode .rm-btn,
+html.rm-easy-mode .btn-rm-primary,
+html.rm-easy-mode .btn-rm-outline {
+  min-height: 54px;
+  font-size: 1.04rem;
+}
+
+html.rm-easy-mode .rm-chip,
+html.rm-easy-mode .rm-nav-item {
+  min-height: 48px;
+}
+
+/* RTL Support for Urdu */
+[dir="rtl"] .rm-header-back-btn svg {
+  transform: scaleX(-1);
 }

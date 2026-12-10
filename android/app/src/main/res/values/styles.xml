@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Base Material 3 Application Theme for Jetpack Compose Activity -->
-    <style name="Theme.RideMesh" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#0A192F</item>
+    <!-- Base AppCompat Application Theme compatible with Capacitor BridgeActivity -->
+    <style name="Theme.RideMesh" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:statusBarColor">#0B2B26</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:navigationBarColor">#F8FAFC</item>
+        <item name="android:navigationBarColor">#DAF1DE</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
 
-    <!-- Legacy style aliases -->
+    <!-- Capacitor / Legacy style aliases -->
     <style name="AppTheme" parent="Theme.RideMesh" />
     <style name="AppTheme.NoActionBar" parent="Theme.RideMesh" />
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.RideMesh" />

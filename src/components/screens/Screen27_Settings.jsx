@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
+import { SUPPORTED_LANGUAGES } from '../../i18n/translations';
 import {
   Bell,
   MapPin,
@@ -11,20 +13,34 @@ import {
   FileText,
   Info,
   LogOut,
-  ChevronRight
+  ChevronRight,
+  Accessibility,
+  Volume2
 } from 'lucide-react';
 import { authService } from '../../services/authService';
 
 export const Screen27_Settings = () => {
-  const { theme, toggleTheme, goToScreen } = useRideMesh();
+  const { t } = useTranslation();
+  const {
+    theme,
+    toggleTheme,
+    goToScreen,
+    language,
+    setIsLanguagePickerOpen,
+    easyMode,
+    toggleEasyMode,
+    ttsEnabled,
+    toggleTtsEnabled
+  } = useRideMesh();
   const [notifications, setNotifications] = useState(true);
   const [location, setLocation] = useState(true);
+  const currentLangObj = SUPPORTED_LANGUAGES.find(l => l.code === language) || SUPPORTED_LANGUAGES[0];
 
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--rm-bg)', justifyContent: 'space-between' }}>
       <div>
         <AndroidStatusBar />
-        <ScreenHeader title="Settings" showBack={true} onBack={() => goToScreen(26)} />
+        <ScreenHeader title={t('nav.account')} showBack={true} onBack={() => goToScreen(26)} />
 
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* System Switches Group */}
@@ -74,7 +90,7 @@ export const Screen27_Settings = () => {
             </div>
 
             {/* Dark Mode switch */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--rm-border-subtle)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <Moon size={18} color="var(--rm-primary)" />
                 <span style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--rm-text-primary)' }}>Dark Mode</span>
@@ -94,20 +110,66 @@ export const Screen27_Settings = () => {
                 <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'white', position: 'absolute', top: 3, left: theme === 'dark' ? 23 : 3, transition: 'all 0.2s' }} />
               </div>
             </div>
+
+            {/* Easy Mode (Large text & buttons) */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--rm-border-subtle)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <Accessibility size={18} color="var(--rm-primary)" />
+                <span style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--rm-text-primary)' }}>{t('home.easyMode')}</span>
+              </div>
+              <div
+                onClick={toggleEasyMode}
+                style={{
+                  width: 44,
+                  height: 24,
+                  borderRadius: 12,
+                  background: easyMode ? 'var(--rm-primary)' : 'var(--rm-border)',
+                  position: 'relative',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'white', position: 'absolute', top: 3, left: easyMode ? 23 : 3, transition: 'all 0.2s' }} />
+              </div>
+            </div>
+
+            {/* Voice Guidance (TTS) */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <Volume2 size={18} color="var(--rm-primary)" />
+                <span style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--rm-text-primary)' }}>{t('home.voiceGuide')}</span>
+              </div>
+              <div
+                onClick={toggleTtsEnabled}
+                style={{
+                  width: 44,
+                  height: 24,
+                  borderRadius: 12,
+                  background: ttsEnabled ? 'var(--rm-primary)' : 'var(--rm-border)',
+                  position: 'relative',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'white', position: 'absolute', top: 3, left: ttsEnabled ? 23 : 3, transition: 'all 0.2s' }} />
+              </div>
+            </div>
           </div>
 
           {/* Links Group */}
           <div className="rm-card" style={{ padding: '8px 14px' }}>
             {/* Language */}
             <div
-              onClick={() => alert('Current Language: English')}
+              onClick={() => setIsLanguagePickerOpen(true)}
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--rm-border-subtle)', cursor: 'pointer' }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <Globe size={18} color="var(--rm-primary)" />
-                <span style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--rm-text-primary)' }}>Language</span>
+                <span style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--rm-text-primary)' }}>{t('home.language')}</span>
               </div>
-              <span style={{ fontSize: '0.8rem', color: 'var(--rm-text-muted)' }}>English &gt;</span>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--rm-primary)' }}>
+                {currentLangObj.nativeName} &gt;
+              </span>
             </div>
 
             {/* Privacy */}
@@ -159,7 +221,7 @@ export const Screen27_Settings = () => {
           }}
         >
           <LogOut size={16} />
-          <span>Logout</span>
+          <span>{t('auth.logout')}</span>
         </button>
       </div>
     </div>

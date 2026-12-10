@@ -6,6 +6,7 @@
 // - Saved Places (Home, Work, College, Saved), Recent Destinations & Suggestions
 // ==============================================================================
 import React, { useState, useMemo, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { VERIFIED_PLACES } from '../../config/maps';
 import {
   ArrowLeft,
@@ -19,7 +20,8 @@ import {
   Search,
   AlertCircle,
   CheckCircle2,
-  Loader2
+  Loader2,
+  Mic
 } from 'lucide-react';
 
 export const LocationSearchPanel = ({
@@ -33,10 +35,12 @@ export const LocationSearchPanel = ({
   onSwap,
   onUseCurrentGps,
   onOpenMapPicker,
+  onStartVoiceSearch,
   onBack,
   onConfirmRoute,
   initialFocus = 'to'
 }) => {
+  const { t } = useTranslation();
   const [activeField, setActiveField] = useState(initialFocus); // 'from' | 'to'
   const [validationMsg, setValidationMsg] = useState('');
   const [osmResults, setOsmResults] = useState([]);
@@ -128,25 +132,30 @@ export const LocationSearchPanel = ({
 
   const handleSelectPlace = (placeName, coords = null) => {
     setValidationMsg('');
+    const cleanSelected = (placeName || '').trim();
+    if (!cleanSelected) return;
+
+    // Synchronously compute both endpoints from the just-selected value (never rely on stale closure)
+    const nextFrom = activeField === 'from' ? cleanSelected : (fromLocation || '').trim();
+    const nextTo = activeField === 'to' ? cleanSelected : (toLocation || '').trim();
+
     if (activeField === 'from') {
-      setFromLocation(placeName, coords);
-      // If destination is still empty, move focus to destination cleanly
-      if (!toLocation?.trim()) {
-        setActiveField('to');
-      }
+      setFromLocation(cleanSelected, coords);
     } else {
-      setToLocation(placeName, coords);
-      // If both pickup & destination are now valid and distinct, proceed to Trip Planning
-      const cleanFrom = (fromLocation || '').trim().toLowerCase();
-      const cleanTo = placeName.trim().toLowerCase();
-      if (cleanFrom && cleanTo && cleanFrom !== cleanTo) {
-        onConfirmRoute(fromLocation, placeName, coords);
-      } else if (cleanFrom === cleanTo) {
-        setValidationMsg('Pickup and destination cannot be the same.');
-      } else {
-        setActiveField('from');
-      }
+      setToLocation(cleanSelected, coords);
     }
+
+    if (nextFrom && nextTo) {
+      if (nextFrom.toLowerCase() === nextTo.toLowerCase()) {
+        setValidationMsg('Pickup and destination cannot be the same.');
+        return;
+      }
+      onConfirmRoute(nextFrom, nextTo, activeField === 'to' ? coords : null, activeField === 'from' ? coords : null);
+      return;
+    }
+
+    // Move focus automatically to whichever field is still empty
+    setActiveField(activeField === 'from' ? 'to' : 'from');
   };
 
   const handleContinueClick = () => {
@@ -192,8 +201,8 @@ export const LocationSearchPanel = ({
         }}
       >
         {/* Title Row */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
             <button
               onClick={onBack}
               style={{
@@ -206,7 +215,8 @@ export const LocationSearchPanel = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--rm-text-primary, #0F172A)',
-                cursor: 'pointer'
+                cursor: 'pointer',
+                flexShrink: 0
               }}
               aria-label="Back to Home"
             >
@@ -215,35 +225,65 @@ export const LocationSearchPanel = ({
             <h2
               style={{
                 fontFamily: 'var(--rm-font-display, inherit)',
-                fontSize: '1.05rem',
+                fontSize: '1.0rem',
                 fontWeight: '800',
                 color: 'var(--rm-text-primary, #0F172A)',
-                margin: 0
+                margin: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
               }}
             >
-              Plan your ride
+              {t('booking.planRide')}
             </h2>
           </div>
 
-          <button
-            onClick={onOpenMapPicker}
-            style={{
-              background: 'var(--rm-primary-light, #EFF6FF)',
-              border: '1px solid var(--rm-primary-border, #BFDBFE)',
-              color: 'var(--rm-primary, #2563EB)',
-              borderRadius: 10,
-              padding: '5px 10px',
-              fontSize: '0.72rem',
-              fontWeight: '800',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4
-            }}
-          >
-            <MapPin size={12} />
-            <span>Set on map</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            {onStartVoiceSearch && (
+              <button
+                type="button"
+                onClick={() => onStartVoiceSearch(activeField)}
+                style={{
+                  background: 'var(--rm-primary-light, #DAF1DE)',
+                  border: '1px solid var(--rm-primary-border, #8EB69B)',
+                  color: 'var(--rm-primary, #235347)',
+                  borderRadius: 10,
+                  padding: '6px 9px',
+                  fontSize: '0.72rem',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  whiteSpace: 'nowrap'
+                }}
+                aria-label={t('home.voiceInput')}
+              >
+                <Mic size={12} />
+                <span>{t('home.speak')}</span>
+              </button>
+            )}
+            <button
+              onClick={onOpenMapPicker}
+              style={{
+                background: 'var(--rm-primary-light, #DAF1DE)',
+                border: '1px solid var(--rm-primary-border, #8EB69B)',
+                color: 'var(--rm-primary, #235347)',
+                borderRadius: 10,
+                padding: '6px 9px',
+                fontSize: '0.72rem',
+                fontWeight: '800',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <MapPin size={12} />
+              <span>{t('booking.setOnMap')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Inputs Card with Connector & Swap */}
@@ -277,8 +317,8 @@ export const LocationSearchPanel = ({
               }}
             />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ fontSize: '0.62rem', fontWeight: '800', color: 'var(--rm-green-text, #059669)', textTransform: 'uppercase' }}>
-                Pickup Location
+              <span style={{ fontSize: '0.62rem', fontWeight: '800', color: 'var(--rm-green-text, #235347)', textTransform: 'uppercase' }}>
+                {t('booking.pickup')}
               </span>
               <input
                 type="text"
@@ -289,8 +329,8 @@ export const LocationSearchPanel = ({
                   setValidationMsg('');
                   setFromLocation(e.target.value);
                 }}
-                placeholder="Enter pickup location"
-                aria-label="Pickup Location"
+                placeholder={t('booking.enterPickup')}
+                aria-label={t('booking.pickup')}
                 style={{
                   width: '100%',
                   border: 'none',
@@ -331,7 +371,7 @@ export const LocationSearchPanel = ({
             />
             <div style={{ flex: 1, minWidth: 0 }}>
               <span style={{ fontSize: '0.62rem', fontWeight: '800', color: '#EF4444', textTransform: 'uppercase' }}>
-                Destination
+                {t('booking.destination')}
               </span>
               <input
                 type="text"
@@ -342,8 +382,8 @@ export const LocationSearchPanel = ({
                   setValidationMsg('');
                   setToLocation(e.target.value);
                 }}
-                placeholder="Where to?"
-                aria-label="Destination"
+                placeholder={t('home.whereTo')}
+                aria-label={t('booking.destination')}
                 style={{
                   width: '100%',
                   border: 'none',
@@ -424,9 +464,20 @@ export const LocationSearchPanel = ({
       <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {/* Use Current GPS Action */}
         <button
-          onClick={() => {
-            onUseCurrentGps();
-            if (!toLocation?.trim()) setActiveField('to');
+          onClick={async () => {
+            const gpsLoc = await onUseCurrentGps();
+            const label = gpsLoc?.label || 'Current Location';
+            const coords = gpsLoc?.coords || null;
+            if (toLocation?.trim()) {
+              const cleanTo = toLocation.trim();
+              if (label.toLowerCase() !== cleanTo.toLowerCase()) {
+                setFromLocation(label, coords);
+                onConfirmRoute(label, cleanTo, null, coords);
+                return;
+              }
+            }
+            setFromLocation(label, coords);
+            setActiveField('to');
           }}
           style={{
             display: 'flex',
@@ -457,8 +508,8 @@ export const LocationSearchPanel = ({
             <Navigation size={16} />
           </div>
           <div>
-            <div style={{ fontSize: '0.84rem', fontWeight: '800' }}>Use Current GPS Location</div>
-            <div style={{ fontSize: '0.70rem', opacity: 0.9 }}>Set pickup from live device coordinates</div>
+            <div style={{ fontSize: '0.84rem', fontWeight: '800' }}>{t('booking.useCurrentGps')}</div>
+            <div style={{ fontSize: '0.70rem', opacity: 0.9 }}>{t('booking.useGpsDesc')}</div>
           </div>
         </button>
 
@@ -742,7 +793,7 @@ export const LocationSearchPanel = ({
           style={{ borderRadius: 14, fontWeight: '800' }}
         >
           <CheckCircle2 size={18} />
-          <span>Continue to Trip Plan</span>
+          <span>{t('booking.chooseRide')}</span>
         </button>
       </div>
     </div>

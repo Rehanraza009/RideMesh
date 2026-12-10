@@ -4,15 +4,17 @@
 // password visibility toggle, forgot password flow & strict role routing.
 // ==============================================================================
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { RideMeshLogo } from '../common/RideMeshLogo';
 import { PrimaryButton, SecondaryButton, ToastBanner, BackButton } from '../common/RideMeshUI';
-import { Mail, Lock, Eye, EyeOff, CheckSquare, Square, ArrowRight } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, CheckSquare, Square, ArrowRight, Globe } from 'lucide-react';
 import { authService } from '../../services/authService';
 
 export const Screen5_Login = ({ initialView = 'login' }) => {
-  const { goToScreen, role, setAuthSession, setIsGooglePickerOpen, loginWithDemo } = useRideMesh();
+  const { t } = useTranslation();
+  const { goToScreen, role, setAuthSession, setIsGooglePickerOpen, loginWithDemo, setIsLanguagePickerOpen } = useRideMesh();
 
   const [viewMode, setViewMode] = useState(initialView); // 'login' | 'forgot'
   const [identifier, setIdentifier] = useState(() => {
@@ -208,8 +210,24 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
 
       <div className="container-fluid px-4 pt-2 pb-4 flex-grow-1 d-flex flex-column justify-content-between">
         <div>
+          <div className="d-flex justify-content-end mb-1">
+            <button
+              type="button"
+              onClick={() => setIsLanguagePickerOpen(true)}
+              className="btn btn-sm d-inline-flex align-items-center gap-1 fw-bold rounded-pill"
+              style={{
+                backgroundColor: 'var(--rm-surface-tint)',
+                borderColor: 'var(--rm-border)',
+                color: 'var(--rm-text-primary)',
+                fontSize: '0.74rem'
+              }}
+            >
+              <Globe size={13} />
+              <span>{t('home.language')}</span>
+            </button>
+          </div>
           {/* Official Brand Logo */}
-          <div className="d-flex justify-content-center mt-2 mb-3">
+          <div className="d-flex justify-content-center mt-1 mb-3">
             <RideMeshLogo variant="full" size="md" showTagline={false} />
           </div>
 
@@ -224,10 +242,10 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
                 letterSpacing: '-0.02em'
               }}
             >
-              Welcome Back
+              {t('auth.welcomeBack')}
             </h1>
             <p className="m-0" style={{ fontSize: '0.88rem', color: 'var(--rm-text-muted)' }}>
-              Sign in to continue your RideMesh journey
+              {t('auth.loginSubtitle')}
             </p>
           </div>
 
@@ -239,7 +257,7 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
             <form onSubmit={handleLogin} className="d-flex flex-column gap-3">
               <div>
                 <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.8rem', color: 'var(--rm-text-secondary)' }}>
-                  Email or Phone
+                  {t('auth.emailOrPhone')}
                 </label>
                 <div className="position-relative d-flex align-items-center">
                   <Mail
@@ -260,7 +278,7 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
 
               <div>
                 <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.8rem', color: 'var(--rm-text-secondary)' }}>
-                  Password
+                  {t('auth.password')}
                 </label>
                 <div className="position-relative d-flex align-items-center">
                   <Lock
@@ -308,12 +326,12 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
                   className="btn btn-sm p-0 border-0 bg-transparent fw-bold"
                   style={{ color: 'var(--rm-primary)', fontSize: '0.82rem' }}
                 >
-                  Forgot Password?
+                  {t('auth.forgotPassword')}
                 </button>
               </div>
 
               <PrimaryButton type="submit" loading={loading}>
-                {loading ? 'Signing In...' : 'Login'}
+                {loading ? t('booking.loading') : t('auth.loginBtn')}
               </PrimaryButton>
             </form>
           </div>
@@ -384,7 +402,7 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
             className="btn btn-link p-0 fw-bold text-decoration-none"
             style={{ color: 'var(--rm-primary)', fontSize: '0.86rem' }}
           >
-            Create Account
+            {t('auth.createAccount')}
           </button>
         </div>
       </div>

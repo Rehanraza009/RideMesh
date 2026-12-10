@@ -15,6 +15,8 @@ import { runRideMatching } from '../services/matchingEngine';
 import { optimizePickupPoints } from '../services/pickupOptimizer';
 import { calculateRouteSummary } from '../services/geoUtils';
 import { RIDE_STATES, validateStateTransition } from '../services/rideLifecycle';
+import i18n, { applyLanguageDocumentAttrs } from '../i18n';
+import { stopSpeaking } from '../services/voiceService';
 
 const RideMeshContext = createContext(null);
 
@@ -23,6 +25,39 @@ export const RideMeshProvider = ({ children }) => {
   // 1: Splash, 2-4: Onboarding, 5: Login, 6: Signup, 7: ChooseRole, 8: Home (Passenger), 22: Home (Driver)
   const [currentScreen, setCurrentScreen] = useState(1);
   const [history, setHistory] = useState([1]);
+
+  // Language, Easy Mode & Voice Assistance (Stages 3 & 4)
+  const [language, setLanguageState] = useState(() => {
+    return localStorage.getItem('ridemesh_lang') || i18n.language || 'en';
+  });
+  const [isLanguagePickerOpen, setIsLanguagePickerOpen] = useState(false);
+
+  const [easyMode, setEasyMode] = useState(() => {
+    return localStorage.getItem('ridemesh_easy_mode') === 'true';
+  });
+
+  const [ttsEnabled, setTtsEnabled] = useState(() => {
+    const saved = localStorage.getItem('ridemesh_tts_enabled');
+    return saved === null ? true : saved === 'true';
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('rm-easy-mode', easyMode);
+    localStorage.setItem('ridemesh_easy_mode', String(easyMode));
+  }, [easyMode]);
+
+  useEffect(() => {
+    localStorage.setItem('ridemesh_tts_enabled', String(ttsEnabled));
+    if (!ttsEnabled) stopSpeaking();
+  }, [ttsEnabled]);
+
+  const toggleEasyMode = useCallback(() => {
+    setEasyMode(prev => !prev);
+  }, []);
+
+  const toggleTtsEnabled = useCallback(() => {
+    setTtsEnabled(prev => !prev);
+  }, []);
 
   // Dark Mode Theme (persisted)
   const [theme, setTheme] = useState(() => {
@@ -56,6 +91,15 @@ export const RideMeshProvider = ({ children }) => {
   // Authenticated User Profile
   const [user, setUser] = useState(null);
   const [authInitialized, setAuthInitialized] = useState(false);
+
+  const changeLanguage = useCallback(async (langCode) => {
+    const meta = applyLanguageDocumentAttrs(langCode);
+    await i18n.changeLanguage(meta.code);
+    setLanguageState(meta.code);
+    if (user?.uid) {
+      userService.createOrUpdateProfile(user.uid, { preferredLanguage: meta.code }).catch(() => {});
+    }
+  }, [user?.uid]);
 
   // User Role & Active Mode
   // role: 'passenger' | 'driver' | 'both'
@@ -105,6 +149,9 @@ export const RideMeshProvider = ({ children }) => {
       try {
         const parsed = JSON.parse(savedSession);
         if (parsed?.user) {
+          const resolvedPhoto = parsed.profile?.photoURL !== undefined
+            ? parsed.profile.photoURL
+            : (parsed.user.photoURL || '');
           setUser({
             uid: parsed.user.uid,
             name: parsed.profile?.fullName || parsed.user.displayName || 'Mohd Rehan',
@@ -112,7 +159,7 @@ export const RideMeshProvider = ({ children }) => {
             email: parsed.user.email || 'rehan.demo@gmail.com',
             phone: parsed.profile?.phoneNumber || '+91 98765 43210',
             phoneNumber: parsed.profile?.phoneNumber || '+91 98765 43210',
-            avatar: parsed.profile?.photoURL || parsed.user.photoURL || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+            avatar: resolvedPhoto,
             rating: parsed.profile?.rating || 4.9,
             rides: parsed.profile?.totalRides || 28,
             totalRides: parsed.profile?.totalRides || 28,
@@ -133,6 +180,7 @@ export const RideMeshProvider = ({ children }) => {
     const unsub = authService.onAuthStateChange(async (authData) => {
       if (authData?.user) {
         const profile = authData.profile || {};
+        const resolvedPhoto = profile.photoURL !== undefined ? profile.photoURL : (authData.user.photoURL || '');
         setUser({
           uid: authData.user.uid,
           name: profile.fullName || authData.user.displayName || 'Mohd Rehan',
@@ -140,7 +188,7 @@ export const RideMeshProvider = ({ children }) => {
           email: authData.user.email || 'rehan@ridemesh.ai',
           phone: profile.phoneNumber || '+91 98765 43210',
           phoneNumber: profile.phoneNumber || '+91 98765 43210',
-          avatar: profile.photoURL || authData.user.photoURL || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+          avatar: resolvedPhoto,
           rating: profile.rating || 4.8,
           rides: profile.totalRides || 24,
           totalRides: profile.totalRides || 24,
@@ -207,7 +255,7 @@ export const RideMeshProvider = ({ children }) => {
       email: authUser.email || '',
       phone: profile?.phoneNumber || authUser.phoneNumber || '',
       phoneNumber: profile?.phoneNumber || authUser.phoneNumber || '',
-      avatar: profile?.photoURL || authUser.photoURL || '',
+      avatar: profile?.photoURL !== undefined ? profile.photoURL : (authUser.photoURL || ''),
       emailVerified: Boolean(authUser.emailVerified ?? profile?.verified ?? false),
       rating: profile?.rating ?? null,
       rides: profile?.totalRides ?? 0,
@@ -225,6 +273,25 @@ export const RideMeshProvider = ({ children }) => {
       localStorage.setItem('ridemesh_user_session', JSON.stringify({ user: authUser, profile: { ...(profile || {}), role: normalizedRole } }));
     } catch {
       // ignore storage quota errors
+    }
+  }, []);
+
+  // Sync updated profile avatar immediately across Profile, Home Header & session persistence
+  const updateUserAvatar = useCallback((photoURL) => {
+    const nextUrl = photoURL || '';
+    setUser(prev => (prev ? { ...prev, avatar: nextUrl } : prev));
+    try {
+      const raw = localStorage.getItem('ridemesh_user_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed) {
+          parsed.user = { ...(parsed.user || {}), photoURL: nextUrl };
+          parsed.profile = { ...(parsed.profile || {}), photoURL: nextUrl };
+          localStorage.setItem('ridemesh_user_session', JSON.stringify(parsed));
+        }
+      }
+    } catch {
+      // ignore storage quota error
     }
   }, []);
 
@@ -246,16 +313,19 @@ export const RideMeshProvider = ({ children }) => {
     setHistory([5]);
   }, []);
 
-  // Search Parameters (aligned with reference poster)
-  const [selectedVehicleCategory, setSelectedVehicleCategory] = useState('cab'); // 'bike' | 'auto' | 'cab'
+  // Search Parameters (destination starts empty so user chooses explicitly)
+  const [selectedVehicleCategory, setSelectedVehicleCategory] = useState('cab'); // 'bike' | 'auto' | 'cab' | 'cab_xl'
   const [searchParams, setSearchParams] = useState({
     from: 'Galgotias University',
-    to: 'Noida Sector 62',
-    date: 'Mon, 13 Oct 2026',
+    to: '',
+    date: 'Today',
     time: '08:30 AM',
     passengers: 1,
     preference: 'best',
-    vehicleCategory: 'cab'
+    vehicleCategory: 'cab',
+    rideFor: 'myself',
+    travellerName: '',
+    travellerPhone: ''
   });
 
   const [recentPlaces, setRecentPlaces] = useState(() => {
@@ -801,6 +871,14 @@ export const RideMeshProvider = ({ children }) => {
         goBack,
         theme,
         toggleTheme,
+        language,
+        changeLanguage,
+        isLanguagePickerOpen,
+        setIsLanguagePickerOpen,
+        easyMode,
+        toggleEasyMode,
+        ttsEnabled,
+        toggleTtsEnabled,
         role,
         setRole,
         activeMode,
@@ -808,6 +886,7 @@ export const RideMeshProvider = ({ children }) => {
         toggleActiveMode,
         user,
         setUser,
+        updateUserAvatar,
         setAuthSession,
         logout,
         authInitialized,

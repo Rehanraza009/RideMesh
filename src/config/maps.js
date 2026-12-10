@@ -1,23 +1,23 @@
 // ==============================================================================
-// RIDEMESH GOOGLE MAPS & GEOLOCATION CONFIGURATION
+// RIDEMESH OPENSTREETMAP, OSRM & GEOLOCATION CONFIGURATION
 // ==============================================================================
-// To connect your real Google Maps account:
-// 1. Create a project in Google Cloud Console (https://console.cloud.google.com/)
-// 2. Enable Maps JavaScript API, Places API, and Directions API
-// 3. Create an API Key with HTTP referrer restrictions for your app
-// 4. Set VITE_GOOGLE_MAPS_API_KEY in your .env file:
-//    VITE_GOOGLE_MAPS_API_KEY=AIzaSyYourActualKeyHere
-// ==============================================================================
-
-export const GOOGLE_MAPS_CONFIG = {
-  // Read from Vite environment variable with safe fallback
-  apiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '',
+export const OSM_TILE_CONFIG = {
+  standardTileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  fallbackTileUrl: 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+  attribution: '© OpenStreetMap contributors',
+  osrmRouteApiBase: 'https://router.project-osrm.org/route/v1/driving',
   defaultCenter: {
     lat: 28.4744, // Pari Chowk, Greater Noida
     lng: 77.5040
   },
-  defaultZoom: 14,
-  mapId: 'ridemesh_map_style',
+  defaultZoom: 14
+};
+
+export const GOOGLE_MAPS_CONFIG = {
+  apiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '',
+  defaultCenter: OSM_TILE_CONFIG.defaultCenter,
+  defaultZoom: OSM_TILE_CONFIG.defaultZoom,
+  mapId: 'ridemesh_osm_map',
   libraries: ['places', 'geometry']
 };
 

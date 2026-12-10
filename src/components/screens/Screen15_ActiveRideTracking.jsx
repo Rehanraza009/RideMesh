@@ -16,6 +16,7 @@
 // - Buttons: [Navigate] (Solid Blue) and [End Ride] (Solid Red)
 // ==============================================================================
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { GoogleMapView } from '../common/GoogleMapView';
@@ -53,6 +54,7 @@ const mapRequestOrRideStatusToStage = (status) => {
 };
 
 export const Screen15_ActiveRideTracking = () => {
+  const { t } = useTranslation();
   const {
     selectedDriver,
     goToScreen,
@@ -281,7 +283,7 @@ export const Screen15_ActiveRideTracking = () => {
 
           <div>
             <span style={{ fontSize: '0.94rem', fontWeight: '900', color: '#0F172A' }}>
-              {isDriver ? 'Active Ride' : 'Live Tracking'}
+              {isDriver ? t('status.rideStarted') : t('status.liveTracking')}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981' }} className="rm-pulse-anim" />
@@ -591,17 +593,17 @@ export const Screen15_ActiveRideTracking = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: isCancelledByRemote ? '#EF4444' : 'var(--rm-primary, #2864F0)', textTransform: 'uppercase' }}>
-                {isCancelledByRemote ? 'RIDE CANCELLED' : `STAGE ${rideStage} OF 6 • ${
-                  rideStage === 1 ? 'FINDING RIDE' :
-                    rideStage === 2 ? 'CAPTAIN ASSIGNED' :
-                      rideStage === 3 ? 'CAPTAIN ARRIVING' :
-                        rideStage === 4 ? 'CAPTAIN REACHED PICKUP' :
-                          rideStage === 5 ? 'RIDE STARTED' : 'RIDE COMPLETED'
+              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: isCancelledByRemote ? '#EF4444' : 'var(--rm-primary, #235347)', textTransform: 'uppercase' }}>
+                {isCancelledByRemote ? t('status.cancelled') : `${
+                  rideStage === 1 ? t('status.findingCaptain') :
+                    rideStage === 2 ? t('status.captainAssigned') :
+                      rideStage === 3 ? t('status.captainArriving') :
+                        rideStage === 4 ? t('status.reachedPickup') :
+                          rideStage === 5 ? t('status.rideStarted') : t('status.rideCompleted')
                 }`}
               </span>
-              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: isCancelledByRemote ? '#EF4444' : 'var(--rm-green-text, #059669)' }}>
-                {isCancelledByRemote ? 'Cancelled' : rideStage < 4 ? `Est. ${etaMins} min` : rideStage === 4 ? 'At Pickup' : rideStage === 5 ? 'In Transit' : 'Completed'}
+              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: isCancelledByRemote ? '#EF4444' : 'var(--rm-green-text, #235347)' }}>
+                {isCancelledByRemote ? t('status.cancelled') : rideStage < 4 ? `${etaMins} ${t('booking.min')}` : rideStage === 4 ? t('status.reachedPickup') : rideStage === 5 ? t('status.rideStarted') : t('status.rideCompleted')}
               </span>
             </div>
 

@@ -1188,10 +1188,23 @@ fun PassengerHomeScreen(
                     onSelectLocation = { selectedLoc, isPickup ->
                         if (isPickup) {
                             viewModel.setOrigin(selectedLoc)
-                            activeSearchFieldIsPickup = false
+                            // If a distinct destination is already selected, navigate immediately to Route + Vehicle Selection
+                            if (destination.name.isNotBlank() &&
+                                !selectedLoc.name.equals(destination.name, ignoreCase = true)
+                            ) {
+                                showSearchOverlay = false
+                            } else {
+                                activeSearchFieldIsPickup = false
+                            }
                         } else {
                             viewModel.setDestination(selectedLoc)
-                            showSearchOverlay = false
+                            if (origin.name.isNotBlank() &&
+                                !selectedLoc.name.equals(origin.name, ignoreCase = true)
+                            ) {
+                                showSearchOverlay = false
+                            } else {
+                                activeSearchFieldIsPickup = true
+                            }
                         }
                     },
                     onDismiss = { showSearchOverlay = false }
