@@ -1,53 +1,55 @@
 // ==============================================================================
-// SCREEN 6: REAL PRODUCTION FIREBASE SIGN UP SCREEN
-// Matches reference mockup:
-// Back Arrow + "Create Your Account" + 5 Input Fields (Full Name, Email, Phone,
-// Password, Confirm Password) + Terms Checkbox + Green Pill + Login Link
+// SCREEN 4: SIGN UP SCREEN (/signup)
+// Full name, Email, Phone number, Password, Confirm Password, Terms agreement,
+// Bootstrap 5 validation + Firebase registration.
 // ==============================================================================
 import React, { useState } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
-import { ArrowLeft, User, Mail, Phone, Lock, Eye, EyeOff, CheckSquare, Square, AlertCircle } from 'lucide-react';
-import { authService } from '../../services/authService';
 import { RideMeshLogo } from '../common/RideMeshLogo';
+import { BackButton, PrimaryButton, ToastBanner } from '../common/RideMeshUI';
+import { User, Mail, Phone, Lock, Eye, EyeOff, CheckSquare, Square } from 'lucide-react';
+import { authService } from '../../services/authService';
 
 export const Screen6_Signup = () => {
-  const { goToScreen, goBack } = useRideMesh();
+  const { goToScreen, setAuthSession } = useRideMesh();
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [agreeTerms, setAgreeTerms] = useState(true);
-
+  const [agreeTerms, setAgreeTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const handleCreateAccount = async (e) => {
     if (e) e.preventDefault();
 
-    if (!fullName.trim()) {
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim();
+    const cleanPhone = phoneNumber.replace(/\s+/g, '');
+
+    if (cleanName.length < 2) {
       setErrorMsg('Please enter your full name.');
       return;
     }
-    if (!email.trim() || !email.includes('@') || !email.includes('.')) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setErrorMsg('Please enter a valid email address.');
       return;
     }
-    if (!phoneNumber.trim() || phoneNumber.length < 8) {
-      setErrorMsg('Please enter a valid phone number.');
+    if (!/^[+\d][\d\s-]{8,14}$/.test(cleanPhone)) {
+      setErrorMsg('Please enter a valid mobile number.');
       return;
     }
-    if (!password || password.length < 6) {
-      setErrorMsg('Password must be at least 6 characters long.');
+    if (password.length < 6) {
+      setErrorMsg('Password must be at least 6 characters.');
       return;
     }
     if (password !== confirmPassword) {
-      setErrorMsg('Passwords do not match. Please verify both fields.');
+      setErrorMsg('Passwords do not match.');
       return;
     }
     if (!agreeTerms) {
@@ -60,22 +62,30 @@ export const Screen6_Signup = () => {
 
     try {
       const res = await authService.register(
-        email.trim(),
+        cleanEmail,
         password,
-        fullName.trim(),
-        phoneNumber.trim(),
+        cleanName,
+        cleanPhone,
         'passenger'
       );
 
-      if (res.success) {
-        localStorage.setItem('ridemesh_onboarded', 'true');
-        // Route to Role Selection or Home
-        goToScreen(7); // Screen 7: Choose Role (Driver vs Passenger)
+      if (res.success && res.user) {
+        setAuthSession(
+          res.user,
+          {
+            fullName: cleanName,
+            email: cleanEmail,
+            phoneNumber: cleanPhone,
+            role: 'passenger'
+          },
+          'passenger'
+        );
+        goToScreen(7); // Verification & Role Selection
       } else {
         setErrorMsg(res.error || 'Failed to create account. Please try again.');
       }
     } catch {
-      setErrorMsg('Unable to register. Please check your network connection.');
+      setErrorMsg('Unable to register right now. Please check your internet connection.');
     } finally {
       setLoading(false);
     }
@@ -83,371 +93,183 @@ export const Screen6_Signup = () => {
 
   return (
     <div
-      style={{
-        width: '100%',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#FFFFFF',
-        position: 'relative',
-        overflow: 'hidden'
-      }}
+      className="d-flex flex-column w-100 h-100 overflow-y-auto rm-page-enter"
+      style={{ backgroundColor: 'var(--rm-bg)', color: 'var(--rm-text-primary)' }}
     >
       <AndroidStatusBar />
 
-      {/* Main Scrollable View */}
-      <div
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: '12px 24px 20px 24px',
-          display: 'flex',
-          flexDirection: 'column'
-        }}
-      >
-        {/* Top Back Arrow & RideMesh Logo */}
-        <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <button
-            onClick={() => goToScreen(5)}
-            style={{
-              background: 'none',
-              border: 'none',
-              padding: 6,
-              marginLeft: -6,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              color: '#101B35'
-            }}
-            aria-label="Back to login"
-          >
-            <ArrowLeft size={24} />
-          </button>
-          <RideMeshLogo variant="emblem" size="sm" />
-        </div>
+      <div className="container-fluid px-4 pt-2 pb-4 flex-grow-1 d-flex flex-column justify-content-between">
+        <div>
+          {/* Top Navigation Bar */}
+          <div className="d-flex align-items-center justify-content-between mb-3">
+            <BackButton onClick={() => goToScreen(5)} label="Back to Login" />
+            <RideMeshLogo variant="emblem" size="sm" />
+          </div>
 
-        {/* Title & Subtitle */}
-        <div style={{ marginBottom: 20 }}>
-          <h2
+          <h1
+            className="mb-1"
             style={{
               fontFamily: 'var(--rm-font-display)',
-              fontSize: '1.75rem',
-              fontWeight: '800',
-              color: '#0F172A',
-              margin: '0 0 6px 0',
+              fontSize: '1.65rem',
+              fontWeight: 800,
               letterSpacing: '-0.02em'
             }}
           >
-            Create Your Account
-          </h2>
-          <p
-            style={{
-              fontSize: '0.88rem',
-              color: '#64748B',
-              lineHeight: 1.4,
-              margin: 0
-            }}
-          >
-            Join RideMesh and be a part of a cleaner, smarter tomorrow.
+            Create Account
+          </h1>
+          <p className="mb-3" style={{ fontSize: '0.86rem', color: 'var(--rm-text-muted)' }}>
+            Join RideMesh for route-matched shared rides and smarter daily travel.
           </p>
+
+          {errorMsg && <div className="mb-3"><ToastBanner message={errorMsg} type="error" onClose={() => setErrorMsg('')} /></div>}
+
+          <div className="rm-card p-3">
+            <form onSubmit={handleCreateAccount} className="d-flex flex-column gap-3">
+              {/* Full Name */}
+              <div>
+                <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
+                  Full Name
+                </label>
+                <div className="position-relative d-flex align-items-center">
+                  <User size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
+                  <input
+                    type="text"
+                    className="form-control rm-input-control ps-5"
+                    placeholder="Your full name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    autoComplete="name"
+                  />
+                </div>
+              </div>
+
+              {/* Email */}
+              <div>
+                <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
+                  Email Address
+                </label>
+                <div className="position-relative d-flex align-items-center">
+                  <Mail size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
+                  <input
+                    type="email"
+                    className="form-control rm-input-control ps-5"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                  />
+                </div>
+              </div>
+
+              {/* Phone */}
+              <div>
+                <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
+                  Phone Number
+                </label>
+                <div className="position-relative d-flex align-items-center">
+                  <Phone size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
+                  <input
+                    type="tel"
+                    className="form-control rm-input-control ps-5"
+                    placeholder="+91 98765 43210"
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    autoComplete="tel"
+                  />
+                </div>
+              </div>
+
+              {/* Password */}
+              <div>
+                <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
+                  Password
+                </label>
+                <div className="position-relative d-flex align-items-center">
+                  <Lock size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    className="form-control rm-input-control ps-5 pe-5"
+                    placeholder="Minimum 6 characters"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="btn btn-sm position-absolute end-0 me-2 border-0 bg-transparent"
+                    style={{ color: 'var(--rm-text-muted)' }}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Confirm Password */}
+              <div>
+                <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary)' }}>
+                  Confirm Password
+                </label>
+                <div className="position-relative d-flex align-items-center">
+                  <Lock size={17} className="position-absolute ms-3" style={{ color: 'var(--rm-text-muted)', pointerEvents: 'none' }} />
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    className="form-control rm-input-control ps-5 pe-5"
+                    placeholder="Re-enter password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    className="btn btn-sm position-absolute end-0 me-2 border-0 bg-transparent"
+                    style={{ color: 'var(--rm-text-muted)' }}
+                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Terms Agreement */}
+              <button
+                type="button"
+                onClick={() => setAgreeTerms(!agreeTerms)}
+                className="btn btn-sm p-0 border-0 bg-transparent d-flex align-items-start gap-2 text-start"
+                style={{ color: 'var(--rm-text-secondary)', fontSize: '0.80rem' }}
+              >
+                <span className="mt-1 flex-shrink-0">
+                  {agreeTerms ? <CheckSquare size={18} style={{ color: 'var(--rm-primary)' }} /> : <Square size={18} />}
+                </span>
+                <span>
+                  I agree to RideMesh&apos;s <strong style={{ color: 'var(--rm-text-primary)' }}>Terms of Service</strong> and{' '}
+                  <strong style={{ color: 'var(--rm-text-primary)' }}>Privacy Policy</strong>.
+                </span>
+              </button>
+
+              <PrimaryButton type="submit" loading={loading}>
+                {loading ? 'Creating Account...' : 'Create Account'}
+              </PrimaryButton>
+            </form>
+          </div>
         </div>
 
-        {/* Inline Error Message */}
-        {errorMsg && (
-          <div
-            style={{
-              background: '#FEF2F2',
-              border: '1px solid #FECACA',
-              color: '#DC2626',
-              borderRadius: 14,
-              padding: '10px 14px',
-              fontSize: '0.82rem',
-              fontWeight: '600',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 16
-            }}
-          >
-            <AlertCircle size={18} flexShrink={0} />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-
-        {/* Sign Up Form */}
-        <form onSubmit={handleCreateAccount} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* Full Name */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              background: '#F8FAFC',
-              border: '1.5px solid #E2E8F0',
-              borderRadius: 14,
-              padding: '0 14px',
-              height: 50
-            }}
-          >
-            <User size={19} color="#94A3B8" style={{ flexShrink: 0, marginRight: 10 }} />
-            <input
-              type="text"
-              placeholder="Full Name"
-              value={fullName}
-              onChange={e => setFullName(e.target.value)}
-              autoComplete="name"
-              style={{
-                flex: 1,
-                border: 'none',
-                outline: 'none',
-                background: 'transparent',
-                fontSize: '0.92rem',
-                color: '#0F172A',
-                fontWeight: '500'
-              }}
-            />
-          </div>
-
-          {/* Email */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              background: '#F8FAFC',
-              border: '1.5px solid #E2E8F0',
-              borderRadius: 14,
-              padding: '0 14px',
-              height: 50
-            }}
-          >
-            <Mail size={19} color="#94A3B8" style={{ flexShrink: 0, marginRight: 10 }} />
-            <input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              autoComplete="email"
-              style={{
-                flex: 1,
-                border: 'none',
-                outline: 'none',
-                background: 'transparent',
-                fontSize: '0.92rem',
-                color: '#0F172A',
-                fontWeight: '500'
-              }}
-            />
-          </div>
-
-          {/* Phone Number */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              background: '#F8FAFC',
-              border: '1.5px solid #E2E8F0',
-              borderRadius: 14,
-              padding: '0 14px',
-              height: 50
-            }}
-          >
-            <Phone size={19} color="#94A3B8" style={{ flexShrink: 0, marginRight: 10 }} />
-            <input
-              type="tel"
-              placeholder="Phone Number"
-              value={phoneNumber}
-              onChange={e => setPhoneNumber(e.target.value)}
-              autoComplete="tel"
-              style={{
-                flex: 1,
-                border: 'none',
-                outline: 'none',
-                background: 'transparent',
-                fontSize: '0.92rem',
-                color: '#0F172A',
-                fontWeight: '500'
-              }}
-            />
-          </div>
-
-          {/* Password */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              background: '#F8FAFC',
-              border: '1.5px solid #E2E8F0',
-              borderRadius: 14,
-              padding: '0 14px',
-              height: 50,
-              position: 'relative'
-            }}
-          >
-            <Lock size={19} color="#94A3B8" style={{ flexShrink: 0, marginRight: 10 }} />
-            <input
-              type={showPassword ? 'text' : 'password'}
-              placeholder="Password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              autoComplete="new-password"
-              style={{
-                flex: 1,
-                border: 'none',
-                outline: 'none',
-                background: 'transparent',
-                fontSize: '0.92rem',
-                color: '#0F172A',
-                fontWeight: '500',
-                paddingRight: 32
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              style={{
-                position: 'absolute',
-                right: 14,
-                background: 'none',
-                border: 'none',
-                color: '#94A3B8',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                padding: 0
-              }}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-            >
-              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-          </div>
-
-          {/* Confirm Password */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              background: '#F8FAFC',
-              border: '1.5px solid #E2E8F0',
-              borderRadius: 14,
-              padding: '0 14px',
-              height: 50,
-              position: 'relative'
-            }}
-          >
-            <Lock size={19} color="#94A3B8" style={{ flexShrink: 0, marginRight: 10 }} />
-            <input
-              type={showConfirmPassword ? 'text' : 'password'}
-              placeholder="Confirm Password"
-              value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)}
-              autoComplete="new-password"
-              style={{
-                flex: 1,
-                border: 'none',
-                outline: 'none',
-                background: 'transparent',
-                fontSize: '0.92rem',
-                color: '#0F172A',
-                fontWeight: '500',
-                paddingRight: 32
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-              style={{
-                position: 'absolute',
-                right: 14,
-                background: 'none',
-                border: 'none',
-                color: '#94A3B8',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                padding: 0
-              }}
-              aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
-            >
-              {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-          </div>
-
-          {/* Terms Agreement Checkbox */}
-          <div
-            onClick={() => setAgreeTerms(!agreeTerms)}
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 10,
-              cursor: 'pointer',
-              userSelect: 'none',
-              margin: '4px 0 8px 0'
-            }}
-          >
-            <div style={{ paddingTop: 2 }}>
-              {agreeTerms ? (
-                <CheckSquare size={18} color="#059669" />
-              ) : (
-                <Square size={18} color="#94A3B8" />
-              )}
-            </div>
-            <span style={{ fontSize: '0.82rem', color: '#475569', lineHeight: 1.4 }}>
-              I agree to the{' '}
-              <strong style={{ color: '#059669', fontWeight: '700' }}>Terms & Conditions</strong>
-              {' '}and{' '}
-              <strong style={{ color: '#059669', fontWeight: '700' }}>Privacy Policy</strong>
-            </span>
-          </div>
-
-          {/* Royal Blue Pill Create Account Button */}
+        {/* Footer */}
+        <div className="text-center pt-3">
+          <span style={{ fontSize: '0.86rem', color: 'var(--rm-text-muted)' }}>
+            Already have an account?{' '}
+          </span>
           <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: '100%',
-              height: 52,
-              borderRadius: 26,
-              background: loading ? '#94A3B8' : 'linear-gradient(135deg, #1D4ED8 0%, #2563EB 100%)',
-              border: 'none',
-              color: '#FFFFFF',
-              fontSize: '1.02rem',
-              fontWeight: '800',
-              boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              marginTop: 4,
-              transition: 'opacity 0.2s ease'
-            }}
+            type="button"
+            onClick={() => goToScreen(5)}
+            className="btn btn-link p-0 fw-bold text-decoration-none"
+            style={{ color: 'var(--rm-primary)', fontSize: '0.86rem' }}
           >
-            {loading ? 'Creating Account...' : 'Create Account'}
+            Login
           </button>
-        </form>
-      </div>
-
-      {/* Footer Switch to Login */}
-      <div
-        style={{
-          padding: '16px 24px',
-          textAlign: 'center',
-          borderTop: '1px solid #F1F5F9',
-          background: '#FFFFFF'
-        }}
-      >
-        <span style={{ fontSize: '0.86rem', color: '#64748B' }}>
-          Already have an account?{' '}
-        </span>
-        <button
-          onClick={() => goToScreen(5)}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: '#059669',
-            fontWeight: '700',
-            fontSize: '0.86rem',
-            cursor: 'pointer',
-            padding: 0
-          }}
-        >
-          Login
-        </button>
+        </div>
       </div>
     </div>
   );

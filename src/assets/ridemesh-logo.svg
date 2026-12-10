@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
+  <!-- Deep Forest Badge Container -->
+  <rect x="6" y="6" width="108" height="108" rx="28" fill="#0B2B26" />
+  <rect x="7.5" y="7.5" width="105" height="105" rx="26.5" stroke="#235347" stroke-width="2" />
+
+  <!-- Subtle Grid Corridor Glow -->
+  <circle cx="84" cy="36" r="24" fill="#163832" opacity="0.85" />
+
+  <!-- Abstract R Vertical Arterial Road Corridor -->
+  <rect x="28" y="25" width="13" height="70" rx="6.5" fill="#DAF1DE" />
+  <!-- Road Lane Dashes -->
+  <rect x="33.25" y="34" width="2.5" height="9" rx="1.25" fill="#0B2B26" />
+  <rect x="33.25" y="52" width="2.5" height="9" rx="1.25" fill="#0B2B26" />
+  <rect x="33.25" y="70" width="2.5" height="9" rx="1.25" fill="#0B2B26" />
+
+  <!-- Flowing Highway Loop (Upper Bowl of R) -->
+  <path
+    d="M41 31.5H67C79.4264 31.5 89.5 40.3498 89.5 51.25C89.5 62.1502 79.4264 71 67 71H41"
+    stroke="#8EB69B"
+    stroke-width="11.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Flowing Diagonal Merging Route Path (Leg of R) -->
+  <path
+    d="M59 69L84 93"
+    stroke="#235347"
+    stroke-width="12.5"
+    stroke-linecap="round"
+  />
+  <path
+    d="M59 69L84 93"
+    stroke="#DAF1DE"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-dasharray="5 6"
+  />
+
+  <!-- Passenger Node (Top Right Route Hub) -->
+  <circle cx="84" cy="49" r="7" fill="#051F20" stroke="#DAF1DE" stroke-width="2.5" />
+  <circle cx="84" cy="49" r="2.5" fill="#8EB69B" />
+
+  <!-- Central Convergence Carpool Node (Passenger + Captain Intersection) -->
+  <circle cx="59" cy="69" r="9.5" fill="#235347" stroke="#DAF1DE" stroke-width="3" />
+  <circle cx="59" cy="69" r="3.5" fill="#DAF1DE" />
+
+  <!-- Destination Node (Bottom Right Ramp Exit) -->
+  <circle cx="84" cy="93" r="6" fill="#8EB69B" stroke="#0B2B26" stroke-width="2" />
+</svg>

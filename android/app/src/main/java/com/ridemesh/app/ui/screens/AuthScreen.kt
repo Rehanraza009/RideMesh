@@ -76,22 +76,22 @@ fun AuthScreen(
                     text = "RideMesh",
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = ForestPrimary
                 )
                 Text(
-                    text = "Move Smarter.",
-                    fontSize = 14.sp,
+                    text = "Smart Rides. Better Connections.",
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = TealGreen,
-                    letterSpacing = 1.sp
+                    color = JadeAction,
+                    letterSpacing = 0.5.sp
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Segmented Tabs: Passenger | Captain (Figma Component)
+                // Segmented Tabs: Passenger | Captain
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFE2E8F0),
+                    color = SoftMint,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(

@@ -12,37 +12,39 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val LightColorScheme = lightColorScheme(
-    primary = ElectricBlue,
+    primary = JadeAction,
     onPrimary = SurfaceCard,
-    primaryContainer = BlueTint,
-    onPrimaryContainer = NavyPrimary,
-    secondary = TealSuccess,
-    onSecondary = SurfaceCard,
-    secondaryContainer = TealTint,
-    onSecondaryContainer = NavyPrimary,
+    primaryContainer = SoftMint,
+    onPrimaryContainer = ForestDeep,
+    secondary = SageAccent,
+    onSecondary = ForestDeep,
+    secondaryContainer = SoftMint,
+    onSecondaryContainer = ForestPrimary,
     background = BackgroundLight,
     onBackground = TextPrimary,
     surface = SurfaceCard,
     onSurface = TextPrimary,
-    surfaceVariant = BackgroundLight,
+    surfaceVariant = SoftMint,
     onSurfaceVariant = TextSecondary,
     outline = SurfaceBorder
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = ElectricBlueLight,
-    onPrimary = NavyDark,
-    primaryContainer = NavySurface,
-    onPrimaryContainer = SurfaceCard,
-    secondary = TealSuccessLight,
-    onSecondary = NavyDark,
-    secondaryContainer = TealTint,
-    onSecondaryContainer = SurfaceCard,
-    background = NavyDark,
-    onBackground = SurfaceCard,
-    surface = NavySurface,
-    onSurface = SurfaceCard,
-    outline = NavySurface
+    primary = JadeAction,
+    onPrimary = SoftMint,
+    primaryContainer = EmeraldDark,
+    onPrimaryContainer = SoftMint,
+    secondary = SageAccent,
+    onSecondary = ForestDeep,
+    secondaryContainer = EmeraldDark,
+    onSecondaryContainer = SoftMint,
+    background = ForestDeep,
+    onBackground = SoftMint,
+    surface = EmeraldDark,
+    onSurface = SoftMint,
+    surfaceVariant = ForestPrimary,
+    onSurfaceVariant = SageAccent,
+    outline = JadeAction
 )
 
 @Composable
@@ -56,7 +58,7 @@ fun RideMeshTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = if (darkTheme) NavyDark.toArgb() else NavyPrimary.toArgb()
+            window.statusBarColor = if (darkTheme) ForestDeep.toArgb() else ForestPrimary.toArgb()
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
         }
     }

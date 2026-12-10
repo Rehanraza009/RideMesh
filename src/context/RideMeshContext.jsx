@@ -194,6 +194,40 @@ export const RideMeshProvider = ({ children }) => {
     }
   }, []);
 
+  // Sync context state right after real email/password or Google Login/Signup
+  const setAuthSession = useCallback((authUser, profile = null, targetRole = null) => {
+    if (!authUser) return;
+    const resolvedRole = targetRole || profile?.role || localStorage.getItem('ridemesh_role') || 'passenger';
+    const normalizedRole = resolvedRole === 'driver' ? 'driver' : 'passenger';
+
+    setUser({
+      uid: authUser.uid,
+      name: profile?.fullName || authUser.displayName || 'RideMesh Commuter',
+      fullName: profile?.fullName || authUser.displayName || 'RideMesh Commuter',
+      email: authUser.email || '',
+      phone: profile?.phoneNumber || authUser.phoneNumber || '',
+      phoneNumber: profile?.phoneNumber || authUser.phoneNumber || '',
+      avatar: profile?.photoURL || authUser.photoURL || '',
+      emailVerified: Boolean(authUser.emailVerified ?? profile?.verified ?? false),
+      rating: profile?.rating ?? null,
+      rides: profile?.totalRides ?? 0,
+      totalRides: profile?.totalRides ?? 0,
+      verified: profile?.verified ?? false,
+      vehicle: profile?.vehicle || null
+    });
+
+    setRoleState(normalizedRole);
+    setActiveModeState(normalizedRole);
+    try {
+      localStorage.setItem('ridemesh_role', normalizedRole);
+      localStorage.setItem('ridemesh_active_mode', normalizedRole);
+      localStorage.setItem('ridemesh_onboarded', 'true');
+      localStorage.setItem('ridemesh_user_session', JSON.stringify({ user: authUser, profile: { ...(profile || {}), role: normalizedRole } }));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
   // Logout action (Clears all role-specific session and active ride states)
   const logout = useCallback(async () => {
     try {
@@ -774,6 +808,7 @@ export const RideMeshProvider = ({ children }) => {
         toggleActiveMode,
         user,
         setUser,
+        setAuthSession,
         logout,
         authInitialized,
         isGooglePickerOpen,

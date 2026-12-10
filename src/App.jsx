@@ -1,12 +1,13 @@
 // ==============================================================================
-// RIDEMESH PRODUCTION ANDROID APPLICATION
-// Match Smarter. Ride Together.
+// RIDEMESH APPLICATION ROUTER & ROLE-BASED ACCESS SHELL (Phase 2 Architecture)
+// Uses React Router HashRouter synced bidirectionally with RideMeshContext.
 // ==============================================================================
 import React, { useEffect } from 'react';
+import { HashRouter, useLocation, useNavigate } from 'react-router-dom';
 import { RideMeshProvider, useRideMesh } from './context/RideMeshContext';
 import { App as CapApp } from '@capacitor/app';
 
-// Application Screens
+// Stage 1 Authentication & Onboarding Screens
 import { Screen1_Splash } from './components/screens/Screen1_Splash';
 import { Screen2_Onboarding1 } from './components/screens/Screen2_Onboarding1';
 import { Screen3_Onboarding2 } from './components/screens/Screen3_Onboarding2';
@@ -14,13 +15,14 @@ import { Screen4_Onboarding3 } from './components/screens/Screen4_Onboarding3';
 import { Screen5_Login } from './components/screens/Screen5_Login';
 import { Screen6_Signup } from './components/screens/Screen6_Signup';
 import { Screen7_ChooseRole } from './components/screens/Screen7_ChooseRole';
+
+// Passenger Screens (Stages 2–8)
 import { Screen8_HomePassenger } from './components/screens/Screen8_HomePassenger';
 import { Screen9_SearchFilters } from './components/screens/Screen9_SearchFilters';
 import { Screen10_RideResults } from './components/screens/Screen10_RideResults';
 import { Screen11_DriverDetails } from './components/screens/Screen11_DriverDetails';
 import { Screen12_PickupPointMap } from './components/screens/Screen12_PickupPointMap';
 import { Screen13_ConfirmRequest } from './components/screens/Screen13_ConfirmRequest';
-import { Screen14_RequestReceived } from './components/screens/Screen14_RequestReceived';
 import { Screen15_ActiveRideTracking } from './components/screens/Screen15_ActiveRideTracking';
 import { Screen16_RouteDeviationAlert } from './components/screens/Screen16_RouteDeviationAlert';
 import { Screen17_EmergencySOS } from './components/screens/Screen17_EmergencySOS';
@@ -28,13 +30,16 @@ import { Screen18_Chat } from './components/screens/Screen18_Chat';
 import { Screen19_RideCompleted } from './components/screens/Screen19_RideCompleted';
 import { Screen20_RatingScreen } from './components/screens/Screen20_RatingScreen';
 import { Screen21_RideHistory } from './components/screens/Screen21_RideHistory';
-import { Screen22_DriverDashboard } from './components/screens/Screen22_DriverDashboard';
-import { Screen23_CreateRide } from './components/screens/Screen23_CreateRide';
 import { Screen24_AIInsights } from './components/screens/Screen24_AIInsights';
 import { Screen25_SustainabilityDashboard } from './components/screens/Screen25_SustainabilityDashboard';
 import { Screen26_Profile } from './components/screens/Screen26_Profile';
 import { Screen27_Settings } from './components/screens/Screen27_Settings';
 import { Screen30_Payment } from './components/screens/Screen30_Payment';
+
+// Captain Screens (Stage 9)
+import { Screen14_RequestReceived } from './components/screens/Screen14_RequestReceived';
+import { Screen22_DriverDashboard } from './components/screens/Screen22_DriverDashboard';
+import { Screen23_CreateRide } from './components/screens/Screen23_CreateRide';
 
 // Overlays & Sheets
 import { NotificationCenter } from './components/common/NotificationCenter';
@@ -43,6 +48,8 @@ import { DestinationSearchSheet } from './components/common/DestinationSearchShe
 import { LocationPickerModal } from './components/common/LocationPickerModal';
 import { LocationPermissionModal } from './components/common/LocationPermissionModal';
 import { AIMatchingLoader } from './components/common/AIMatchingLoader';
+
+const ForgotPasswordScreen = () => <Screen5_Login initialView="forgot" />;
 
 const SCREEN_COMPONENTS = {
   1: Screen1_Splash,
@@ -72,12 +79,82 @@ const SCREEN_COMPONENTS = {
   25: Screen25_SustainabilityDashboard,
   26: Screen26_Profile,
   27: Screen27_Settings,
+  28: ForgotPasswordScreen,
   30: Screen30_Payment
 };
+
+export const SCREEN_PATHS = {
+  1: '/splash',
+  2: '/welcome',
+  3: '/onboarding-2',
+  4: '/onboarding-3',
+  5: '/login',
+  6: '/signup',
+  7: '/role-selection',
+  8: '/passenger/home',
+  9: '/passenger/filters',
+  10: '/passenger/matching',
+  11: '/passenger/ride-details',
+  12: '/passenger/pickup-optimization',
+  13: '/passenger/confirmation',
+  14: '/captain/requests',
+  15: '/passenger/active-ride',
+  16: '/passenger/deviation',
+  17: '/passenger/sos',
+  18: '/passenger/chat',
+  19: '/passenger/ride-completed',
+  20: '/passenger/rating',
+  21: '/passenger/rides',
+  22: '/captain/home',
+  23: '/captain/create-listing',
+  24: '/passenger/activity',
+  25: '/passenger/smartshare',
+  26: '/passenger/profile',
+  27: '/passenger/settings',
+  28: '/forgot-password',
+  30: '/passenger/payment'
+};
+
+const PATH_TO_SCREEN = {
+  '/': 1,
+  '/splash': 1,
+  '/welcome': 2,
+  '/onboarding-2': 3,
+  '/onboarding-3': 4,
+  '/login': 5,
+  '/signup': 6,
+  '/verify': 7,
+  '/role-selection': 7,
+  '/forgot-password': 28,
+  '/passenger/home': 8,
+  '/passenger/filters': 9,
+  '/passenger/matching': 10,
+  '/passenger/ride-details': 11,
+  '/passenger/pickup-optimization': 12,
+  '/passenger/confirmation': 13,
+  '/captain/requests': 14,
+  '/passenger/active-ride': 15,
+  '/passenger/deviation': 16,
+  '/passenger/sos': 17,
+  '/passenger/chat': 18,
+  '/passenger/ride-completed': 19,
+  '/passenger/rating': 20,
+  '/passenger/rides': 21,
+  '/captain/home': 22,
+  '/captain/create-listing': 23,
+  '/passenger/activity': 24,
+  '/passenger/smartshare': 25,
+  '/passenger/profile': 26,
+  '/passenger/settings': 27,
+  '/passenger/payment': 30
+};
+
+const CAPTAIN_ONLY_SCREENS = new Set([14, 22, 23]);
 
 const MobileAppViewport = () => {
   const {
     currentScreen,
+    setCurrentScreen,
     goToScreen,
     goBack,
     role,
@@ -88,22 +165,44 @@ const MobileAppViewport = () => {
     setIsNotificationOpen
   } = useRideMesh();
 
-  // Authentication Route Guard
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Sync URL hash path -> currentScreen (supports browser Back/Forward)
+  useEffect(() => {
+    const mapped = PATH_TO_SCREEN[location.pathname];
+    if (mapped && mapped !== currentScreen) {
+      setCurrentScreen(mapped);
+    }
+  }, [location.pathname, currentScreen, setCurrentScreen]);
+
+  // Sync currentScreen -> URL path
+  useEffect(() => {
+    const targetPath = SCREEN_PATHS[currentScreen] || '/splash';
+    if (location.pathname !== targetPath && !(location.pathname === '/verify' && currentScreen === 7)) {
+      navigate(targetPath, { replace: currentScreen === 1 });
+    }
+  }, [currentScreen, location.pathname, navigate]);
+
+  // Protected Role-Based Route Guard
   useEffect(() => {
     if (!authInitialized) return;
 
     const hasOnboarded = localStorage.getItem('ridemesh_onboarded') === 'true';
     const isAuthenticated = Boolean(user && user.uid);
+    const resolvedMode = activeMode || (role === 'driver' ? 'driver' : 'passenger');
 
-    // If not authenticated, ensure user cannot remain on protected screens (7-27)
-    if (!isAuthenticated && currentScreen >= 7) {
-      if (!hasOnboarded) {
-        goToScreen(2); // Onboarding 1
-      } else {
-        goToScreen(5); // Login Screen
-      }
+    // Unauthenticated users cannot enter protected screens (>= 7)
+    if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28) {
+      goToScreen(hasOnboarded ? 5 : 2);
+      return;
     }
-  }, [authInitialized, user, currentScreen, goToScreen]);
+
+    // Prevent Passenger from landing on Captain-only routes
+    if (isAuthenticated && resolvedMode !== 'driver' && CAPTAIN_ONLY_SCREENS.has(currentScreen)) {
+      goToScreen(8);
+    }
+  }, [authInitialized, user, role, activeMode, currentScreen, goToScreen]);
 
   // Android Hardware Back Button Listener (Capacitor)
   useEffect(() => {
@@ -115,14 +214,13 @@ const MobileAppViewport = () => {
           if (isNotificationOpen) {
             setIsNotificationOpen(false);
           } else if (currentScreen === 8 || currentScreen === 22) {
-            // If on main home screen, minimize app
             CapApp.minimizeApp().catch(() => {});
           } else {
             goBack();
           }
         });
       } catch {
-        // Fallback for desktop browser development
+        // Browser runtime fallback
       }
     };
 
@@ -135,47 +233,37 @@ const MobileAppViewport = () => {
     };
   }, [currentScreen, isNotificationOpen, goBack, setIsNotificationOpen]);
 
-  // Route guard fallback for initial render before useEffect runs:
   const isAuthenticated = Boolean(user && user.uid);
+  const resolvedMode = activeMode || (role === 'driver' ? 'driver' : 'passenger');
   let ActiveScreen = SCREEN_COMPONENTS[currentScreen];
 
   if (!authInitialized) {
     ActiveScreen = Screen1_Splash;
-  } else if (!isAuthenticated && currentScreen >= 7) {
+  } else if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28) {
     const hasOnboarded = localStorage.getItem('ridemesh_onboarded') === 'true';
     ActiveScreen = hasOnboarded ? Screen5_Login : Screen2_Onboarding1;
+  } else if (isAuthenticated && resolvedMode !== 'driver' && CAPTAIN_ONLY_SCREENS.has(currentScreen)) {
+    ActiveScreen = Screen8_HomePassenger;
   } else if (!ActiveScreen) {
     ActiveScreen = isAuthenticated
-      ? (activeMode === 'driver' ? Screen22_DriverDashboard : Screen8_HomePassenger)
+      ? (resolvedMode === 'driver' ? Screen22_DriverDashboard : Screen8_HomePassenger)
       : Screen1_Splash;
   }
 
   return (
     <div className="rm-app-container">
-      {/* Main Full-Screen Mobile Viewport */}
       <main className="rm-app-viewport" id="rm-main-viewport">
         <ActiveScreen />
       </main>
 
-      {/* Slide-up In-App Notification Center */}
       <NotificationCenter
         isOpen={isNotificationOpen}
         onClose={() => setIsNotificationOpen(false)}
       />
-
-      {/* Demo Google Account Picker Bottom Sheet */}
       <GoogleAccountPickerModal />
-
-      {/* Destination Search Bottom Sheet */}
       <DestinationSearchSheet />
-
-      {/* Location Pickup Picker Modal */}
       <LocationPickerModal />
-
-      {/* Location Permission & Demo Geolocation Modal */}
       <LocationPermissionModal />
-
-      {/* AI Smart Matching Step-by-Step Animated Loader */}
       <AIMatchingLoader />
     </div>
   );
@@ -183,8 +271,10 @@ const MobileAppViewport = () => {
 
 export default function App() {
   return (
-    <RideMeshProvider>
-      <MobileAppViewport />
-    </RideMeshProvider>
+    <HashRouter>
+      <RideMeshProvider>
+        <MobileAppViewport />
+      </RideMeshProvider>
+    </HashRouter>
   );
 }

@@ -19,9 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ridemesh.app.data.model.UserRole
 import com.ridemesh.app.ui.components.RideMeshLogo
-import com.ridemesh.app.ui.theme.ElectricBlue
-import com.ridemesh.app.ui.theme.NavyDark
-import com.ridemesh.app.ui.theme.TealGreen
+import com.ridemesh.app.ui.theme.*
 
 @Composable
 fun OnboardingScreen(
@@ -31,7 +29,7 @@ fun OnboardingScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = BackgroundLight
     ) {
         Column(
             modifier = Modifier
@@ -52,27 +50,27 @@ fun OnboardingScreen(
                     text = "RideMesh",
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NavyDark
+                    color = ForestDeep
                 )
                 Text(
-                    text = "Move Smarter",
+                    text = "Smart Rides. Better Connections.",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ElectricBlue,
-                    letterSpacing = 1.2.sp
+                    color = JadeAction,
+                    letterSpacing = 0.6.sp
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "Seamless corridor carpooling connecting commuters with verified drivers along your daily route.",
+                    text = "Seamless corridor carpooling connecting commuters with verified Captains along your daily route.",
                     fontSize = 14.sp,
-                    color = Color(0xFF64748B),
+                    color = TextMuted,
                     textAlign = TextAlign.Center,
                     lineHeight = 20.sp,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
 
-            // Role Selection Cards (Choose role during onboarding)
+            // Role Selection Cards
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -81,7 +79,7 @@ fun OnboardingScreen(
                     text = "Choose your account role",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NavyDark
+                    color = ForestDeep
                 )
 
                 RoleSelectionCard(
@@ -93,8 +91,8 @@ fun OnboardingScreen(
                 )
 
                 RoleSelectionCard(
-                    title = "Driver",
-                    subtitle = "Offer empty seats on your daily drive and offset commute costs",
+                    title = "Captain",
+                    subtitle = "Offer empty seats on your daily drive and offset travel costs",
                     icon = Icons.Default.DirectionsCar,
                     isSelected = selectedRole == UserRole.DRIVER,
                     onClick = { selectedRole = UserRole.DRIVER }
@@ -111,8 +109,8 @@ fun OnboardingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                shape = RoundedCornerShape(12.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = JadeAction),
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Text(
                     text = "Continue to Sign In",
@@ -138,12 +136,12 @@ private fun RoleSelectionCard(
             .fillMaxWidth()
             .clickable { onClick() }
             .then(
-                if (isSelected) Modifier.border(2.dp, ElectricBlue, RoundedCornerShape(14.dp))
-                else Modifier
+                if (isSelected) Modifier.border(2.dp, JadeAction, RoundedCornerShape(14.dp))
+                else Modifier.border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
             ),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) Color(0xFFEFF6FF) else Color.White
+            containerColor = if (isSelected) SoftMint else SurfaceCard
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 3.dp else 1.dp)
     ) {
@@ -153,14 +151,14 @@ private fun RoleSelectionCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) ElectricBlue else Color(0xFFF1F5F9),
+                color = if (isSelected) JadeAction else SoftMint,
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         icon,
                         contentDescription = null,
-                        tint = if (isSelected) Color.White else NavyDark,
+                        tint = if (isSelected) Color.White else ForestDeep,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -173,13 +171,13 @@ private fun RoleSelectionCard(
                     text = title,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NavyDark
+                    color = ForestDeep
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     fontSize = 12.sp,
-                    color = Color(0xFF64748B),
+                    color = TextMuted,
                     lineHeight = 16.sp
                 )
             }
@@ -187,7 +185,7 @@ private fun RoleSelectionCard(
             RadioButton(
                 selected = isSelected,
                 onClick = onClick,
-                colors = RadioButtonDefaults.colors(selectedColor = ElectricBlue)
+                colors = RadioButtonDefaults.colors(selectedColor = JadeAction)
             )
         }
     }

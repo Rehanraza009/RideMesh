@@ -1,100 +1,88 @@
 // ==============================================================================
-// RIDEMESH OFFICIAL BRAND LOGO (CANVA ASSET)
-// Uses actual supplied Canva brand artwork with preserved aspect ratio.
+// RIDEMESH OFFICIAL BRAND LOGO
+// Central SVG source recoloured to the Forest / Emerald / Jade / Sage / Mint theme.
 // ==============================================================================
 import React from 'react';
-import rideMeshLogoImg from '../../assets/ridemesh-logo.png';
+import rideMeshLogoSvg from '../../assets/ridemesh-logo.svg';
 
 export const RideMeshLogo = ({
   variant = 'full', // 'emblem' | 'full' | 'horizontal'
   size = 'md',      // 'sm' | 'md' | 'lg' | 'xl'
   className = '',
   showTagline = true,
-  textColor = '#101B35'
+  inverted = false  // true on dark #051F20 / #0B2B26 backgrounds
 }) => {
   const heightMap = {
     sm: 36,
-    md: 56,
-    lg: 84,
-    xl: 120
+    md: 54,
+    lg: 78,
+    xl: 98
   };
 
-  const h = heightMap[size] || 56;
+  const h = heightMap[size] || 54;
+  const titleColor = inverted ? '#DAF1DE' : 'var(--rm-text-primary, #0B2B26)';
+  const taglineColor = inverted ? '#8EB69B' : 'var(--rm-primary, #235347)';
 
   if (variant === 'emblem') {
     return (
-      <div
-        className={`rm-logo-emblem ${className}`}
-        style={{
-          height: h,
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0
-        }}
+      <span
+        className={`d-inline-flex align-items-center justify-content-center flex-shrink-0 ${className}`}
+        style={{ height: h, width: h }}
       >
         <img
-          src={rideMeshLogoImg}
+          src={rideMeshLogoSvg}
           alt="RideMesh"
           style={{
             height: '100%',
-            width: 'auto',
+            width: '100%',
             objectFit: 'contain',
-            display: 'block',
-            borderRadius: 8
+            display: 'block'
           }}
         />
-      </div>
+      </span>
     );
   }
 
   if (variant === 'horizontal') {
     return (
-      <div
-        className={`rm-logo-horizontal ${className}`}
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 10
-        }}
-      >
+      <div className={`d-inline-flex align-items-center gap-2 ${className}`}>
         <img
-          src={rideMeshLogoImg}
+          src={rideMeshLogoSvg}
           alt="RideMesh Logo"
           style={{
             height: h,
-            width: 'auto',
+            width: h,
             objectFit: 'contain',
             display: 'block',
-            borderRadius: 8
+            flexShrink: 0
           }}
         />
-        <div>
-          <div
+        <div className="d-flex flex-column text-start">
+          <span
             style={{
               fontFamily: 'var(--rm-font-display)',
-              fontSize: h >= 52 ? '1.25rem' : '1.05rem',
-              fontWeight: '800',
-              color: textColor,
-              letterSpacing: '-0.02em',
-              lineHeight: 1.1
+              fontSize: h >= 52 ? '1.35rem' : '1.08rem',
+              fontWeight: 800,
+              color: titleColor,
+              letterSpacing: '-0.025em',
+              lineHeight: 1.05
             }}
           >
             RideMesh
-          </div>
+          </span>
           {showTagline && (
-            <div
+            <span
               style={{
-                fontSize: '0.62rem',
-                color: '#64748B',
-                fontWeight: '700',
-                letterSpacing: '0.08em',
+                fontSize: '0.66rem',
+                color: taglineColor,
+                fontWeight: 700,
+                letterSpacing: '0.06em',
                 textTransform: 'uppercase',
                 marginTop: 2
               }}
             >
-              CONNECTING MOBILITY
-            </div>
+              Smart Rides. Better Connections.
+            </span>
           )}
         </div>
       </div>
@@ -102,28 +90,43 @@ export const RideMeshLogo = ({
   }
 
   return (
-    <div
-      className={`rm-logo-full ${className}`}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        textAlign: 'center'
-      }}
-    >
+    <div className={`d-flex flex-column align-items-center justify-content-center text-center ${className}`}>
       <img
-        src={rideMeshLogoImg}
-        alt="RideMesh — Connecting Mobility"
+        src={rideMeshLogoSvg}
+        alt="RideMesh — Smart Rides. Better Connections."
         style={{
           height: h,
-          width: 'auto',
-          maxWidth: '100%',
+          width: h,
           objectFit: 'contain',
-          display: 'block',
-          borderRadius: 12
+          display: 'block'
         }}
       />
+      <div
+        style={{
+          fontFamily: 'var(--rm-font-display)',
+          fontSize: h >= 90 ? '1.85rem' : '1.42rem',
+          fontWeight: 800,
+          color: titleColor,
+          letterSpacing: '-0.03em',
+          lineHeight: 1.15,
+          marginTop: 10
+        }}
+      >
+        RideMesh
+      </div>
+      {showTagline && (
+        <div
+          style={{
+            fontSize: '0.74rem',
+            color: taglineColor,
+            fontWeight: 700,
+            letterSpacing: '0.05em',
+            marginTop: 3
+          }}
+        >
+          Smart Rides. Better Connections.
+        </div>
+      )}
     </div>
   );
 };

@@ -2,33 +2,37 @@ package com.ridemesh.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Approved Figma Design Tokens
-val NavyPrimary = Color(0xFF102744)       // #102744 Deep Navy Primary
-val NavyDark = Color(0xFF102744)          // #102744
-val NavySurface = Color(0xFF0F1F35)
+// Official RideMesh Forest & Mint Design Palette
+val ForestDeep = Color(0xFF051F20)       // #051F20 Deep Forest Background
+val ForestPrimary = Color(0xFF0B2B26)    // #0B2B26 Primary Brand Colour
+val EmeraldDark = Color(0xFF163832)      // #163832 Dark Emerald Surface
+val JadeAction = Color(0xFF235347)       // #235347 Primary Action & Selected State
+val SageAccent = Color(0xFF8EB69B)       // #8EB69B Sage Accent
+val SoftMint = Color(0xFFDAF1DE)         // #DAF1DE Soft Mint Background
 
-// Action & Accents
-val ElectricBlue = Color(0xFF2563EB)      // #2563EB Primary Action Blue
-val PrimaryBlue = ElectricBlue
-val ElectricBlueLight = Color(0xFF3B82F6)
-val BlueTint = Color(0xFFEFF6FF)
+// Preserved Semantic Token Aliases mapped to the Forest & Mint System
+val NavyPrimary = ForestPrimary
+val NavyDark = ForestDeep
+val NavySurface = EmeraldDark
 
-// State & Success
-val TealSuccess = Color(0xFF0F9F78)       // #0F9F78 Approved Figma Success Teal
-val TealGreen = TealSuccess
-val TealSuccessLight = Color(0xFF10B981)
-val TealTint = Color(0xFFECFDF5)
+val ElectricBlue = JadeAction
+val PrimaryBlue = JadeAction
+val ElectricBlueLight = SageAccent
+val BlueTint = SoftMint
 
-// Status & Warnings
-val AmberWarning = Color(0xFFF59E0B)      // #F59E0B Warning Amber
+val TealSuccess = JadeAction
+val TealGreen = JadeAction
+val TealSuccessLight = SageAccent
+val TealTint = SoftMint
+
+val AmberWarning = Color(0xFFD97706)
 val AmberTint = Color(0xFFFEF3C7)
-val RedDanger = Color(0xFFDC4444)         // #DC4444 Error Red
+val RedDanger = Color(0xFFC83E3B)
 val RedTint = Color(0xFFFEE2E2)
 
-// Neutrals & Surfaces (Figma Spec)
-val BackgroundLight = Color(0xFFF7F8FA)   // #F7F8FA Neutral Light Grey
-val SurfaceCard = Color(0xFFFFFFFF)       // #FFFFFF Pure White
-val SurfaceBorder = Color(0xFFE4E7EC)     // #E4E7EC Subdued Border
-val TextPrimary = Color(0xFF101828)       // #101828 Primary Heading Text
-val TextSecondary = Color(0xFF667085)     // #667085 Subtitle / Secondary
-val TextMuted = Color(0xFF98A2B3)
+val BackgroundLight = Color(0xFFF3FAF4)  // Clean Soft Mint Tinted Canvas
+val SurfaceCard = Color(0xFFFFFFFF)      // Pure White Cards
+val SurfaceBorder = Color(0xFFC8E2CF)    // Subtle Mint-Sage Border
+val TextPrimary = ForestDeep
+val TextSecondary = JadeAction
+val TextMuted = Color(0xFF527366)

@@ -1,214 +1,220 @@
 // ==============================================================================
-// SCREEN 7: ROLE SELECTION (ONE APP — TWO MODES)
-// Meets Section 3 requirements:
-// "How will you use RideMesh?" + 3 Large Cards:
-// 🚗 Passenger ("Find and join rides")
-// 🛺 Driver ("Offer rides and share your seats")
-// 🔄 Both ("Ride and drive flexibly")
-// Primary CTA: "Continue"
+// SCREEN 5: VERIFICATION & ROLE SELECTION (/verify & /role-selection)
+// Confirms account email verification status and lets user choose Passenger
+// or Captain cleanly, persisting the role across Firebase & localStorage.
 // ==============================================================================
 import React, { useState } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
-import { ScreenHeader } from '../common/ScreenHeader';
-import { CheckCircle2, ArrowRight } from 'lucide-react';
+import { RideMeshLogo } from '../common/RideMeshLogo';
+import { PageHeader, PrimaryButton, ToastBanner } from '../common/RideMeshUI';
+import { CheckCircle2, ArrowRight, User, Car, MailCheck, ShieldCheck } from 'lucide-react';
+import { auth, isFirebaseConfigured } from '../../firebase/config';
+import { sendEmailVerification } from 'firebase/auth';
 
 export const Screen7_ChooseRole = () => {
-  const { goToScreen, role, setRole, setActiveMode } = useRideMesh();
+  const { goToScreen, role, setRole, setActiveMode, user } = useRideMesh();
   const [selected, setSelected] = useState(role === 'driver' ? 'driver' : 'passenger');
+  const [verifyFeedback, setVerifyFeedback] = useState('');
+  const [verifyError, setVerifyError] = useState('');
+  const [isSendingVerify, setIsSendingVerify] = useState(false);
+
+  const isEmailVerified = Boolean(user?.emailVerified || !isFirebaseConfigured);
 
   const roleOptions = [
     {
       id: 'passenger',
       title: 'Passenger',
-      emoji: '👤',
-      desc: 'Find and book rides with verified commuters heading your way.',
-      badge: 'I want to ride'
+      icon: <User size={24} />,
+      desc: 'Book corridor rides, compare smart matches, or join SmartShare trips.',
+      badge: 'Ride & Share'
     },
     {
       id: 'driver',
-      title: 'Rider / Driver',
-      emoji: '🚗',
-      desc: 'Offer rides, share your empty seats and split daily travel costs.',
-      badge: 'Offer rides & earn'
+      title: 'Captain',
+      icon: <Car size={24} />,
+      desc: 'Publish daily route listings, share empty seats, and earn per trip.',
+      badge: 'Offer Rides'
     }
   ];
 
+  const handleSendVerificationEmail = async () => {
+    if (!isFirebaseConfigured || !auth?.currentUser) {
+      setVerifyFeedback('Offline verification active for local session.');
+      return;
+    }
+    setIsSendingVerify(true);
+    setVerifyError('');
+    setVerifyFeedback('');
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setVerifyFeedback(`Verification email sent to ${auth.currentUser.email}.`);
+    } catch (err) {
+      setVerifyError(err?.message || 'Unable to send verification email right now.');
+    } finally {
+      setIsSendingVerify(false);
+    }
+  };
+
   const handleContinue = () => {
-    setRole(selected);
-    const initialMode = selected === 'driver' ? 'driver' : 'passenger';
-    setActiveMode(initialMode);
-    localStorage.setItem('ridemesh_role', selected);
-    localStorage.setItem('ridemesh_active_mode', initialMode);
+    const normalized = selected === 'driver' ? 'driver' : 'passenger';
+    setRole(normalized);
+    setActiveMode(normalized);
+    localStorage.setItem('ridemesh_role', normalized);
+    localStorage.setItem('ridemesh_active_mode', normalized);
     localStorage.setItem('ridemesh_onboarded', 'true');
 
-    if (selected === 'driver') {
-      goToScreen(22); // Driver Dashboard
+    if (normalized === 'driver') {
+      goToScreen(22);
     } else {
-      goToScreen(8); // Passenger Home
+      goToScreen(8);
     }
   };
 
   return (
     <div
-      style={{
-        width: '100%',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#FFFFFF',
-        justifyContent: 'space-between',
-        position: 'relative'
-      }}
+      className="d-flex flex-column justify-content-between w-100 h-100 overflow-y-auto rm-page-enter"
+      style={{ backgroundColor: 'var(--rm-bg)', color: 'var(--rm-text-primary)' }}
     >
       <div>
         <AndroidStatusBar />
-        <ScreenHeader title="" showBack={true} onBack={() => goToScreen(5)} />
+        <PageHeader
+          title="Account Setup"
+          onBack={() => goToScreen(5)}
+          rightSlot={<RideMeshLogo variant="emblem" size="sm" />}
+        />
 
-        <div style={{ padding: '8px 24px 0 24px' }}>
-          <h2
+        <div className="container-fluid px-4 pt-3 pb-2">
+          {/* Supported Email Verification Status Card */}
+          <div
+            className="rm-card p-3 mb-4"
             style={{
-              fontFamily: 'var(--rm-font-display)',
-              fontSize: '1.65rem',
-              fontWeight: '800',
-              color: '#0F172A',
-              marginBottom: 6,
-              letterSpacing: '-0.02em'
+              backgroundColor: 'var(--rm-surface-tint)',
+              borderColor: 'var(--rm-primary-border)'
             }}
           >
-            Who are you using RideMesh as?
-          </h2>
-          <p
-            style={{
-              fontSize: '0.9rem',
-              color: '#64748B',
-              lineHeight: 1.45,
-              marginBottom: 24
-            }}
-          >
-            Choose your account role. Your experience will be tailored specifically for you.
-          </p>
-
-          {/* 2 Dedicated Role Selection Cards */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {roleOptions.map(r => {
-              const isSelected = selected === r.id;
-              return (
-                <div
-                  key={r.id}
-                  onClick={() => setSelected(r.id)}
-                  style={{
-                    padding: '20px',
-                    borderRadius: 22,
-                    background: isSelected ? '#EFF6FF' : '#F8FAFC',
-                    border: `2px solid ${isSelected ? '#2563EB' : '#E2E8F0'}`,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    boxShadow: isSelected ? '0 8px 24px rgba(37, 99, 235, 0.16)' : '0 2px 6px rgba(0,0,0,0.03)',
-                    transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                    <div
-                      style={{
-                        width: 54,
-                        height: 54,
-                        borderRadius: 18,
-                        background: '#FFFFFF',
-                        border: `1.5px solid ${isSelected ? '#BFDBFE' : '#E2E8F0'}`,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '1.8rem',
-                        boxShadow: '0 4px 10px rgba(0,0,0,0.05)',
-                        flexShrink: 0
-                      }}
-                    >
-                      {r.emoji}
-                    </div>
-
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                        <h3
-                          style={{
-                            fontSize: '1.15rem',
-                            fontWeight: '800',
-                            color: isSelected ? '#1E40AF' : '#0F172A',
-                            margin: 0
-                          }}
-                        >
-                          {r.title}
-                        </h3>
-                        <span
-                          style={{
-                            fontSize: '0.66rem',
-                            fontWeight: '700',
-                            background: isSelected ? '#DBEAFE' : '#E2E8F0',
-                            color: isSelected ? '#1D4ED8' : '#475569',
-                            padding: '2px 8px',
-                            borderRadius: 10
-                          }}
-                        >
-                          {r.badge}
-                        </span>
-                      </div>
-
-                      <p
-                        style={{
-                          fontSize: '0.82rem',
-                          color: '#64748B',
-                          lineHeight: 1.4,
-                          margin: 0,
-                          maxWidth: '220px'
-                        }}
-                      >
-                        {r.desc}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div
+            <div className="d-flex align-items-start gap-3">
+              <div
+                className="d-flex align-items-center justify-content-center rounded-circle flex-shrink-0"
+                style={{
+                  width: 40,
+                  height: 40,
+                  backgroundColor: 'var(--rm-primary)',
+                  color: '#FFFFFF'
+                }}
+              >
+                {isEmailVerified ? <ShieldCheck size={20} /> : <MailCheck size={20} />}
+              </div>
+              <div className="flex-grow-1">
+                <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
+                  {isEmailVerified ? 'Account Ready' : 'Verify Your Email'}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--rm-text-muted)' }}>
+                  {user?.email
+                    ? `Signed in as ${user.email}${isFirebaseConfigured && !user?.emailVerified ? ' — please confirm the verification email link.' : ''}`
+                    : 'Your RideMesh profile session is active.'}
+                </div>
+                {isFirebaseConfigured && !user?.emailVerified && (
+                  <button
+                    type="button"
+                    onClick={handleSendVerificationEmail}
+                    disabled={isSendingVerify}
+                    className="btn btn-sm mt-2 px-3 rounded-pill fw-bold"
                     style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: '50%',
-                      border: `2px solid ${isSelected ? '#2563EB' : '#CBD5E1'}`,
-                      background: isSelected ? '#2563EB' : '#FFFFFF',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
+                      backgroundColor: 'var(--rm-primary)',
                       color: '#FFFFFF',
-                      flexShrink: 0,
-                      transition: 'all 0.15s ease'
+                      fontSize: '0.74rem'
                     }}
                   >
-                    {isSelected && <CheckCircle2 size={16} color="#FFFFFF" strokeWidth={3} />}
+                    {isSendingVerify ? 'Sending...' : 'Send Verification Email'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {verifyFeedback && <div className="mb-3"><ToastBanner message={verifyFeedback} type="success" /></div>}
+          {verifyError && <div className="mb-3"><ToastBanner message={verifyError} type="error" /></div>}
+
+          {/* Role Selection Heading */}
+          <h2
+            className="mb-1"
+            style={{ fontFamily: 'var(--rm-font-display)', fontWeight: 800, fontSize: '1.45rem' }}
+          >
+            How will you use RideMesh?
+          </h2>
+          <p className="mb-3" style={{ fontSize: '0.86rem', color: 'var(--rm-text-muted)' }}>
+            Select your primary role. Your dashboard and permissions will adapt accordingly.
+          </p>
+
+          {/* 2 Role Selection Cards */}
+          <div className="d-flex flex-column gap-3">
+            {roleOptions.map((r) => {
+              const isSelected = selected === r.id;
+              return (
+                <button
+                  type="button"
+                  key={r.id}
+                  onClick={() => setSelected(r.id)}
+                  className="rm-card rm-interactive-card text-start w-100"
+                  style={{
+                    border: `2px solid ${isSelected ? 'var(--rm-primary)' : 'var(--rm-border)'}`,
+                    backgroundColor: isSelected ? 'var(--rm-primary-light)' : 'var(--rm-surface-card)',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <div className="d-flex align-items-center justify-content-between gap-3">
+                    <div className="d-flex align-items-center gap-3">
+                      <div
+                        className="d-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
+                        style={{
+                          width: 48,
+                          height: 48,
+                          backgroundColor: isSelected ? 'var(--rm-primary)' : 'var(--rm-surface-subtle)',
+                          color: isSelected ? '#FFFFFF' : 'var(--rm-text-primary)'
+                        }}
+                      >
+                        {r.icon}
+                      </div>
+                      <div>
+                        <div className="d-flex align-items-center gap-2 mb-1">
+                          <span style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--rm-text-primary)' }}>
+                            {r.title}
+                          </span>
+                          <span className="rm-match-badge" style={{ fontSize: '0.68rem' }}>
+                            {r.badge}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.8rem', color: 'var(--rm-text-muted)', lineHeight: 1.38 }}>
+                          {r.desc}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className="d-flex align-items-center justify-content-center rounded-circle flex-shrink-0"
+                      style={{
+                        width: 24,
+                        height: 24,
+                        border: `2px solid ${isSelected ? 'var(--rm-primary)' : 'var(--rm-border)'}`,
+                        backgroundColor: isSelected ? 'var(--rm-primary)' : 'var(--rm-surface)'
+                      }}
+                    >
+                      {isSelected && <CheckCircle2 size={15} color="#FFFFFF" strokeWidth={3} />}
+                    </div>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
       </div>
 
-      {/* Continue CTA */}
-      <div style={{ padding: '20px 24px 34px 24px', background: '#FFFFFF' }}>
-        <button
-          className="rm-btn rm-btn-primary"
-          onClick={handleContinue}
-          style={{
-            height: 52,
-            fontSize: '1.02rem',
-            fontWeight: '700',
-            borderRadius: 26,
-            boxShadow: '0 10px 22px rgba(37, 99, 235, 0.35)'
-          }}
-        >
-          <span>Continue</span>
-          <ArrowRight size={18} strokeWidth={2.5} />
-        </button>
+      {/* Continue Button */}
+      <div className="px-4 pb-4 pt-3">
+        <PrimaryButton onClick={handleContinue} icon={<ArrowRight size={18} />}>
+          {selected === 'driver' ? 'Continue as Captain' : 'Continue as Passenger'}
+        </PrimaryButton>
       </div>
     </div>
   );
