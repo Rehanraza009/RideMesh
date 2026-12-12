@@ -36,10 +36,17 @@ import { Screen26_Profile } from './components/screens/Screen26_Profile';
 import { Screen27_Settings } from './components/screens/Screen27_Settings';
 import { Screen30_Payment } from './components/screens/Screen30_Payment';
 
-// Captain Screens (Stage 9)
+// Captain Screens
 import { Screen14_RequestReceived } from './components/screens/Screen14_RequestReceived';
 import { Screen22_DriverDashboard } from './components/screens/Screen22_DriverDashboard';
 import { Screen23_CreateRide } from './components/screens/Screen23_CreateRide';
+import { CaptainWelcomeScreen } from './components/screens/captain/CaptainWelcomeScreen';
+import { CaptainLoginScreen } from './components/screens/captain/CaptainLoginScreen';
+import { CaptainRegisterScreen } from './components/screens/captain/CaptainRegisterScreen';
+import { CaptainVehicleCategoryScreen } from './components/screens/captain/CaptainVehicleCategoryScreen';
+import { CaptainVehicleRegistrationScreen } from './components/screens/captain/CaptainVehicleRegistrationScreen';
+import { CaptainDocumentUploadScreen } from './components/screens/captain/CaptainDocumentUploadScreen';
+import { CaptainVerificationStatusScreen } from './components/screens/captain/CaptainVerificationStatusScreen';
 
 // Overlays & Sheets
 import { NotificationCenter } from './components/common/NotificationCenter';
@@ -82,7 +89,14 @@ const SCREEN_COMPONENTS = {
   27: Screen27_Settings,
   28: ForgotPasswordScreen,
   29: Screen29_LanguageSelection,
-  30: Screen30_Payment
+  30: Screen30_Payment,
+  31: CaptainWelcomeScreen,
+  32: CaptainLoginScreen,
+  33: CaptainRegisterScreen,
+  34: CaptainVehicleCategoryScreen,
+  35: CaptainVehicleRegistrationScreen,
+  36: CaptainDocumentUploadScreen,
+  37: CaptainVerificationStatusScreen
 };
 
 export const SCREEN_PATHS = {
@@ -115,7 +129,14 @@ export const SCREEN_PATHS = {
   27: '/passenger/settings',
   28: '/forgot-password',
   29: '/languages',
-  30: '/passenger/payment'
+  30: '/passenger/payment',
+  31: '/captain/welcome',
+  32: '/captain/login',
+  33: '/captain/register',
+  34: '/captain/vehicle-category',
+  35: '/captain/vehicle-registration',
+  36: '/captain/documents',
+  37: '/captain/verification'
 };
 
 const PATH_TO_SCREEN = {
@@ -150,10 +171,18 @@ const PATH_TO_SCREEN = {
   '/passenger/profile': 26,
   '/passenger/settings': 27,
   '/languages': 29,
-  '/passenger/payment': 30
+  '/passenger/payment': 30,
+  '/captain/welcome': 31,
+  '/captain/login': 32,
+  '/captain/register': 33,
+  '/captain/vehicle-category': 34,
+  '/captain/vehicle-registration': 35,
+  '/captain/documents': 36,
+  '/captain/verification': 37
 };
 
-const CAPTAIN_ONLY_SCREENS = new Set([14, 22, 23]);
+const PUBLIC_SCREENS = new Set([1, 2, 3, 4, 5, 6, 28, 29, 31, 32, 33]);
+const CAPTAIN_ONLY_SCREENS = new Set([14, 22, 23, 34, 35, 36, 37]);
 
 const MobileAppViewport = () => {
   const {
@@ -177,6 +206,14 @@ const MobileAppViewport = () => {
   const lastSyncedPathRef = useRef(location.pathname);
   const backStateRef = useRef({ currentScreen, isNotificationOpen, goBack, setIsNotificationOpen });
   backStateRef.current = { currentScreen, isNotificationOpen, goBack, setIsNotificationOpen };
+
+  // Sync deep-linked public Captain entry paths on initial mount without altering Passenger Splash
+  useEffect(() => {
+    const initialMapped = PATH_TO_SCREEN[location.pathname];
+    if (initialMapped && [31, 32, 33].includes(initialMapped) && currentScreenRef.current === 1) {
+      setCurrentScreen(initialMapped);
+    }
+  }, []);
 
   // Sync URL hash path -> currentScreen ONLY when URL changes externally (browser/hardware back/forward)
   useEffect(() => {
@@ -205,9 +242,10 @@ const MobileAppViewport = () => {
     const isAuthenticated = Boolean(user && user.uid);
     const resolvedMode = activeMode || (role === 'driver' ? 'driver' : 'passenger');
 
-    // Unauthenticated users cannot enter protected screens (>= 7 except Forgot Password & Languages)
-    if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28 && currentScreen !== 29) {
-      goToScreen(hasOnboarded ? 5 : 2);
+    // Unauthenticated users cannot enter protected screens (except public auth, forgot-password, languages & Captain auth)
+    if (!isAuthenticated && !PUBLIC_SCREENS.has(currentScreen)) {
+      const isCaptainRoute = CAPTAIN_ONLY_SCREENS.has(currentScreen) || location.pathname.startsWith('/captain/');
+      goToScreen(isCaptainRoute ? 31 : (hasOnboarded ? 5 : 2));
       return;
     }
 
@@ -259,9 +297,10 @@ const MobileAppViewport = () => {
 
   if (!authInitialized) {
     ActiveScreen = Screen1_Splash;
-  } else if (!isAuthenticated && currentScreen >= 7 && currentScreen !== 28 && currentScreen !== 29) {
+  } else if (!isAuthenticated && !PUBLIC_SCREENS.has(currentScreen)) {
     const hasOnboarded = localStorage.getItem('ridemesh_onboarded') === 'true';
-    ActiveScreen = hasOnboarded ? Screen5_Login : Screen2_Onboarding1;
+    const isCaptainRoute = CAPTAIN_ONLY_SCREENS.has(currentScreen) || location.pathname.startsWith('/captain/');
+    ActiveScreen = isCaptainRoute ? CaptainWelcomeScreen : (hasOnboarded ? Screen5_Login : Screen2_Onboarding1);
   } else if (isAuthenticated && resolvedMode !== 'driver' && CAPTAIN_ONLY_SCREENS.has(currentScreen)) {
     ActiveScreen = Screen8_HomePassenger;
   } else if (!ActiveScreen) {

@@ -202,6 +202,14 @@ export const Screen2_Onboarding1 = () => {
         <SecondaryButton onClick={handleLogin}>
           Login to Existing Account
         </SecondaryButton>
+        <button
+          type="button"
+          onClick={() => goToScreen(31)}
+          className="btn btn-link btn-sm text-decoration-none fw-bold mt-1"
+          style={{ color: 'var(--rm-primary)', fontSize: '0.80rem' }}
+        >
+          Driving with RideMesh? Open Captain Portal →
+        </button>
       </div>
     </div>
   );

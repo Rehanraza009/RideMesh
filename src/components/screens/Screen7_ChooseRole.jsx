@@ -12,6 +12,7 @@ import { PageHeader, PrimaryButton, ToastBanner } from '../common/RideMeshUI';
 import { CheckCircle2, ArrowRight, User, Car, MailCheck, ShieldCheck } from 'lucide-react';
 import { auth, isFirebaseConfigured } from '../../firebase/config';
 import { sendEmailVerification } from 'firebase/auth';
+import { getCaptainAccountState } from '../../services/captainService';
 
 export const Screen7_ChooseRole = () => {
   const { t } = useTranslation();
@@ -58,7 +59,7 @@ export const Screen7_ChooseRole = () => {
     }
   };
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
     const normalized = selected === 'driver' ? 'driver' : 'passenger';
     setRole(normalized);
     setActiveMode(normalized);
@@ -67,7 +68,8 @@ export const Screen7_ChooseRole = () => {
     localStorage.setItem('ridemesh_onboarded', 'true');
 
     if (normalized === 'driver') {
-      goToScreen(22);
+      const capState = await getCaptainAccountState(user?.uid);
+      goToScreen(capState?.nextStepScreen || 34);
     } else {
       goToScreen(8);
     }

@@ -1,0 +1,200 @@
+/* ==========================================================================
+   RIDEMESH CAPTAIN MODULE SCOPED STYLES (.rm-cap-*)
+   Palette: #051F20 | #0B2B26 | #163832 | #235347 | #8EB69B | #DAF1DE
+   Strictly scoped to Captain components; zero global overrides to Passenger UI.
+   ========================================================================== */
+
+.rm-cap-page {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--rm-bg, #F3FAF4);
+  color: var(--rm-text-primary, #051F20);
+  overflow-x: hidden;
+  overflow-y: auto;
+  animation: rmCapFadeIn 0.2s ease-out;
+}
+
+.rm-cap-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  -webkit-overflow-scrolling: touch;
+}
+
+.rm-cap-header {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background-color: var(--rm-surface, #FFFFFF);
+  border-bottom: 1px solid var(--rm-border, #C8E2CF);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rm-cap-hero-card {
+  background: linear-gradient(150deg, #051F20 0%, #0B2B26 55%, #163832 100%);
+  color: #DAF1DE;
+  border-radius: 20px;
+  border: 1px solid #235347;
+  box-shadow: 0 10px 26px rgba(5, 31, 32, 0.22);
+}
+
+.rm-cap-card {
+  background-color: var(--rm-surface-card, #FFFFFF);
+  border: 1px solid var(--rm-border, #C8E2CF);
+  border-radius: 18px;
+  box-shadow: var(--rm-shadow-sm, 0 2px 6px rgba(5, 31, 32, 0.06));
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.rm-cap-card-interactive {
+  cursor: pointer;
+}
+
+.rm-cap-card-interactive:hover {
+  border-color: var(--rm-primary, #235347);
+  box-shadow: var(--rm-shadow-md, 0 6px 18px -4px rgba(5, 31, 32, 0.12));
+}
+
+.rm-cap-card-interactive:active {
+  transform: scale(0.985);
+}
+
+.rm-cap-card-selected {
+  border: 2px solid var(--rm-primary, #235347) !important;
+  background-color: var(--rm-primary-light, #DAF1DE) !important;
+  box-shadow: var(--rm-shadow-md);
+}
+
+.rm-cap-btn-primary {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 14px;
+  background-color: #235347;
+  border: 1px solid #235347;
+  color: #DAF1DE;
+  font-weight: 800;
+  font-size: 0.94rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  transition: transform 0.15s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+  box-shadow: 0 6px 16px rgba(35, 83, 71, 0.26);
+}
+
+.rm-cap-btn-primary:hover:not(:disabled) {
+  background-color: #163832;
+  border-color: #163832;
+  color: #FFFFFF;
+}
+
+.rm-cap-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.rm-cap-btn-primary:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.rm-cap-btn-secondary {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 14px;
+  background-color: var(--rm-surface, #FFFFFF);
+  border: 1.5px solid var(--rm-border, #C8E2CF);
+  color: var(--rm-text-primary, #051F20);
+  font-weight: 700;
+  font-size: 0.92rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  transition: transform 0.15s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.rm-cap-btn-secondary:hover:not(:disabled) {
+  border-color: var(--rm-primary, #235347);
+  background-color: var(--rm-surface-tint, #EDF8EF);
+}
+
+.rm-cap-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.rm-cap-input {
+  min-height: 46px;
+  border-radius: 12px !important;
+  background-color: var(--rm-surface, #FFFFFF) !important;
+  border: 1.5px solid var(--rm-border, #C8E2CF) !important;
+  color: var(--rm-text-primary, #051F20) !important;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.rm-cap-input:focus {
+  border-color: var(--rm-primary, #235347) !important;
+  box-shadow: 0 0 0 3px rgba(142, 182, 155, 0.28) !important;
+}
+
+.rm-cap-step-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.rm-cap-step-pill {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background-color: var(--rm-border, #C8E2CF);
+  transition: background-color 0.2s ease;
+}
+
+.rm-cap-step-pill.active {
+  background-color: #235347;
+}
+
+.rm-cap-step-pill.done {
+  background-color: #8EB69B;
+}
+
+.rm-cap-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+@keyframes rmCapFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rm-cap-page,
+  .rm-cap-card,
+  .rm-cap-btn-primary,
+  .rm-cap-btn-secondary {
+    animation: none !important;
+    transition: none !important;
+  }
+}

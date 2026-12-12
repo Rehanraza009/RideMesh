@@ -7,24 +7,35 @@ import React, { useEffect } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { RideMeshLogo } from '../common/RideMeshLogo';
+import { getCaptainAccountState } from '../../services/captainService';
 
 export const Screen1_Splash = () => {
   const { goToScreen, user, authInitialized, role, activeMode } = useRideMesh();
 
   useEffect(() => {
     if (!authInitialized) return;
+    let active = true;
 
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
+      if (!active) return;
       if (user && user.uid) {
         const targetRole = activeMode || role;
-        goToScreen(targetRole === 'driver' ? 22 : 8);
+        if (targetRole === 'driver') {
+          const capState = await getCaptainAccountState(user.uid);
+          if (active) goToScreen(capState?.nextStepScreen || 34);
+        } else {
+          goToScreen(8);
+        }
       } else {
         const hasOnboarded = localStorage.getItem('ridemesh_onboarded') === 'true';
         goToScreen(hasOnboarded ? 5 : 2);
       }
     }, 450);
 
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [authInitialized, user, role, activeMode, goToScreen]);
 
   return (

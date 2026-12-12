@@ -11,6 +11,7 @@ import { RideMeshLogo } from '../common/RideMeshLogo';
 import { PrimaryButton, SecondaryButton, ToastBanner, BackButton } from '../common/RideMeshUI';
 import { Mail, Lock, Eye, EyeOff, CheckSquare, Square, ArrowRight, Globe } from 'lucide-react';
 import { authService } from '../../services/authService';
+import { getCaptainAccountState } from '../../services/captainService';
 
 export const Screen5_Login = ({ initialView = 'login' }) => {
   const { t } = useTranslation();
@@ -77,7 +78,8 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
           setAuthSession(res.user, res.profile, normalizedRole || 'passenger');
         }
         if (normalizedRole === 'driver') {
-          goToScreen(22);
+          const capState = await getCaptainAccountState(res.user?.uid);
+          goToScreen(capState?.nextStepScreen || 34);
         } else if (normalizedRole === 'passenger') {
           goToScreen(8);
         } else {
@@ -404,6 +406,16 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
           >
             {t('auth.createAccount')}
           </button>
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={() => goToScreen(31)}
+              className="btn btn-link p-0 fw-bold text-decoration-none"
+              style={{ color: 'var(--rm-text-secondary)', fontSize: '0.78rem' }}
+            >
+              Drive with RideMesh? Captain Portal &amp; Registration →
+            </button>
+          </div>
         </div>
       </div>
     </div>
