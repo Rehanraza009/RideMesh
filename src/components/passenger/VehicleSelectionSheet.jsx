@@ -7,11 +7,12 @@
 // ==============================================================================
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import bikeIcon from '../../assets/vehicles/bike.jpg';
+import autoIcon from '../../assets/vehicles/auto.png';
+import carGoIcon from '../../assets/vehicles/car-go.png';
+import carXlIcon from '../../assets/vehicles/car-xl.png';
 import {
   ArrowLeft,
-  Bike,
-  Car,
-  Users,
   Sparkles,
   CreditCard,
   AlertCircle,
@@ -19,6 +20,13 @@ import {
   Check,
   Volume2
 } from 'lucide-react';
+
+const VEHICLE_ICON_ASSETS = {
+  bike: bikeIcon,
+  auto: autoIcon,
+  cab: carGoIcon,
+  cab_xl: carXlIcon
+};
 
 export const AutoRickshawIcon = ({ size = 22, color = 'currentColor' }) => (
   <svg
@@ -276,13 +284,23 @@ export const VehicleSelectionSheet = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      flexShrink: 0
+                      flexShrink: 0,
+                      overflow: 'hidden'
                     }}
                   >
-                    {cat.id === 'bike' && <Bike size={21} />}
-                    {cat.id === 'auto' && <AutoRickshawIcon size={21} color={isSelected ? '#FFFFFF' : 'currentColor'} />}
-                    {cat.id === 'cab' && <Car size={21} />}
-                    {cat.id === 'cab_xl' && <Users size={21} />}
+                    <img
+                      src={VEHICLE_ICON_ASSETS[cat.id] || carGoIcon}
+                      alt={cat.name}
+                      loading="eager"
+                      decoding="async"
+                      style={{
+                        width: 36,
+                        height: 36,
+                        objectFit: 'contain',
+                        borderRadius: 8,
+                        display: 'block'
+                      }}
+                    />
                   </div>
 
                   <div style={{ minWidth: 0 }}>

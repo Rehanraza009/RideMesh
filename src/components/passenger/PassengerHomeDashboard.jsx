@@ -13,6 +13,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RideMeshLogo } from '../common/RideMeshLogo';
 import { ToastBanner } from '../common/RideMeshUI';
+import bikeIcon from '../../assets/vehicles/bike.jpg';
+import autoIcon from '../../assets/vehicles/auto.png';
+import carGoIcon from '../../assets/vehicles/car-go.png';
+import carXlIcon from '../../assets/vehicles/car-xl.png';
 import {
   Bell,
   MapPin,
@@ -38,46 +42,31 @@ import {
   X
 } from 'lucide-react';
 
-// Custom Clean Vehicle & Service SVG Illustrations (No random emojis)
+const VEHICLE_ICON_ASSETS = {
+  bike: { src: bikeIcon, alt: 'Bike' },
+  auto: { src: autoIcon, alt: 'Auto' },
+  cab: { src: carGoIcon, alt: 'Car Go' },
+  cab_xl: { src: carXlIcon, alt: 'Car XL' }
+};
+
+// Custom Vehicle Assets & Service Icons
 const ServiceIllustration = ({ type, size = 34 }) => {
-  if (type === 'bike') {
+  const vehicleAsset = VEHICLE_ICON_ASSETS[type];
+  if (vehicleAsset) {
     return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-        <circle cx="10" cy="27" r="5.5" stroke="#0B2B26" strokeWidth="2.4" fill="#DAF1DE" />
-        <circle cx="30" cy="27" r="5.5" stroke="#0B2B26" strokeWidth="2.4" fill="#DAF1DE" />
-        <path d="M10 27L16 17H24L30 27M16 17L19 11H24M24 17L27 12H31" stroke="#235347" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (type === 'auto') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-        <path d="M7 25V15C7 11.5 9.8 9 13.5 9H25L32 18V25H7Z" fill="#DAF1DE" stroke="#0B2B26" strokeWidth="2.2" strokeLinejoin="round" />
-        <path d="M12 13H21V18H12V13Z" fill="#8EB69B" />
-        <circle cx="12" cy="27.5" r="4" fill="#235347" />
-        <circle cx="28" cy="27.5" r="4" fill="#235347" />
-      </svg>
-    );
-  }
-  if (type === 'cab') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-        <path d="M6 25V19L10.5 12.5H27L33 19V25H6Z" fill="#DAF1DE" stroke="#0B2B26" strokeWidth="2.2" strokeLinejoin="round" />
-        <path d="M12 14.5H25.2L29 19H9.5L12 14.5Z" fill="#8EB69B" />
-        <circle cx="12" cy="26.5" r="3.8" fill="#235347" />
-        <circle cx="28" cy="26.5" r="3.8" fill="#235347" />
-      </svg>
-    );
-  }
-  if (type === 'cab_xl') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-        <path d="M5 25V17L8.5 11.5H29L34.5 18V25H5Z" fill="#8EB69B" fillOpacity="0.45" stroke="#0B2B26" strokeWidth="2.2" strokeLinejoin="round" />
-        <rect x="9.5" y="13.8" width="8" height="4.5" rx="1.2" fill="#235347" />
-        <rect x="19.5" y="13.8" width="8.5" height="4.5" rx="1.2" fill="#235347" />
-        <circle cx="11.5" cy="26.5" r="3.8" fill="#0B2B26" />
-        <circle cx="28.5" cy="26.5" r="3.8" fill="#0B2B26" />
-      </svg>
+      <img
+        src={vehicleAsset.src}
+        alt={vehicleAsset.alt}
+        loading="eager"
+        decoding="async"
+        style={{
+          width: size,
+          height: size,
+          objectFit: 'contain',
+          borderRadius: 8,
+          display: 'block'
+        }}
+      />
     );
   }
   if (type === 'smartshare') {
