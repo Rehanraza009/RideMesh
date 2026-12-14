@@ -73,11 +73,11 @@ flowchart TD
 ## Implemented Modules
 
 ### 1. Passenger Experience (Protected Production Flow)
-- **Home Dashboard & Discovery (`PassengerHomeDashboard.jsx`, `Screen8_HomePassenger.jsx`)**: Clean dashboard with live GPS location, notification center, service shortcuts, and quick saved-place actions.
+- **Home Dashboard & Discovery (`PassengerHomeDashboard.jsx`, `Screen8_HomePassenger.jsx`)**: Clean dashboard with live GPS location, notification center, custom vehicle category icons (`src/assets/vehicles/`), service shortcuts, and quick saved-place actions.
 - **OpenStreetMap & Leaflet (`GoogleMapView.jsx`)**: Live GPS marker, pickup/destination markers, route polyline fitting, and interactive address selection (`LocationSearchPanel.jsx`).
 - **Step-by-Step Booking Flow**:
   - `TripPlanningSheet.jsx`: Route distance, duration, rider count, and Ride Now / Schedule options.
-  - `VehicleSelectionSheet.jsx`: Fare and ETA cards across **Bike**, **Auto**, **Cab Go**, and **Cab XL**.
+  - `VehicleSelectionSheet.jsx`: Fare, ETA, and custom vehicle cards across **Bike**, **Auto**, **Cab Go**, and **Cab XL**.
   - `MatchingAndSmartShareView.jsx`: Intelligent ride ranking, SmartShare compatibility, and pickup optimization (`Screen12_PickupPointMap.jsx`).
   - `Screen13_ConfirmRequest.jsx`, `Screen15_ActiveRideTracking.jsx`, `Screen21_RideHistory.jsx`: Explicit confirmation, real-time ride status listeners, and ride history tabs.
 - **Profile & Gallery Upload (`Screen26_Profile.jsx`, `profilePhotoService.js`)**: Capacitor Camera (`@capacitor/camera`) and web gallery upload with compression and Firebase Storage persistence.
@@ -115,7 +115,8 @@ RideMesh/
 │       └── assets/public/                            # Synced Vite production bundle
 ├── public/ridemesh-logo.png                          # Public web logo & favicon
 ├── src/
-│   ├── assets/                                       # Bundled RideMesh logo assets
+│   ├── assets/                                       # RideMesh logo & Passenger vehicle category icons
+│   │   └── vehicles/                                 # bike.jpg, auto.png, car-go.png, car-xl.png
 │   ├── components/
 │   │   ├── captain/CaptainUI.jsx                     # Captain headers, step bar & vehicle SVGs
 │   │   ├── common/                                   # Bottom nav, Leaflet OSM map, Logo, UI kit
