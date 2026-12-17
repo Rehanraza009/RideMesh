@@ -157,13 +157,18 @@ npm install
 npm run dev
 ```
 
+Preview the production bundle locally with:
+```bash
+npm run preview
+```
+
 ### 3. Run Tests & Production Build
 ```bash
 npm test
 npm run build
 ```
 
-Current Node test suite (`node --test test/**/*.test.js`) covers **22 tests across 7 suites**:
+Current Node test suite (`node --test test/**/*.test.js`) runs **22 test cases passing** (`# tests 22`, `# suites 6`, 7 top-level groups):
 - Captain Stage 1 validation & verification routing (`3` tests)
 - Matching Engine candidate filtering & scoring (`8` tests)
 - Dynamic Pickup Optimizer (`2` tests)
