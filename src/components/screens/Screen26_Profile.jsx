@@ -213,7 +213,7 @@ export const Screen26_Profile = () => {
   // Passenger details
   const passengerName = user?.name || 'RideMesh Commuter';
   const passengerAvatar = user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
-  const passengerEmail = user?.email || 'passenger@ridemesh.demo';
+  const passengerEmail = user?.email || '';
   const passengerPhone = user?.phone || '+91 98765 43210';
   const passengerRating = user?.rating || 4.9;
   const passengerRides = (rideHistory?.completed?.length || 0) + (rideHistory?.upcoming?.length || 0);

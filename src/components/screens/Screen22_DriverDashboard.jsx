@@ -53,6 +53,10 @@ export const Screen22_DriverDashboard = () => {
     goToScreen,
     setIsNotificationOpen,
     hasActiveRide,
+    confirmedRide,
+    driverRides = [],
+    driverRequests = [],
+    realtimeError,
     updateUserPersonalInfo
   } = useRideMesh();
 
@@ -103,8 +107,18 @@ export const Screen22_DriverDashboard = () => {
     ? `${registeredVehicle.brand || ''} ${registeredVehicle.model || ''} (${registeredVehicle.registrationMasked || registeredVehicle.registrationNumber || 'Registered'})`.trim()
     : (effectiveProfile?.vehicle || 'No vehicle registered yet');
 
-  const completedRidesCount = effectiveProfile?.isDemo ? 12 : Number(effectiveProfile?.totalRides || 0);
-  const earningsDisplay = effectiveProfile?.isDemo ? '₹1,250' : (isApproved ? `₹${Number(effectiveProfile?.totalEarnings || 0)}` : '₹0');
+  const realCompletedRides = driverRides.filter((r) => r.status === 'COMPLETED');
+  const realCompletedCount = realCompletedRides.length > 0 ? realCompletedRides.length : Number(effectiveProfile?.totalRides || 0);
+  const realCompletedEarnings = realCompletedRides.reduce(
+    (sum, r) => sum + Number(r.pricePerPassenger || 0) * Math.max(1, Number(r.occupiedSeats || 1)),
+    0
+  );
+  const pendingRequestsCount = driverRequests.filter((r) => r.status === 'PENDING').length;
+
+  const completedRidesCount = effectiveProfile?.isDemo ? 12 : (isApproved ? realCompletedCount : 0);
+  const earningsDisplay = effectiveProfile?.isDemo
+    ? '₹1,250'
+    : (isApproved ? `₹${realCompletedEarnings || Number(effectiveProfile?.totalEarnings || 0)}` : '₹0');
 
   const handleToggleOnline = async () => {
     if (!isApproved) {
@@ -331,6 +345,23 @@ export const Screen22_DriverDashboard = () => {
           </div>
         )}
 
+        {realtimeError && (
+          <div
+            role="status"
+            style={{
+              background: '#FEF4DE',
+              border: '1px solid #F6D58E',
+              color: '#92400E',
+              borderRadius: 12,
+              padding: '8px 12px',
+              fontSize: '0.74rem',
+              fontWeight: '700'
+            }}
+          >
+            {realtimeError}
+          </div>
+        )}
+
         {lockNotice && (
           <div
             role="alert"
@@ -506,12 +537,15 @@ export const Screen22_DriverDashboard = () => {
             }}
           >
             {isApproved ? <Inbox size={18} /> : <Lock size={16} />}
-            <span>{t('captain.requests')}</span>
+            <span>
+              {t('captain.requests')}
+              {isApproved && pendingRequestsCount > 0 ? ` (${pendingRequestsCount})` : ''}
+            </span>
           </button>
         </div>
 
         {/* Confirmed / Active Ride Banner (only when verified Captain has an active ride) */}
-        {isApproved && hasActiveRide && (
+        {isApproved && hasActiveRide && confirmedRide && (
           <div
             style={{
               background: 'linear-gradient(135deg, #1E3A8A 0%, #2563EB 100%)',
@@ -523,28 +557,28 @@ export const Screen22_DriverDashboard = () => {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: '0.74rem', fontWeight: '800', color: '#BFDBFE', textTransform: 'uppercase' }}>
-                Active Ride Scheduled
+                {confirmedRide.status || 'SCHEDULED'} • {confirmedRide.availableSeats ?? 0} SEATS LEFT
               </span>
               <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#93C5FD' }}>
-                Mon, 13 Oct • 08:30 AM
+                {confirmedRide.date || 'Today'} • {confirmedRide.departureTime || confirmedRide.time || ''}
               </span>
             </div>
 
             <div style={{ fontSize: '1.02rem', fontWeight: '800', marginBottom: 12 }}>
-              Galgotias University → Noida Sector 62
+              {confirmedRide.from} → {confirmedRide.to}
             </div>
 
             <div style={{ display: 'flex', gap: 8 }}>
               <button
-                onClick={() => goToScreen(15)} // Active Ride Navigation
+                onClick={() => goToScreen(15)}
                 style={{
-                  flex: 1,
+                  flex: 1.4,
                   height: 40,
                   borderRadius: 20,
                   background: '#FFFFFF',
                   color: '#1E3A8A',
                   border: 'none',
-                  fontSize: '0.86rem',
+                  fontSize: '0.84rem',
                   fontWeight: '800',
                   cursor: 'pointer',
                   display: 'flex',
@@ -553,8 +587,24 @@ export const Screen22_DriverDashboard = () => {
                   gap: 6
                 }}
               >
-                <Navigation size={16} />
-                <span>Navigate & Complete</span>
+                <Navigation size={15} />
+                <span>Navigate &amp; Manage</span>
+              </button>
+              <button
+                onClick={() => goToScreen(23)}
+                style={{
+                  flex: 0.9,
+                  height: 40,
+                  borderRadius: 20,
+                  background: 'rgba(255,255,255,0.18)',
+                  color: '#FFFFFF',
+                  border: '1px solid rgba(255,255,255,0.45)',
+                  fontSize: '0.82rem',
+                  fontWeight: '800',
+                  cursor: 'pointer'
+                }}
+              >
+                Edit / Cancel
               </button>
             </div>
           </div>

@@ -27,18 +27,25 @@ import {
 } from 'lucide-react';
 import { rideService } from '../../services/rideService';
 import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
+import { calculateRouteSummary, resolveCoordinates } from '../../services/geoUtils';
 
 export const Screen23_CreateRide = () => {
   const { t } = useTranslation();
-  const { goToScreen, user, setHasActiveRide, setConfirmedRide } = useRideMesh();
+  const { goToScreen, user, driverRides = [], confirmedRide, setHasActiveRide, setConfirmedRide } = useRideMesh();
+
+  const editableRide =
+    driverRides.find((r) => r.status === 'SCHEDULED' || r.status === 'CONFIRMED') ||
+    (confirmedRide?.id && (confirmedRide.status === 'SCHEDULED' || confirmedRide.status === 'CONFIRMED') ? confirmedRide : null);
 
   const [isApproved, setIsApproved] = useState(() => isCaptainApproved(user));
-  const [fromLocation, setFromLocation] = useState('Galgotias University');
-  const [toLocation, setToLocation] = useState('Noida Sector 62');
-  const [dateStr, setDateStr] = useState('Mon, 13 Oct 2026');
-  const [timeStr, setTimeStr] = useState('08:30 AM');
-  const [seats, setSeats] = useState(3);
-  const [routePreference, setRoutePreference] = useState('shortest'); // 'shortest' | 'detours'
+  const [registeredVehicle, setRegisteredVehicle] = useState(null);
+  const [timingMode, setTimingMode] = useState(() => editableRide?.timingMode || 'schedule'); // 'now' | 'schedule'
+  const [fromLocation, setFromLocation] = useState(() => editableRide?.from || 'Galgotias University');
+  const [toLocation, setToLocation] = useState(() => editableRide?.to || 'Noida Sector 62');
+  const [dateStr, setDateStr] = useState(() => editableRide?.date || 'Today');
+  const [timeStr, setTimeStr] = useState(() => editableRide?.departureTime || editableRide?.time || '08:30 AM');
+  const [seats, setSeats] = useState(() => Number(editableRide?.availableSeats || 3));
+  const [routePreference, setRoutePreference] = useState(() => editableRide?.routePreference || 'shortest');
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isPublished, setIsPublished] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -49,8 +56,16 @@ export const Screen23_CreateRide = () => {
     if (!user?.uid) return undefined;
     getCaptainAccountState(user.uid)
       .then((state) => {
-        if (active && state?.accessState) {
+        if (!active) return;
+        if (state?.accessState) {
           setIsApproved(Boolean(state.accessState.isApproved));
+        }
+        const veh = state?.vehicles?.[0] || null;
+        if (veh) {
+          setRegisteredVehicle(veh);
+          if (!editableRide && veh.passengerCapacity) {
+            setSeats(Math.max(1, Number(veh.passengerCapacity)));
+          }
         }
       })
       .catch(() => { });
@@ -59,6 +74,19 @@ export const Screen23_CreateRide = () => {
     };
   }, [user?.uid]);
 
+  const vehicleCategory = registeredVehicle?.category || editableRide?.vehicleCategory || user?.vehicleCategory || 'cab';
+  const maxSeatsForVehicle = Number(registeredVehicle?.passengerCapacity || (vehicleCategory === 'bike' ? 1 : vehicleCategory === 'auto' ? 3 : vehicleCategory === 'cab_xl' ? 7 : 4));
+
+  const routeSummary = React.useMemo(
+    () => calculateRouteSummary(fromLocation, toLocation),
+    [fromLocation, toLocation]
+  );
+  const computedCategoryMeta = React.useMemo(() => {
+    const estimates = rideService.getVehicleCategoryEstimates(fromLocation, toLocation, []);
+    return estimates.find((e) => e.id === vehicleCategory) || estimates[2];
+  }, [fromLocation, toLocation, vehicleCategory]);
+  const perSeatFare = computedCategoryMeta?.estimatedFare || 60;
+
   const handlePublishClick = () => {
     if (!isApproved) {
       setErrorMsg('Ride publishing is disabled until authorized Captain verification is completed.');
@@ -66,6 +94,10 @@ export const Screen23_CreateRide = () => {
     }
     if (!fromLocation.trim() || !toLocation.trim()) {
       setErrorMsg('Please specify both pickup and destination.');
+      return;
+    }
+    if (fromLocation.trim().toLowerCase() === toLocation.trim().toLowerCase()) {
+      setErrorMsg('Pickup and destination cannot be the same location.');
       return;
     }
     setErrorMsg('');
@@ -83,34 +115,80 @@ export const Screen23_CreateRide = () => {
     setShowConfirmModal(false);
     setErrorMsg('');
 
+    const effectiveTime = timingMode === 'now'
+      ? new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : timeStr;
+    const effectiveDate = timingMode === 'now' ? 'Today' : dateStr;
+
     try {
-      await rideService.createRide({
-        driverId: user?.uid,
-        driverName: user?.name || 'Captain',
-        driverAvatar: user?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-        from: fromLocation,
-        to: toLocation,
-        date: dateStr,
-        departureTime: timeStr,
-        availableSeats: seats,
-        routePreference,
-        pricePerPassenger: 60,
-        vehicle: user?.vehicle || 'Registered Vehicle'
-      });
+      const fromCoords = resolveCoordinates(fromLocation);
+      const toCoords = resolveCoordinates(toLocation);
+      const vehicleLabel = registeredVehicle
+        ? `${registeredVehicle.brand || ''} ${registeredVehicle.model || ''}`.trim()
+        : (user?.vehicle || 'Registered Vehicle');
+
+      let savedRide = null;
+      if (editableRide?.id) {
+        savedRide = await rideService.updateRide(
+          editableRide.id,
+          {
+            from: fromLocation,
+            to: toLocation,
+            fromCoords,
+            toCoords,
+            date: effectiveDate,
+            departureTime: effectiveTime,
+            timingMode,
+            availableSeats: seats,
+            routePreference,
+            pricePerPassenger: perSeatFare
+          },
+          user?.uid
+        );
+      } else {
+        savedRide = await rideService.createRide({
+          driverId: user?.uid,
+          driverName: user?.name || 'Captain',
+          driverAvatar: user?.avatar || '',
+          from: fromLocation,
+          to: toLocation,
+          fromCoords,
+          toCoords,
+          date: effectiveDate,
+          departureTime: effectiveTime,
+          timingMode,
+          availableSeats: seats,
+          routePreference,
+          pricePerPassenger: perSeatFare,
+          distanceKm: routeSummary.distanceKm,
+          durationMins: routeSummary.durationMin,
+          vehicle: vehicleLabel,
+          vehicleCategory,
+          plate: registeredVehicle?.registrationNumber || ''
+        });
+      }
 
       setHasActiveRide(true);
-      setConfirmedRide({
-        from: fromLocation,
-        to: toLocation,
-        date: dateStr,
-        time: timeStr,
-        seats: `${seats} seats`,
-        price: 60 * seats
-      });
-
+      setConfirmedRide(savedRide);
       setIsPublished(true);
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to publish ride right now. Please verify your Captain status.');
+      setErrorMsg(err?.message || 'Unable to save ride listing right now. Please check your Captain verification.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCancelActiveRide = async () => {
+    if (!editableRide?.id || !user?.uid) return;
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      await rideService.cancelRide(editableRide.id, user.uid, 'Cancelled by Captain');
+      setHasActiveRide(false);
+      setConfirmedRide(null);
+      goToScreen(22);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to cancel ride right now.');
     } finally {
       setLoading(false);
     }
@@ -281,78 +359,107 @@ export const Screen23_CreateRide = () => {
             </div>
           </div>
 
-          {/* Date & Time Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            {/* Date */}
-            <div
-              style={{
-                background: '#FFFFFF',
-                borderRadius: 18,
-                border: '1.5px solid #E2E8F0',
-                padding: '12px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10
-              }}
-            >
-              <Calendar size={18} color="#2563EB" />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: '700' }}>Date</div>
-                <input
-                  type="text"
-                  value={dateStr}
-                  onChange={e => setDateStr(e.target.value)}
-                  style={{
-                    width: '100%',
-                    background: 'none',
-                    border: 'none',
-                    outline: 'none',
-                    fontSize: '0.86rem',
-                    fontWeight: '800',
-                    color: '#0F172A',
-                    padding: 0,
-                    marginTop: 2
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Time */}
-            <div
-              style={{
-                background: '#FFFFFF',
-                borderRadius: 18,
-                border: '1.5px solid #E2E8F0',
-                padding: '12px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10
-              }}
-            >
-              <Clock size={18} color="#2563EB" />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: '700' }}>Time</div>
-                <input
-                  type="text"
-                  value={timeStr}
-                  onChange={e => setTimeStr(e.target.value)}
-                  style={{
-                    width: '100%',
-                    background: 'none',
-                    border: 'none',
-                    outline: 'none',
-                    fontSize: '0.86rem',
-                    fontWeight: '800',
-                    color: '#0F172A',
-                    padding: 0,
-                    marginTop: 2
-                  }}
-                />
-              </div>
-            </div>
+          {/* Instant vs Scheduled Mode */}
+          <div style={{ display: 'flex', gap: 8 }}>
+            {[
+              { id: 'now', label: 'Instant (Ride Now)' },
+              { id: 'schedule', label: 'Schedule Later' }
+            ].map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setTimingMode(mode.id)}
+                style={{
+                  flex: 1,
+                  padding: '9px 10px',
+                  borderRadius: 14,
+                  border: timingMode === mode.id ? '1.5px solid #2563EB' : '1.5px solid #E2E8F0',
+                  background: timingMode === mode.id ? '#EFF6FF' : '#FFFFFF',
+                  color: timingMode === mode.id ? '#1D4ED8' : '#475569',
+                  fontSize: '0.80rem',
+                  fontWeight: '800',
+                  cursor: 'pointer'
+                }}
+              >
+                {mode.label}
+              </button>
+            ))}
           </div>
 
-          {/* Available Seats Stepper (Exact match to reference poster Screen 8: — 3 +) */}
+          {/* Date & Time Row */}
+          {timingMode === 'schedule' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              {/* Date */}
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  borderRadius: 18,
+                  border: '1.5px solid #E2E8F0',
+                  padding: '12px 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10
+                }}
+              >
+                <Calendar size={18} color="#2563EB" />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: '700' }}>Date</div>
+                  <input
+                    type="text"
+                    value={dateStr}
+                    onChange={e => setDateStr(e.target.value)}
+                    style={{
+                      width: '100%',
+                      background: 'none',
+                      border: 'none',
+                      outline: 'none',
+                      fontSize: '0.86rem',
+                      fontWeight: '800',
+                      color: '#0F172A',
+                      padding: 0,
+                      marginTop: 2
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Time */}
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  borderRadius: 18,
+                  border: '1.5px solid #E2E8F0',
+                  padding: '12px 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10
+                }}
+              >
+                <Clock size={18} color="#2563EB" />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: '700' }}>Time</div>
+                  <input
+                    type="text"
+                    value={timeStr}
+                    onChange={e => setTimeStr(e.target.value)}
+                    style={{
+                      width: '100%',
+                      background: 'none',
+                      border: 'none',
+                      outline: 'none',
+                      fontSize: '0.86rem',
+                      fontWeight: '800',
+                      color: '#0F172A',
+                      padding: 0,
+                      marginTop: 2
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Available Seats Stepper */}
           <div
             style={{
               background: '#FFFFFF',
@@ -402,7 +509,7 @@ export const Screen23_CreateRide = () => {
               </span>
               <button
                 type="button"
-                onClick={() => setSeats(Math.min(6, seats + 1))}
+                onClick={() => setSeats(Math.min(maxSeatsForVehicle, seats + 1))}
                 style={{
                   width: 32,
                   height: 32,
@@ -540,13 +647,33 @@ export const Screen23_CreateRide = () => {
                 border: '1px solid rgba(226, 232, 240, 0.8)'
               }}
             >
-              Route preview: ~28 km (Noida Expressway)
+              Route preview: {routeSummary.distanceKm || 18} km (~{routeSummary.durationMin || 26} min) • ₹{perSeatFare}/seat
             </div>
           </div>
+
+          {editableRide?.id && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleCancelActiveRide}
+              style={{
+                height: 42,
+                borderRadius: 14,
+                background: '#FEF2F2',
+                border: '1px solid #FECACA',
+                color: '#DC2626',
+                fontSize: '0.84rem',
+                fontWeight: '800',
+                cursor: 'pointer'
+              }}
+            >
+              Cancel Published Ride
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Primary CTA Button: "Publish Ride" (Exact match to reference poster Screen 8) */}
+      {/* Primary CTA Button */}
       <div
         style={{
           padding: '14px 20px 24px 20px',
@@ -569,7 +696,13 @@ export const Screen23_CreateRide = () => {
             cursor: isApproved ? 'pointer' : 'not-allowed'
           }}
         >
-          <span>{isApproved ? t('captain.publishRide') : 'Verification Required to Publish'}</span>
+          <span>
+            {!isApproved
+              ? 'Verification Required to Publish'
+              : editableRide?.id
+                ? 'Update Published Ride'
+                : t('captain.publishRide')}
+          </span>
           <ArrowRight size={18} strokeWidth={2.5} />
         </button>
       </div>

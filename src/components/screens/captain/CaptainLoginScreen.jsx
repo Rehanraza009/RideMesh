@@ -105,6 +105,7 @@ export const CaptainLoginScreen = () => {
   };
 
   const handleNewCaptainOnboardingDemo = async () => {
+    if (!import.meta.env.DEV || !isDemoModeAvailable) return;
     setLoading(true);
     setErrorMsg('');
     try {
@@ -310,7 +311,7 @@ export const CaptainLoginScreen = () => {
           </div>
 
           {/* Dev-only Demo Access when Firebase is deliberately unconfigured */}
-          {isDemoModeAvailable && (
+          {import.meta.env.DEV && isDemoModeAvailable && (
             <div
               className="p-3 rounded-4 border mb-2"
               style={{ backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)' }}

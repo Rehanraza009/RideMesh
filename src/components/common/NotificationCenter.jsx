@@ -16,30 +16,71 @@ import { notificationService } from '../../services/notificationService';
 import { useRideMesh } from '../../context/RideMeshContext';
 
 export const NotificationCenter = ({ isOpen, onClose }) => {
-  const { goToScreen } = useRideMesh();
-  const [notifications, setNotifications] = useState([]);
+  const { goToScreen, user, activeMode, driverRequests = [], passengerRequests = [] } = useRideMesh();
+  const [serverNotifications, setServerNotifications] = useState([]);
+  const [readDerivedIds, setReadDerivedIds] = useState({});
   const [filter, setFilter] = useState('all');
 
   useEffect(() => {
-    if (!isOpen) return;
-    const unsub = notificationService.subscribeNotifications('user_default', (list) => {
-      setNotifications(list);
+    if (!isOpen || !user?.uid) {
+      setServerNotifications([]);
+      return undefined;
+    }
+    const unsub = notificationService.subscribeNotifications(user.uid, (list) => {
+      setServerNotifications(list);
     });
-    return () => unsub();
-  }, [isOpen]);
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [isOpen, user?.uid]);
 
   if (!isOpen) return null;
 
+  // Real-time booking status alerts synchronized from Firestore requests
+  const sourceRequests = activeMode === 'driver' ? driverRequests : passengerRequests;
+  const derivedBookingAlerts = (sourceRequests || []).slice(0, 10).map((req) => {
+    const id = `derived_${req.id}_${req.status}`;
+    const isDriver = activeMode === 'driver';
+    const title = isDriver
+      ? `Booking Request • ${req.status}`
+      : `Ride Update • ${req.status}`;
+    const message = isDriver
+      ? `${req.passengerName || 'Passenger'} (${req.seatsRequested || 1} seat) • ${req.from || req.pickupPoint} → ${req.destination}`
+      : `${req.driverName || 'Captain'} • ${req.from || req.pickupPoint} → ${req.destination} (${req.status})`;
+    return {
+      id,
+      title,
+      message,
+      type: 'ride',
+      read: Boolean(readDerivedIds[id] || ['COMPLETED', 'CANCELLED', 'DECLINED'].includes(req.status)),
+      time: req.updatedAt ? new Date(req.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live',
+      relatedId: req.id
+    };
+  });
+
+  const notifications = [...serverNotifications, ...derivedBookingAlerts];
+
   const handleMarkAllRead = async () => {
-    await notificationService.markAllAsRead('user_default');
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    if (user?.uid) {
+      await notificationService.markAllAsRead(user.uid);
+    }
+    const nextRead = {};
+    derivedBookingAlerts.forEach((n) => {
+      nextRead[n.id] = true;
+    });
+    setReadDerivedIds((prev) => ({ ...prev, ...nextRead }));
+    setServerNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
   const handleNotificationClick = async (notif) => {
-    await notificationService.markAsRead(notif.id);
+    if (String(notif.id).startsWith('derived_')) {
+      setReadDerivedIds((prev) => ({ ...prev, [notif.id]: true }));
+    } else {
+      await notificationService.markAsRead(notif.id);
+    }
     onClose();
     if (notif.type === 'ride') {
-      goToScreen(15); // Active ride or requests
+      goToScreen(activeMode === 'driver' ? 14 : 15);
     } else if (notif.type === 'chat') {
       goToScreen(18); // Chat
     } else if (notif.type === 'safety') {

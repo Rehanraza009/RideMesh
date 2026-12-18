@@ -30,6 +30,36 @@ service cloud.firestore {
         && currentUserData().get('captainVerificationStatus', '') in ['APPROVED', 'approved'];
     }
 
+    function maxSeatsForCategory(cat) {
+      return cat == 'bike' ? 1
+        : cat == 'auto' ? 3
+        : cat == 'cab' ? 4
+        : cat == 'cab_xl' ? 7
+        : 0;
+    }
+
+    function isSafePublicRideData(data) {
+      return !('email' in data)
+        && !('driverEmail' in data)
+        && !('phone' in data)
+        && !('phoneNumber' in data)
+        && !('driverPhone' in data)
+        && !('dateOfBirth' in data)
+        && !('address' in data)
+        && !('captainDocuments' in data)
+        && !('rcNumber' in data)
+        && !('insuranceNumber' in data);
+    }
+
+    function isValidRideStatusTransition(oldStatus, newStatus) {
+      return newStatus == oldStatus
+        || (oldStatus == 'SCHEDULED' && newStatus in ['CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
+        || (oldStatus == 'CONFIRMED' && newStatus in ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
+        || (oldStatus == 'ARRIVING' && newStatus in ['ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
+        || (oldStatus == 'ARRIVED' && newStatus in ['IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
+        || (oldStatus == 'IN_PROGRESS' && newStatus in ['COMPLETED', 'CANCELLED']);
+    }
+
     function isAllowedNonApprovedCaptainStatus(status) {
       return status in [
         null,
@@ -150,37 +180,169 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
 
-    // 3. Rides Collection (Only verified Captains can publish/modify rides)
+    // 3. Rides Collection (Verified Captain creation, category seat limits, no PII, atomic seat conservation)
     match /rides/{rideId} {
       allow read: if isAuthenticated();
-      allow create: if isVerifiedCaptain() && request.resource.data.driverId == request.auth.uid;
-      allow update, delete: if isVerifiedCaptain() && resource.data.driverId == request.auth.uid;
+
+      allow create: if isVerifiedCaptain()
+        && request.resource.data.driverId == request.auth.uid
+        && isSafePublicRideData(request.resource.data)
+        && request.resource.data.get('vehicleCategory', '') in ['bike', 'auto', 'cab', 'cab_xl']
+        && request.resource.data.get('availableSeats', 0) >= 1
+        && request.resource.data.get('availableSeats', 0) <= maxSeatsForCategory(request.resource.data.vehicleCategory)
+        && request.resource.data.get('totalSeats', request.resource.data.availableSeats) == request.resource.data.availableSeats
+        && request.resource.data.get('occupiedSeats', 0) == 0
+        && request.resource.data.get('pricePerPassenger', 0) > 0
+        && request.resource.data.status == 'SCHEDULED';
+
+      // Captain updates ride schedule, status, or atomic seat allocation paired with a rideRequest transaction
+      allow update: if isVerifiedCaptain()
+        && resource.data.driverId == request.auth.uid
+        && request.resource.data.driverId == resource.data.driverId
+        && isSafePublicRideData(request.resource.data)
+        && !(resource.data.status in ['COMPLETED', 'CANCELLED'])
+        && isValidRideStatusTransition(resource.data.status, request.resource.data.status)
+        && request.resource.data.get('vehicleCategory', '') == resource.data.get('vehicleCategory', '')
+        && request.resource.data.get('availableSeats', 0) >= 0
+        && request.resource.data.get('occupiedSeats', 0) >= 0
+        && request.resource.data.get('totalSeats', request.resource.data.availableSeats + request.resource.data.occupiedSeats) <= maxSeatsForCategory(resource.data.get('vehicleCategory', ''))
+        && (request.resource.data.availableSeats + request.resource.data.occupiedSeats) == request.resource.data.get('totalSeats', request.resource.data.availableSeats + request.resource.data.occupiedSeats)
+        && (
+          resource.data.occupiedSeats == 0
+          || (
+            request.resource.data.get('pricePerPassenger', resource.data.get('pricePerPassenger', 0)) == resource.data.get('pricePerPassenger', 0)
+            && request.resource.data.get('cost', resource.data.get('cost', 0)) == resource.data.get('cost', 0)
+          )
+        )
+        && (
+          request.resource.data.occupiedSeats == resource.data.occupiedSeats
+          || (
+            'lastBookingRequestId' in request.resource.data
+            && exists(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId))
+            && existsAfter(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId))
+            && getAfter(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.rideId == rideId
+            && get(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.status != getAfter(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.status
+          )
+        );
+
+      // Passenger cancelling an already-accepted booking atomically restores only their reserved seats
+      allow update: if isAuthenticated()
+        && !(resource.data.status in ['COMPLETED', 'CANCELLED'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'availableSeats',
+          'seatsLeft',
+          'occupiedSeats',
+          'lastBookingRequestId',
+          'updatedAt',
+          'serverUpdatedAt'
+        ])
+        && 'lastBookingRequestId' in request.resource.data
+        && exists(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId))
+        && get(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.rideId == rideId
+        && get(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.passengerId == request.auth.uid
+        && get(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.status in ['ACCEPTED', 'ARRIVING', 'ARRIVED']
+        && getAfter(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.status == 'CANCELLED'
+        && request.resource.data.availableSeats == resource.data.availableSeats + get(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.get('seatsRequested', 1)
+        && request.resource.data.occupiedSeats == resource.data.occupiedSeats - get(/databases/$(database)/documents/rideRequests/$(request.resource.data.lastBookingRequestId)).data.get('seatsRequested', 1);
+
+      allow delete: if isVerifiedCaptain() && resource.data.driverId == request.auth.uid && resource.data.occupiedSeats == 0;
     }
 
-    // 4. Ride Requests Collection (Driver booking acceptance/updates require verified Captain)
+    // 4. Ride Requests Collection (Deterministic duplicate guard + rule-level atomic seat & fare coupling)
     match /rideRequests/{requestId} {
       allow read: if isAuthenticated() && (
         resource.data.passengerId == request.auth.uid ||
         resource.data.driverId == request.auth.uid
       );
+
       allow create: if isAuthenticated()
+        && requestId == (request.resource.data.rideId + '_' + request.auth.uid)
         && request.resource.data.passengerId == request.auth.uid
-        && request.resource.data.status == 'PENDING';
-      allow update: if isAuthenticated() && (
-        (
-          resource.data.passengerId == request.auth.uid
-          && request.resource.data.passengerId == resource.data.passengerId
-          && request.resource.data.driverId == resource.data.driverId
-          && request.resource.data.status in ['PENDING', 'CANCELLED', 'COMPLETED']
-        )
-        || (
-          isVerifiedCaptain()
-          && resource.data.driverId == request.auth.uid
-          && request.resource.data.passengerId == resource.data.passengerId
-          && request.resource.data.driverId == resource.data.driverId
-        )
-      );
-      allow delete: if isAuthenticated() && resource.data.passengerId == request.auth.uid;
+        && request.resource.data.driverId != request.auth.uid
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.get('seatsRequested', 1) >= 1
+        && request.resource.data.get('seatsRequested', 1) <= 7
+        && exists(/databases/$(database)/documents/rides/$(request.resource.data.rideId))
+        && get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.driverId == request.resource.data.driverId
+        && get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.status in ['SCHEDULED', 'CONFIRMED']
+        && get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.availableSeats >= request.resource.data.get('seatsRequested', 1)
+        && (
+          !('estimatedCost' in request.resource.data)
+          || request.resource.data.estimatedCost == (
+            get(/databases/$(database)/documents/rides/$(request.resource.data.rideId)).data.pricePerPassenger
+            * request.resource.data.get('seatsRequested', 1)
+          )
+        );
+
+      allow update: if isAuthenticated()
+        && request.resource.data.passengerId == resource.data.passengerId
+        && request.resource.data.driverId == resource.data.driverId
+        && request.resource.data.rideId == resource.data.rideId
+        && request.resource.data.get('seatsRequested', 1) == resource.data.get('seatsRequested', 1)
+        && request.resource.data.get('estimatedCost', 0) == resource.data.get('estimatedCost', 0)
+        && (
+          // Passenger cancels PENDING directly
+          (
+            resource.data.passengerId == request.auth.uid
+            && resource.data.status == 'PENDING'
+            && request.resource.data.status == 'CANCELLED'
+          )
+          // Passenger cancels ACCEPTED/ARRIVING/ARRIVED ONLY with atomic seat restoration on rides/{rideId}
+          || (
+            resource.data.passengerId == request.auth.uid
+            && resource.data.status in ['ACCEPTED', 'ARRIVING', 'ARRIVED']
+            && request.resource.data.status == 'CANCELLED'
+            && getAfter(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.availableSeats ==
+              get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.availableSeats + resource.data.get('seatsRequested', 1)
+            && getAfter(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.occupiedSeats ==
+              get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.occupiedSeats - resource.data.get('seatsRequested', 1)
+          )
+          // Verified Captain accepts PENDING ONLY with atomic seat allocation on rides/{rideId}
+          || (
+            isVerifiedCaptain()
+            && resource.data.driverId == request.auth.uid
+            && resource.data.status == 'PENDING'
+            && request.resource.data.status == 'ACCEPTED'
+            && get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.status in ['SCHEDULED', 'CONFIRMED']
+            && get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.availableSeats >= resource.data.get('seatsRequested', 1)
+            && getAfter(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.availableSeats ==
+              get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.availableSeats - resource.data.get('seatsRequested', 1)
+            && getAfter(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.occupiedSeats ==
+              get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.occupiedSeats + resource.data.get('seatsRequested', 1)
+            && getAfter(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.status == 'CONFIRMED'
+          )
+          // Verified Captain declines PENDING
+          || (
+            isVerifiedCaptain()
+            && resource.data.driverId == request.auth.uid
+            && resource.data.status == 'PENDING'
+            && request.resource.data.status == 'DECLINED'
+          )
+          // Verified Captain cancels ACCEPTED/ARRIVING/ARRIVED ONLY with atomic seat restoration
+          || (
+            isVerifiedCaptain()
+            && resource.data.driverId == request.auth.uid
+            && resource.data.status in ['ACCEPTED', 'ARRIVING', 'ARRIVED']
+            && request.resource.data.status == 'CANCELLED'
+            && getAfter(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.availableSeats ==
+              get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.availableSeats + resource.data.get('seatsRequested', 1)
+            && getAfter(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.occupiedSeats ==
+              get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.occupiedSeats - resource.data.get('seatsRequested', 1)
+          )
+          // Verified Captain advances live trip lifecycle
+          || (
+            isVerifiedCaptain()
+            && resource.data.driverId == request.auth.uid
+            && (
+              (resource.data.status == 'ACCEPTED' && request.resource.data.status in ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED'])
+              || (resource.data.status == 'ARRIVING' && request.resource.data.status in ['ARRIVED', 'IN_PROGRESS', 'COMPLETED'])
+              || (resource.data.status == 'ARRIVED' && request.resource.data.status in ['IN_PROGRESS', 'COMPLETED'])
+              || (resource.data.status == 'IN_PROGRESS' && request.resource.data.status in ['COMPLETED', 'CANCELLED'])
+            )
+          )
+        );
+
+      allow delete: if isAuthenticated() && resource.data.passengerId == request.auth.uid && resource.data.status in ['PENDING', 'DECLINED', 'CANCELLED'];
     }
 
     // 5. Real-Time Chats Collection

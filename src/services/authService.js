@@ -60,7 +60,7 @@ export const authService = {
   async login(email, password) {
     const cleanEmail = (email || '').trim().toLowerCase();
 
-    if (isDemoModeAvailable) {
+    if (import.meta.env.DEV && isDemoModeAvailable) {
       if (cleanEmail === 'passenger@ridemesh.demo') {
         if (password === 'RideMesh@123') return this.loginWithDemoAccount('passenger');
         return { success: false, error: 'Incorrect password.' };
@@ -272,8 +272,9 @@ export const authService = {
   }
 };
 
-export const DEMO_ACCOUNTS = isDemoModeAvailable
-  ? [
+export const DEMO_ACCOUNTS =
+  import.meta.env.DEV && isDemoModeAvailable
+    ? [
       {
         id: 'passenger',
         email: 'passenger@ridemesh.demo',

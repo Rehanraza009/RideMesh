@@ -356,7 +356,7 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
           </SecondaryButton>
 
           {/* Compact Demo Quick-Access strictly in Dev Offline Mode */}
-          {isDemoModeAvailable && (
+          {import.meta.env.DEV && isDemoModeAvailable && (
             <div
               className="mt-3 p-2 rounded-3 border"
               style={{ backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)' }}

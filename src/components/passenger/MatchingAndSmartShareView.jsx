@@ -28,6 +28,8 @@ export const BestMatchResultsPanel = ({
   categoryName,
   rides = [],
   isSearching = false,
+  searchError = '',
+  onRetrySearch,
   selectedPickup,
   routeMetrics,
   onBackToVehicles,
@@ -135,7 +137,32 @@ export const BestMatchResultsPanel = ({
           </div>
         )}
 
-        {isSearching ? (
+        {searchError ? (
+          <div
+            role="alert"
+            style={{
+              background: 'var(--rm-danger-bg, #FEF2F2)',
+              border: '1px solid var(--rm-danger-border, #FECACA)',
+              borderRadius: 16,
+              padding: '18px 14px',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 8
+            }}
+          >
+            <AlertCircle size={24} color="#EF4444" />
+            <div style={{ fontSize: '0.86rem', fontWeight: '800', color: '#991B1B' }}>
+              {searchError}
+            </div>
+            {onRetrySearch && (
+              <button type="button" onClick={onRetrySearch} className="rm-btn rm-btn-sm rm-btn-primary">
+                Retry Search
+              </button>
+            )}
+          </div>
+        ) : isSearching ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: '0.74rem', fontWeight: '700', color: 'var(--rm-primary, #2563EB)', textAlign: 'center' }}>
               Matching route compatibility & pickup distance...
@@ -792,9 +819,11 @@ export const RideConfirmationPanel = ({
                 </div>
               </div>
             </div>
-            <div style={{ fontSize: '0.74rem', fontWeight: '800', color: '#D97706' }}>
-              ★ {selectedRide.rating || '4.8'}
-            </div>
+            {selectedRide.rating != null && (
+              <div style={{ fontSize: '0.74rem', fontWeight: '800', color: '#D97706' }}>
+                ★ {selectedRide.rating}
+              </div>
+            )}
           </div>
         )}
 

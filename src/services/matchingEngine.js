@@ -90,7 +90,7 @@ export function inferVehicleCategory(vehicleName = '') {
  */
 export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG) {
   // 1. Availability check
-  if (driver.status && driver.status !== 'SCHEDULED' && driver.status !== 'ACTIVE') {
+  if (driver.status && driver.status !== 'SCHEDULED' && driver.status !== 'ACTIVE' && driver.status !== 'CONFIRMED') {
     return {
       isFeasible: false,
       code: 'DRIVER_UNAVAILABLE',
@@ -123,10 +123,10 @@ export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG
   }
 
   // 4. Spatial Corridor Proximity
-  const passOrigin = resolveCoordinates(passenger.from || passenger.pickup);
-  const passDest = resolveCoordinates(passenger.to || passenger.destination);
-  const driverOrigin = resolveCoordinates(driver.from || driver.origin);
-  const driverDest = resolveCoordinates(driver.to || driver.destination);
+  const passOrigin = passenger.fromCoords?.lat ? passenger.fromCoords : resolveCoordinates(passenger.from || passenger.pickup);
+  const passDest = passenger.toCoords?.lat ? passenger.toCoords : resolveCoordinates(passenger.to || passenger.destination);
+  const driverOrigin = driver.fromCoords?.lat ? driver.fromCoords : resolveCoordinates(driver.from || driver.origin);
+  const driverDest = driver.toCoords?.lat ? driver.toCoords : resolveCoordinates(driver.to || driver.destination);
 
   const originDistKm = haversineDistanceKm(passOrigin, driverOrigin);
   const destDistKm = haversineDistanceKm(passDest, driverDest);
@@ -184,10 +184,10 @@ export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG
  * @returns {Object} Feature dictionary with raw and normalized metrics
  */
 export function calculateMatchingFeatures(driver, passenger, config = MATCHING_CONFIG) {
-  const passOrigin = resolveCoordinates(passenger.from || passenger.pickup);
-  const passDest = resolveCoordinates(passenger.to || passenger.destination);
-  const driverOrigin = resolveCoordinates(driver.from || driver.origin);
-  const driverDest = resolveCoordinates(driver.to || driver.destination);
+  const passOrigin = passenger.fromCoords?.lat ? passenger.fromCoords : resolveCoordinates(passenger.from || passenger.pickup);
+  const passDest = passenger.toCoords?.lat ? passenger.toCoords : resolveCoordinates(passenger.to || passenger.destination);
+  const driverOrigin = driver.fromCoords?.lat ? driver.fromCoords : resolveCoordinates(driver.from || driver.origin);
+  const driverDest = driver.toCoords?.lat ? driver.toCoords : resolveCoordinates(driver.to || driver.destination);
 
   // 1. Spatial Route Corridor Overlap
   const directTripKm = estimateRoadDistanceKm(passOrigin, passDest);
@@ -374,29 +374,33 @@ export async function runRideMatching(passengerRequest, driverOffers = [], optio
     feasibleMatches.push({
       id: driver.id || driver.driverId,
       driverId: driver.driverId || driver.id,
-      driverName: driver.driverName || 'Rahul Sharma',
-      avatar: driver.driverAvatar || driver.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-      rating: driver.driverRating || driver.rating || 4.8,
-      reviewCount: driver.reviewCount || 120,
-      vehicle: driver.vehicle || 'Hyundai i20',
+      driverName: driver.driverName || 'RideMesh Captain',
+      avatar: driver.driverAvatar || driver.avatar || '',
+      rating: driver.driverRating ?? driver.rating ?? null,
+      reviewCount: driver.reviewCount ?? null,
+      vehicle: driver.vehicle || 'Registered Vehicle',
       vehicleCategory: driverCategory,
-      plate: driver.plate || 'UP16AB1234',
+      plate: driver.plate || '',
       from: driver.from || passengerRequest.from,
       to: driver.to || passengerRequest.to,
+      fromCoords: driver.fromCoords || null,
+      toCoords: driver.toCoords || null,
+      date: driver.date || passengerRequest.date || 'Today',
       time: driver.departureTime || driver.time || passengerRequest.time || '08:30 AM',
-      seatsLeft: driver.availableSeats ?? driver.seatsLeft ?? 2,
-      pickup: driver.pickup || 'Pari Chowk Metro',
-      cost: driver.cost || (scoring.subScores ? features.rawMetrics.fare.farePerSeat : 60),
+      seatsLeft: driver.availableSeats ?? driver.seatsLeft ?? 1,
+      availableSeats: driver.availableSeats ?? driver.seatsLeft ?? 1,
+      pickup: driver.pickup || driver.from || passengerRequest.from || 'Pickup Point',
+      cost: driver.pricePerPassenger || driver.cost || (scoring.subScores ? features.rawMetrics.fare.farePerSeat : 60),
       totalTripCost: features.rawMetrics.fare.breakdown.operatingCost,
       etaMins: driver.etaMins || features.rawMetrics.pickupEtaMin,
       detourKm: features.rawMetrics.detourKm,
-      pickupDistanceKm: Number((features.rawMetrics.originOffsetKm || 0.4).toFixed(1)),
+      pickupDistanceKm: Number((features.rawMetrics.originOffsetKm || 0).toFixed(1)),
       matchScore: scoring.score,
       subScores: scoring.subScores,
       formulaText: scoring.formulaText,
       explanation,
       isFeasible: true,
-      verified: driver.verified ?? true,
+      verified: Boolean(driver.driverVerified ?? driver.verified ?? true),
       rawMetrics: features.rawMetrics
     });
   }
@@ -417,7 +421,7 @@ export async function runRideMatching(passengerRequest, driverOffers = [], optio
       if (a.detourKm !== b.detourKm) {
         return a.detourKm - b.detourKm; // Lowest detour wins tie
       }
-      return b.rating - a.rating; // Highest rating wins tie
+      return (b.rating || 0) - (a.rating || 0); // Highest rating wins tie
     });
   }
 

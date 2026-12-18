@@ -471,11 +471,17 @@ export const RideMeshProvider = ({ children }) => {
     femaleDriverPreferred: false
   });
 
-  // AI Matched Rides (Computed explicitly upon user search request)
+  // AI Matching & Live Firestore Discovery State
   const [matchedRides, setMatchedRides] = useState([]);
   const [matchingMetadata, setMatchingMetadata] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [selectedDriver, setSelectedDriver] = useState(null);
+  const [liveAvailableRides, setLiveAvailableRides] = useState([]);
+  const [driverRides, setDriverRides] = useState([]);
+  const [driverRequests, setDriverRequests] = useState([]);
+  const [passengerRequests, setPassengerRequests] = useState([]);
+  const [realtimeError, setRealtimeError] = useState('');
 
   // Dynamic Pickup Point State
   const [selectedPickup, setSelectedPickup] = useState({
@@ -490,6 +496,7 @@ export const RideMeshProvider = ({ children }) => {
 
   const performRideSearch = useCallback(async (params = searchParams) => {
     setIsSearching(true);
+    setSearchError('');
     try {
       const category = params?.vehicleCategory || 'all';
       const availableDrivers = await rideService.searchAvailableRides(params?.from, params?.to, category);
@@ -529,17 +536,20 @@ export const RideMeshProvider = ({ children }) => {
       return matchOutput.feasibleMatches;
     } catch (err) {
       console.warn('[RideMesh] Search error:', err);
+      setSearchError(err?.message || 'Unable to fetch available rides right now. Check connection and retry.');
+      setMatchedRides([]);
+      setSelectedDriver(null);
       return [];
     } finally {
       setIsSearching(false);
     }
   }, [searchParams, filters]);
 
-  // Explicit User Booking Confirmation (Only creates booking when user clicks Confirm)
+  // Explicit User Booking Confirmation (Only creates booking when user clicks Confirm on a real ride)
   const confirmRideBooking = useCallback(async (rideToConfirm) => {
     const targetRide = rideToConfirm || selectedDriver;
-    if (!targetRide) {
-      return { success: false, error: 'Please select a ride option before confirming.' };
+    if (!targetRide || !targetRide.id || !targetRide.driverId) {
+      return { success: false, error: 'Please select an available Captain ride before confirming.' };
     }
 
     const fromLoc = (searchParams.from || targetRide.from || '').trim();
@@ -562,22 +572,24 @@ export const RideMeshProvider = ({ children }) => {
 
     try {
       const req = await rideRequestService.sendRequest({
-        rideId: targetRide.id || 'ride_1',
-        passengerId: user?.uid || 'passenger_default',
+        rideId: targetRide.id,
+        passengerId: user?.uid,
         passengerName: user?.name || 'RideMesh Passenger',
         passengerAvatar: user?.avatar || '',
-        driverId: targetRide.driverId || 'driver_default',
+        driverId: targetRide.driverId,
         driverName: targetRide.driverName || targetRide.driver || 'Assigned Captain',
         pickupPoint: selectedPickup?.name || targetRide.pickup || fromLoc,
         from: fromLoc,
         destination: toLoc,
-        matchScore: targetRide.matchScore || 94,
-        routeMatch: targetRide.routeMatch || 96,
-        timeMatch: targetRide.timeMatch || 92,
-        detour: targetRide.detourKm || 0.4,
+        matchScore: targetRide.matchScore || 0,
+        routeMatch: targetRide.subScores?.routeMatchPercent ?? targetRide.routeMatch ?? 0,
+        timeMatch: targetRide.subScores?.timeMatchPercent ?? targetRide.timeMatch ?? 0,
+        detour: targetRide.detourKm || 0,
         estimatedCost: targetRide.cost || 0,
         vehicle: targetRide.vehicle || targetRide.vehicleCategory || 'Cab',
         vehicleCategory: targetRide.vehicleCategory || selectedVehicleCategory,
+        plate: targetRide.plate || '',
+        seatsRequested: Number(searchParams.passengers || 1),
         distanceKm: bookingDistanceKm,
         durationMin: bookingDurationMin
       });
@@ -602,7 +614,7 @@ export const RideMeshProvider = ({ children }) => {
       setHasActiveRide(true);
       setActiveRide({
         id: bookingId,
-        rideId: targetRide.id || 'ride_1',
+        rideId: targetRide.id,
         status: RIDE_STATES.REQUESTED,
         driver: targetRide,
         pickup: selectedPickup || { name: fromLoc },
@@ -624,11 +636,12 @@ export const RideMeshProvider = ({ children }) => {
         upcoming: [
           {
             id: bookingId,
-            date: dateLabel,
+            rideId: targetRide.id,
+            date: targetRide.date || dateLabel,
             route: `${fromLoc} → ${toLoc}`,
             pickupPoint: selectedPickup?.name || fromLoc,
-            time: nowLabel,
-            status: 'Confirmed',
+            time: targetRide.time || nowLabel,
+            status: REQUEST_STATUS.PENDING,
             driver: targetRide.driverName || targetRide.driver || 'Assigned Captain',
             vehicle: targetRide.vehicle || targetRide.vehicleCategory || 'Cab',
             cost: targetRide.cost || 0
@@ -709,19 +722,193 @@ export const RideMeshProvider = ({ children }) => {
     return { success: true, trigger: check.trigger };
   }, [activeRide, activeMode, selectedDriver, selectedPickup]);
 
-  // Nearby Available Drivers on Map (Explicitly labelled test/demo fleet)
-  const [nearbyDrivers] = useState([
-    { id: 'd1', name: 'Rahul Sharma', rating: 4.8, vehicle: 'Hyundai i20', eta: '3 min', x: 210, y: 240, seats: 3, isSimulated: true },
-    { id: 'd2', name: 'Priya Mehta', rating: 4.6, vehicle: 'Tata Nexon EV', eta: '5 min', x: 160, y: 310, seats: 2, isSimulated: true },
-    { id: 'd3', name: 'Amit Verma', rating: 4.9, vehicle: 'Honda City', eta: '6 min', x: 260, y: 190, seats: 1, isSimulated: true }
-  ]);
+  // Real-time Firestore subscriptions for Rides, Requests, and Synchronized History
+  useEffect(() => {
+    if (!authInitialized || !user?.uid) {
+      setLiveAvailableRides([]);
+      setDriverRides([]);
+      setDriverRequests([]);
+      setPassengerRequests([]);
+      return undefined;
+    }
 
-  // Nearby Passenger Pickup Requests (for Driver Mode)
-  const [nearbyPassengerRequests] = useState([
-    { id: 'p1', name: 'Aakash', rating: 4.9, pickup: 'Pari Chowk Gate 2', drop: 'Noida Sector 62', detour: '0.4 km', fare: 85, matchScore: 95 },
-    { id: 'p2', name: 'Sneha', rating: 4.8, pickup: 'Knowledge Park II', drop: 'Botanical Garden', detour: '0.6 km', fare: 75, matchScore: 91 },
-    { id: 'p3', name: 'Vikram', rating: 4.7, pickup: 'Alpha 1 Commercial Belt', drop: 'Noida Sec 18', detour: '0.9 km', fare: 90, matchScore: 88 }
-  ]);
+    setRealtimeError('');
+    const unsubs = [];
+
+    const onListenerError = (err) => {
+      setRealtimeError(err?.message || 'Realtime sync interrupted.');
+    };
+
+    // 1. Real-time open ride discovery pool
+    unsubs.push(
+      rideService.subscribeAvailableRides(
+        (rides) => setLiveAvailableRides(Array.isArray(rides) ? rides : []),
+        onListenerError
+      )
+    );
+
+    // 2. Role-specific booking & ride history synchronization
+    if (activeMode === 'driver') {
+      unsubs.push(
+        rideService.subscribeDriverRides(
+          user.uid,
+          (rides) => {
+            const list = Array.isArray(rides) ? rides : [];
+            setDriverRides(list);
+
+            const activeCaptainRide = list.find((r) =>
+              ['SCHEDULED', 'CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status)
+            );
+            setHasActiveRide(Boolean(activeCaptainRide));
+            setConfirmedRide(activeCaptainRide || null);
+
+            const upcoming = list
+              .filter((r) => ['SCHEDULED', 'CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status))
+              .map((r) => ({
+                id: r.id,
+                rideId: r.id,
+                date: r.date || 'Today',
+                route: `${r.from} → ${r.to}`,
+                pickupPoint: r.from,
+                time: r.departureTime || r.time || '',
+                status: r.status,
+                driver: user.name || 'You',
+                vehicle: r.vehicle || 'Registered Vehicle',
+                cost: r.pricePerPassenger || r.cost || 0
+              }));
+            const completed = list
+              .filter((r) => r.status === RIDE_STATUS.COMPLETED)
+              .map((r) => ({
+                id: r.id,
+                date: r.date || 'Completed',
+                route: `${r.from} → ${r.to}`,
+                time: r.departureTime || r.time || '',
+                cost: (r.pricePerPassenger || 0) * Math.max(1, r.occupiedSeats || 1),
+                rating: user.rating || null,
+                driver: user.name || 'You'
+              }));
+            const cancelled = list
+              .filter((r) => r.status === RIDE_STATUS.CANCELLED)
+              .map((r) => ({
+                id: r.id,
+                date: r.date || '',
+                route: `${r.from} → ${r.to}`,
+                time: r.departureTime || r.time || '',
+                driver: user.name || 'You',
+                cost: r.pricePerPassenger || 0,
+                reason: r.cancelReason || 'Cancelled by Captain'
+              }));
+
+            setRideHistory({ upcoming, completed, cancelled });
+          },
+          onListenerError
+        )
+      );
+
+      unsubs.push(
+        rideRequestService.subscribeDriverRequests(
+          user.uid,
+          (reqs) => setDriverRequests(Array.isArray(reqs) ? reqs : []),
+          onListenerError
+        )
+      );
+    } else {
+      unsubs.push(
+        rideRequestService.subscribePassengerRequests(
+          user.uid,
+          (reqs) => {
+            const list = Array.isArray(reqs) ? reqs : [];
+            setPassengerRequests(list);
+
+            const activeReq = list.find((r) =>
+              ['PENDING', 'ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status)
+            );
+            if (activeReq) {
+              setHasActiveRide(true);
+              setActiveRide((prev) => ({
+                ...(prev || {}),
+                id: activeReq.id,
+                rideId: activeReq.rideId,
+                status: activeReq.status,
+                driver: {
+                  ...(prev?.driver || {}),
+                  id: activeReq.rideId,
+                  driverId: activeReq.driverId,
+                  driverName: activeReq.driverName,
+                  vehicle: activeReq.vehicle,
+                  plate: activeReq.plate,
+                  cost: activeReq.estimatedCost
+                },
+                pickup: { ...(prev?.pickup || {}), name: activeReq.pickupPoint || activeReq.from },
+                from: activeReq.from || activeReq.pickupPoint || '',
+                to: activeReq.destination || '',
+                distanceKm: activeReq.distanceKm || prev?.distanceKm || 0,
+                durationMin: activeReq.durationMin || prev?.durationMin || 0,
+                cost: activeReq.estimatedCost || 0
+              }));
+            } else {
+              setActiveRide(null);
+              setHasActiveRide(false);
+            }
+
+            const upcoming = list
+              .filter((r) => ['PENDING', 'ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status))
+              .map((r) => ({
+                id: r.id,
+                rideId: r.rideId,
+                date: r.date || 'Today',
+                route: `${r.from || r.pickupPoint} → ${r.destination}`,
+                pickupPoint: r.pickupPoint || r.from,
+                time: r.time || '',
+                status: r.status,
+                driver: r.driverName || 'Assigned Captain',
+                vehicle: r.vehicle || 'Cab',
+                cost: r.estimatedCost || 0
+              }));
+            const completed = list
+              .filter((r) => r.status === REQUEST_STATUS.COMPLETED)
+              .map((r) => ({
+                id: r.id,
+                date: r.date || 'Completed',
+                route: `${r.from || r.pickupPoint} → ${r.destination}`,
+                time: r.time || '',
+                cost: r.estimatedCost || 0,
+                rating: r.passengerRating || null,
+                driver: r.driverName || 'Captain'
+              }));
+            const cancelled = list
+              .filter((r) => r.status === REQUEST_STATUS.CANCELLED || r.status === REQUEST_STATUS.DECLINED)
+              .map((r) => ({
+                id: r.id,
+                date: r.date || '',
+                route: `${r.from || r.pickupPoint} → ${r.destination}`,
+                time: r.time || '',
+                driver: r.driverName || 'Captain',
+                cost: r.estimatedCost || 0,
+                reason: r.cancelReason || (r.status === REQUEST_STATUS.DECLINED ? 'Declined by Captain' : 'Cancelled')
+              }));
+
+            setRideHistory({ upcoming, completed, cancelled });
+          },
+          onListenerError
+        )
+      );
+    }
+
+    return () => {
+      unsubs.forEach((fn) => {
+        try {
+          if (typeof fn === 'function') fn();
+        } catch {
+          // ignore cleanup
+        }
+      });
+    };
+  }, [authInitialized, user?.uid, user?.name, user?.rating, activeMode]);
+
+  // Nearby Drivers & Requests backed by live Firestore state (zero hardcoded fake fleet)
+  const nearbyDrivers = liveAvailableRides;
+  const nearbyPassengerRequests = driverRequests;
 
   // Device Geolocation State
   const [deviceLocation, setDeviceLocation] = useState({
@@ -865,23 +1052,24 @@ export const RideMeshProvider = ({ children }) => {
   // Sustainability Data
   const [sustainabilityData] = useState(() => sustainabilityService.calculateImpact(24, 480));
 
-  // Driver Dashboard Data
-  const [driverData] = useState({
-    name: 'Rahul Sharma',
-    todayRide: {
-      from: 'Greater Noida Alpha 1',
-      to: 'Delhi Connaught Place',
-      time: '09:00 AM',
-      seatsFilled: '3 / 4 seats filled',
-      estimatedContribution: 420
-    },
-    todayEarnings: 420,
-    totalPassengers: 4,
-    weeklyEarnings: 2480,
-    monthlyEarnings: 9850,
-    yearlyEarnings: 38400,
-    aiSuggestions: '5 passengers are traveling near your route.'
-  });
+  // Driver Dashboard Summary derived from real account state (no fake Rahul Sharma pool)
+  const driverData = {
+    name: user?.name || 'Captain',
+    todayRide: confirmedRide
+      ? {
+          from: confirmedRide.from,
+          to: confirmedRide.to,
+          time: confirmedRide.departureTime || confirmedRide.time || '',
+          seatsFilled: `${confirmedRide.occupiedSeats || 0} / ${confirmedRide.totalSeats || confirmedRide.availableSeats || 0} seats filled`,
+          estimatedContribution: (confirmedRide.pricePerPassenger || 0) * Math.max(0, confirmedRide.occupiedSeats || 0)
+        }
+      : null,
+    todayEarnings: 0,
+    totalPassengers: driverRequests.filter((r) => ['ACCEPTED', 'COMPLETED'].includes(r.status)).length,
+    weeklyEarnings: 0,
+    monthlyEarnings: 0,
+    yearlyEarnings: 0
+  };
 
   // Navigation Handlers
   const goToScreen = useCallback((screenNumber) => {
@@ -986,6 +1174,12 @@ export const RideMeshProvider = ({ children }) => {
         matchedRides,
         matchingMetadata,
         isSearching,
+        searchError,
+        realtimeError,
+        liveAvailableRides,
+        driverRides,
+        driverRequests,
+        passengerRequests,
         selectedVehicleCategory,
         setSelectedVehicleCategory,
         confirmRideBooking,

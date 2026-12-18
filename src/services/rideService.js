@@ -7,6 +7,9 @@ import {
   firestoreAddDoc,
   firestoreQueryDocs,
   firestoreListenDoc,
+  firestoreListenQuery,
+  firestoreRunTransaction,
+  firestoreDocRef,
   COLLECTIONS
 } from '../firebase/firestore';
 import { isFirebaseConfigured } from '../firebase/config';
@@ -17,14 +20,27 @@ import {
   resolveCoordinates,
   calculateRouteSummary
 } from './geoUtils';
+import { calculateRideFare } from './costCalculator';
 
 export const RIDE_STATUS = {
   SCHEDULED: 'SCHEDULED',
   REQUESTED: 'REQUESTED',
   CONFIRMED: 'CONFIRMED',
+  ARRIVING: 'ARRIVING',
+  ARRIVED: 'ARRIVED',
   IN_PROGRESS: 'IN_PROGRESS',
   COMPLETED: 'COMPLETED',
   CANCELLED: 'CANCELLED'
+};
+
+const normalizeRideCategory = (r = {}) => {
+  const explicit = String(r.vehicleCategory || '').toLowerCase();
+  if (['bike', 'auto', 'cab', 'cab_xl'].includes(explicit)) return explicit;
+  const v = String(r.vehicle || '').toLowerCase();
+  if (v.includes('splendor') || v.includes('bike') || v.includes('pulsar')) return 'bike';
+  if (v.includes('auto')) return 'auto';
+  if (v.includes('ertiga') || v.includes('innova') || v.includes('xl') || v.includes('suv')) return 'cab_xl';
+  return 'cab';
 };
 
 /**
@@ -357,31 +373,77 @@ export const rideService = {
     if (!rideData?.driverId) {
       throw new Error('Authenticated Captain ID is required to publish a ride.');
     }
+    const fromName = String(rideData.from || '').trim();
+    const toName = String(rideData.to || '').trim();
+    if (!fromName || !toName) {
+      throw new Error('Please provide both pickup and destination locations.');
+    }
+    if (fromName.toLowerCase() === toName.toLowerCase()) {
+      throw new Error('Pickup and destination cannot be the same.');
+    }
+
     const driverProfile = await firestoreGetDoc(COLLECTIONS.USERS, rideData.driverId).catch(() => null);
     if ((isFirebaseConfigured || driverProfile) && !isCaptainApproved(driverProfile)) {
       throw new Error('Ride publishing is disabled until authorized Captain verification is completed.');
     }
 
+    const fromCoords = rideData.fromCoords?.lat ? rideData.fromCoords : resolveCoordinates(fromName);
+    const toCoords = rideData.toCoords?.lat ? rideData.toCoords : resolveCoordinates(toName);
+    const summary = calculateRouteSummary(fromName, toName, fromCoords, toCoords);
+    const distanceKm = summary.isValid ? summary.distanceKm : (Number(rideData.distanceKm) || 12);
+    const durationMins = summary.isValid ? summary.durationMin : (Number(rideData.durationMins) || 22);
+
+    const requestedSeats = Math.max(1, Math.min(7, Number(rideData.availableSeats || 1)));
+    const vehicleCategory = normalizeRideCategory({
+      vehicleCategory: rideData.vehicleCategory || driverProfile?.vehicleCategory,
+      vehicle: rideData.vehicle || driverProfile?.vehicle
+    });
+
+    const computedFare = calculateRideFare({
+      distanceKm,
+      passengerCount: 1,
+      totalOccupancy: requestedSeats
+    });
+    const pricePerPassenger = Number(rideData.pricePerPassenger) > 0
+      ? Number(rideData.pricePerPassenger)
+      : computedFare.farePerSeat;
+
+    const timingMode = rideData.timingMode === 'now' ? 'now' : 'schedule';
+    const dateVal = rideData.date || (timingMode === 'now' ? 'Today' : new Date().toISOString().slice(0, 10));
+    const departureTimeVal = rideData.departureTime || (timingMode === 'now'
+      ? new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : '08:30 AM');
+
     const payload = {
       driverId: rideData.driverId,
-      driverName: rideData.driverName || 'Rahul Sharma',
-      driverAvatar: rideData.driverAvatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-      driverRating: rideData.driverRating || 4.8,
-      vehicle: rideData.vehicle || 'Hyundai Creta',
-      vehicleCategory: rideData.vehicleCategory || 'cab',
-      plate: rideData.plate || 'UP16AB1234',
-      from: rideData.from || 'Greater Noida',
-      to: rideData.to || 'Delhi',
-      pickupPoints: rideData.pickupPoints || [
-        { name: 'Pari Chowk Metro', detour: 0.3 },
-        { name: 'Alpha 1 Commercial Belt', detour: 0.8 }
-      ],
-      date: rideData.date || 'Today',
-      departureTime: rideData.departureTime || '09:00 AM',
-      availableSeats: Number(rideData.availableSeats || 3),
-      occupiedSeats: Number(rideData.occupiedSeats || 0),
-      pricePerPassenger: Number(rideData.pricePerPassenger || 82),
-      maxDetour: Number(rideData.maxDetour || 5),
+      driverName: rideData.driverName || driverProfile?.fullName || 'RideMesh Captain',
+      driverAvatar: rideData.driverAvatar || driverProfile?.photoURL || '',
+      driverRating: driverProfile?.rating ?? rideData.driverRating ?? null,
+      driverVerified: true,
+      vehicle: rideData.vehicle || driverProfile?.vehicle || 'Registered Vehicle',
+      vehicleCategory,
+      plate: rideData.plate || '',
+      from: fromName,
+      to: toName,
+      fromCoords,
+      toCoords,
+      pickupPoints: Array.isArray(rideData.pickupPoints) && rideData.pickupPoints.length > 0
+        ? rideData.pickupPoints
+        : [{ name: fromName, detour: 0, lat: fromCoords.lat, lng: fromCoords.lng }],
+      timingMode,
+      date: dateVal,
+      departureTime: departureTimeVal,
+      time: departureTimeVal,
+      totalSeats: requestedSeats,
+      availableSeats: requestedSeats,
+      occupiedSeats: 0,
+      seatsLeft: requestedSeats,
+      pricePerPassenger,
+      cost: pricePerPassenger,
+      distanceKm,
+      durationMins,
+      maxDetour: Number(rideData.maxDetour || (rideData.routePreference === 'detours' ? 5 : 2)),
+      routePreference: rideData.routePreference || 'shortest',
       preferences: {
         ac: rideData.ac ?? true,
         music: rideData.music ?? true,
@@ -389,10 +451,12 @@ export const rideService = {
         pets: rideData.pets ?? false
       },
       route: {
-        origin: rideData.from || 'Greater Noida',
-        destination: rideData.to || 'Delhi',
-        distanceKm: 28.4,
-        durationMins: 42
+        origin: fromName,
+        destination: toName,
+        fromCoords,
+        toCoords,
+        distanceKm,
+        durationMins
       },
       status: RIDE_STATUS.SCHEDULED
     };
@@ -400,57 +464,181 @@ export const rideService = {
     return firestoreAddDoc(COLLECTIONS.RIDES, payload);
   },
 
+  // Edit an existing scheduled ride (only owner Captain before ride starts)
+  async updateRide(rideId, updates, driverId) {
+    if (!rideId || !driverId) {
+      throw new Error('Ride ID and Captain ID are required.');
+    }
+
+    const fromName = String(updates.from || '').trim();
+    const toName = String(updates.to || '').trim();
+    if (!fromName || !toName || fromName.toLowerCase() === toName.toLowerCase()) {
+      throw new Error('Please specify distinct pickup and destination locations.');
+    }
+
+    const fromCoords = updates.fromCoords?.lat ? updates.fromCoords : resolveCoordinates(fromName);
+    const toCoords = updates.toCoords?.lat ? updates.toCoords : resolveCoordinates(toName);
+    const summary = calculateRouteSummary(fromName, toName, fromCoords, toCoords);
+
+    if (isFirebaseConfigured) {
+      return firestoreRunTransaction(async (tx) => {
+        const ref = firestoreDocRef(COLLECTIONS.RIDES, rideId);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error('Ride listing not found.');
+        const current = snap.data();
+        if (current.driverId !== driverId) {
+          throw new Error('Unauthorized: you can only edit your own rides.');
+        }
+        if (current.status === RIDE_STATUS.COMPLETED || current.status === RIDE_STATUS.CANCELLED) {
+          throw new Error('Completed or cancelled rides cannot be edited.');
+        }
+
+        const occupied = Number(current.occupiedSeats || 0);
+        const requestedAvail = Math.max(occupied > 0 ? 0 : 1, Math.min(7, Number(updates.availableSeats ?? current.availableSeats)));
+        const nowIso = new Date().toISOString();
+        const nextPrice = Number(updates.pricePerPassenger || current.pricePerPassenger || 60);
+
+        tx.update(ref, {
+          from: fromName,
+          to: toName,
+          fromCoords,
+          toCoords,
+          date: updates.date || current.date,
+          departureTime: updates.departureTime || current.departureTime,
+          time: updates.departureTime || current.departureTime,
+          timingMode: updates.timingMode || current.timingMode || 'schedule',
+          availableSeats: requestedAvail,
+          seatsLeft: requestedAvail,
+          totalSeats: occupied + requestedAvail,
+          pricePerPassenger: nextPrice,
+          cost: nextPrice,
+          routePreference: updates.routePreference || current.routePreference || 'shortest',
+          maxDetour: updates.routePreference === 'detours' ? 5 : 2,
+          distanceKm: summary.distanceKm || current.distanceKm || 12,
+          durationMins: summary.durationMin || current.durationMins || 22,
+          route: {
+            origin: fromName,
+            destination: toName,
+            fromCoords,
+            toCoords,
+            distanceKm: summary.distanceKm || current.distanceKm || 12,
+            durationMins: summary.durationMin || current.durationMins || 22
+          },
+          updatedAt: nowIso
+        });
+        return { id: rideId, ...current, from: fromName, to: toName, availableSeats: requestedAvail };
+      });
+    }
+
+    return firestoreSetDoc(COLLECTIONS.RIDES, rideId, {
+      from: fromName,
+      to: toName,
+      date: updates.date,
+      departureTime: updates.departureTime,
+      time: updates.departureTime,
+      availableSeats: Number(updates.availableSeats || 1)
+    });
+  },
+
+  // Cancel a scheduled or confirmed ride cleanly
+  async cancelRide(rideId, driverId, reason = 'Cancelled by Captain') {
+    if (!rideId || !driverId) {
+      throw new Error('Ride ID and Captain ID are required to cancel a ride.');
+    }
+    if (isFirebaseConfigured) {
+      return firestoreRunTransaction(async (tx) => {
+        const ref = firestoreDocRef(COLLECTIONS.RIDES, rideId);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error('Ride not found.');
+        const current = snap.data();
+        if (current.driverId !== driverId) {
+          throw new Error('Unauthorized: only the ride owner can cancel this ride.');
+        }
+        if (current.status === RIDE_STATUS.COMPLETED) {
+          throw new Error('Completed rides cannot be cancelled.');
+        }
+        tx.update(ref, {
+          status: RIDE_STATUS.CANCELLED,
+          cancelReason: reason,
+          cancelledAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        });
+        return { success: true, status: RIDE_STATUS.CANCELLED };
+      });
+    }
+    return firestoreSetDoc(COLLECTIONS.RIDES, rideId, { status: RIDE_STATUS.CANCELLED, cancelReason: reason });
+  },
+
   // Get ride by ID
   async getRide(rideId) {
     return firestoreGetDoc(COLLECTIONS.RIDES, rideId);
   },
 
-  // Update ride status (e.g. IN_PROGRESS, COMPLETED)
+  // Update ride status (e.g. ARRIVING, ARRIVED, IN_PROGRESS, COMPLETED)
   async updateRideStatus(rideId, status) {
     return firestoreSetDoc(COLLECTIONS.RIDES, rideId, { status });
   },
 
-  // Search available rides with fast Firestore timeout + instant starter pool fallback
+  // Search available real Firestore rides (NO fake/mock fallback in live or production)
   async searchAvailableRides(from = '', to = '', vehicleCategory = '') {
     const filterPool = (pool) => {
+      const openRides = (pool || []).filter((r) => {
+        const openStatus = r.status === RIDE_STATUS.SCHEDULED || r.status === RIDE_STATUS.CONFIRMED;
+        const seats = Number(r.availableSeats ?? r.seatsLeft ?? 0);
+        return openStatus && seats > 0;
+      });
       if (!vehicleCategory || vehicleCategory === 'all') {
-        return pool;
+        return openRides;
       }
       const targetCat = vehicleCategory.toLowerCase();
-      return pool.filter(r => {
-        const cat = (
-          r.vehicleCategory ||
-          (r.vehicle && r.vehicle.toLowerCase().includes('bike')
-            ? 'bike'
-            : r.vehicle && r.vehicle.toLowerCase().includes('auto')
-              ? 'auto'
-              : r.vehicle && (r.vehicle.toLowerCase().includes('xl') || r.vehicle.toLowerCase().includes('ertiga'))
-                ? 'cab_xl'
-                : 'cab')
-        );
-        return cat.toLowerCase() === targetCat;
-      });
+      return openRides.filter((r) => normalizeRideCategory(r) === targetCat);
     };
 
-    try {
-      const firestorePromise = firestoreQueryDocs(COLLECTIONS.RIDES, [
-        { field: 'status', op: '==', value: RIDE_STATUS.SCHEDULED }
-      ]);
-      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve([]), 450));
-      const rides = await Promise.race([firestorePromise, timeoutPromise]);
-
-      const candidatePool = (rides && rides.length > 0) ? rides : STARTER_RIDES;
-      return filterPool(candidatePool);
-    } catch {
-      return filterPool(STARTER_RIDES);
-    }
+    const rides = await firestoreQueryDocs(
+      COLLECTIONS.RIDES,
+      [{ field: 'status', op: 'in', value: [RIDE_STATUS.SCHEDULED, RIDE_STATUS.CONFIRMED] }],
+      null,
+      100
+    );
+    return filterPool(rides);
   },
 
-  // Calculate distance, duration, and dynamic Distance+Time vehicle fares for UI
+  // Real-time listener for open available rides
+  subscribeAvailableRides(callback, onError = null) {
+    return firestoreListenQuery(
+      COLLECTIONS.RIDES,
+      [{ field: 'status', op: 'in', value: [RIDE_STATUS.SCHEDULED, RIDE_STATUS.CONFIRMED] }],
+      (docs) => {
+        const active = (docs || []).filter((r) => Number(r.availableSeats ?? r.seatsLeft ?? 0) > 0);
+        callback(active);
+      },
+      onError,
+      null,
+      100
+    );
+  },
+
+  // Real-time listener for a Captain's own rides
+  subscribeDriverRides(driverId, callback, onError = null) {
+    if (!driverId) {
+      callback([]);
+      return () => { };
+    }
+    return firestoreListenQuery(
+      COLLECTIONS.RIDES,
+      [{ field: 'driverId', op: '==', value: driverId }],
+      callback,
+      onError,
+      null,
+      50
+    );
+  },
+
+  // Calculate distance, duration, and dynamic Distance+Time vehicle fares using real ride counts
   getVehicleCategoryEstimates(
     from = 'Galgotias University',
     to = 'Noida Sector 62',
-    availableRides = STARTER_RIDES,
+    availableRides = [],
     fromCoords = null,
     toCoords = null
   ) {
@@ -458,11 +646,11 @@ export const rideService = {
     const distanceKm = summary.isValid ? summary.distanceKm : 18.4;
     const baseDuration = summary.isValid ? summary.durationMin : 26;
 
-    const pool = (availableRides && availableRides.length > 0) ? availableRides : STARTER_RIDES;
-    const bikeCount = pool.filter(r => (r.vehicleCategory === 'bike' || (r.vehicle && (r.vehicle.toLowerCase().includes('splendor') || r.vehicle.toLowerCase().includes('bike'))))).length;
-    const autoCount = pool.filter(r => (r.vehicleCategory === 'auto' || (r.vehicle && r.vehicle.toLowerCase().includes('auto')))).length;
-    const cabCount = pool.filter(r => (r.vehicleCategory === 'cab' || (!r.vehicleCategory && !r.vehicle?.toLowerCase().includes('bike') && !r.vehicle?.toLowerCase().includes('auto') && !r.vehicle?.toLowerCase().includes('xl') && !r.vehicle?.toLowerCase().includes('ertiga')))).length;
-    const cabXlCount = pool.filter(r => (r.vehicleCategory === 'cab_xl' || (r.vehicle && (r.vehicle.toLowerCase().includes('ertiga') || r.vehicle.toLowerCase().includes('innova') || r.vehicle.toLowerCase().includes('xl'))))).length;
+    const pool = Array.isArray(availableRides) ? availableRides : [];
+    const bikeCount = pool.filter((r) => normalizeRideCategory(r) === 'bike').length;
+    const autoCount = pool.filter((r) => normalizeRideCategory(r) === 'auto').length;
+    const cabCount = pool.filter((r) => normalizeRideCategory(r) === 'cab').length;
+    const cabXlCount = pool.filter((r) => normalizeRideCategory(r) === 'cab_xl').length;
 
     const formatDropTime = (minsFromNow) => {
       const d = new Date(Date.now() + minsFromNow * 60000);
@@ -499,7 +687,7 @@ export const rideService = {
         etaMins: 2,
         durationMins: bikeDur,
         dropTimeLabel: formatDropTime(2 + bikeDur),
-        availableCount: Math.max(1, bikeCount),
+        availableCount: bikeCount,
         description: 'Fastest in traffic • 1 seat',
         tag: 'Fastest',
         savings: 'Save ~65%'
@@ -515,7 +703,7 @@ export const rideService = {
         etaMins: 3,
         durationMins: autoDur,
         dropTimeLabel: formatDropTime(3 + autoDur),
-        availableCount: Math.max(1, autoCount),
+        availableCount: autoCount,
         description: 'Eco-friendly • 3 seats',
         tag: 'Popular',
         savings: 'Save ~50%'
@@ -531,7 +719,7 @@ export const rideService = {
         etaMins: 5,
         durationMins: cabDur,
         dropTimeLabel: formatDropTime(5 + cabDur),
-        availableCount: Math.max(1, cabCount),
+        availableCount: cabCount,
         description: 'Comfortable AC • 4 seats',
         tag: 'SmartShare',
         savings: 'Save ~40%'
@@ -547,7 +735,7 @@ export const rideService = {
         etaMins: 6,
         durationMins: cabXlDur,
         dropTimeLabel: formatDropTime(6 + cabXlDur),
-        availableCount: Math.max(1, cabXlCount),
+        availableCount: cabXlCount,
         description: 'Spacious 6-7 Seater • 6 seats',
         tag: 'Group',
         savings: 'Save ~30%'

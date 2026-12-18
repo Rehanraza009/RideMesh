@@ -26,15 +26,23 @@ import {
   MessageSquare
 } from 'lucide-react';
 
-import { rideRequestService } from '../../services/rideRequestService';
+import { rideRequestService, REQUEST_STATUS } from '../../services/rideRequestService';
 import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
 
 export const Screen14_RequestReceived = () => {
   const { t } = useTranslation();
-  const { goToScreen, user, setHasActiveRide, setConfirmedRide } = useRideMesh();
+  const {
+    goToScreen,
+    user,
+    driverRequests = [],
+    driverRides = [],
+    setHasActiveRide,
+    setConfirmedRide
+  } = useRideMesh();
 
   const [isApproved, setIsApproved] = useState(() => isCaptainApproved(user));
   const [actionError, setActionError] = useState('');
+  const [busyRequestId, setBusyRequestId] = useState('');
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'accepted'
 
   React.useEffect(() => {
@@ -52,82 +60,10 @@ export const Screen14_RequestReceived = () => {
     };
   }, [user?.uid]);
 
-  const [pendingRequests, setPendingRequests] = useState([
-    {
-      id: 'req_1',
-      name: 'Aman Kumar',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-      rating: 4.7,
-      ridesCount: 15,
-      route: 'Galgotias -> Noida Sec 62',
-      date: 'Mon, 13 Oct',
-      time: '08:30 AM',
-      pickup: 'Galgotias University',
-      drop: 'Noida Sector 62',
-      seats: 1,
-      fare: 60,
-      phone: '+91 98765 43210'
-    },
-    {
-      id: 'req_2',
-      name: 'Sneha Singh',
-      avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-      rating: 4.8,
-      ridesCount: 22,
-      route: 'Galgotias -> Noida Sec 62',
-      date: 'Mon, 13 Oct',
-      time: '08:30 AM',
-      pickup: 'Galgotias University',
-      drop: 'Noida Sector 62',
-      seats: 1,
-      fare: 60,
-      phone: '+91 98765 88214'
-    },
-    {
-      id: 'req_3',
-      name: 'Neha Gupta',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-      rating: 4.5,
-      ridesCount: 10,
-      route: 'Galgotias -> Noida Sec 62',
-      date: 'Mon, 13 Oct',
-      time: '08:30 AM',
-      pickup: 'Galgotias University',
-      drop: 'Noida Sector 62',
-      seats: 1,
-      fare: 60,
-      phone: '+91 98765 99312'
-    }
-  ]);
-
-  const [acceptedRequests, setAcceptedRequests] = useState([
-    {
-      id: 'acc_1',
-      name: 'Aman Kumar',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-      rating: 4.7,
-      ridesCount: 15,
-      route: 'Galgotias -> Noida Sec 62',
-      date: 'Mon, 13 Oct',
-      time: '08:30 AM',
-      seats: 1,
-      fare: 60,
-      phone: '+91 98765 43210'
-    },
-    {
-      id: 'acc_2',
-      name: 'Sneha Singh',
-      avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-      rating: 4.8,
-      ridesCount: 22,
-      route: 'Galgotias -> Noida Sec 62',
-      date: 'Mon, 13 Oct',
-      time: '08:30 AM',
-      seats: 1,
-      fare: 60,
-      phone: '+91 98765 88214'
-    }
-  ]);
+  const pendingRequests = driverRequests.filter((r) => r.status === REQUEST_STATUS.PENDING);
+  const acceptedRequests = driverRequests.filter((r) =>
+    [REQUEST_STATUS.ACCEPTED, REQUEST_STATUS.ARRIVING, REQUEST_STATUS.ARRIVED, REQUEST_STATUS.IN_PROGRESS].includes(r.status)
+  );
 
   const [pendingAcceptReq, setPendingAcceptReq] = useState(null);
 
@@ -138,45 +74,62 @@ export const Screen14_RequestReceived = () => {
       return;
     }
     setActionError('');
+    setBusyRequestId(req.id);
     try {
-      if (req.id && !String(req.id).startsWith('req_')) {
-        await rideRequestService.acceptRequest(req.id, user?.uid, req.passengerId);
-      }
-      setPendingRequests(prev => prev.filter(r => r.id !== req.id));
-      setAcceptedRequests(prev => [req, ...prev]);
+      await rideRequestService.acceptRequest(req.id, user?.uid, req.passengerId);
+      const linkedRide = driverRides.find((r) => r.id === req.rideId);
       setHasActiveRide(true);
       setConfirmedRide({
-        id: 'ride_active_driver',
+        ...(linkedRide || {}),
+        id: req.rideId,
         driverName: user?.name || 'Captain',
-        from: 'Galgotias University',
-        to: 'Noida Sector 62',
-        time: '08:30 AM',
-        seats: `${acceptedRequests.length + 1} / 3 seats filled`,
+        from: linkedRide?.from || req.from || req.pickupPoint,
+        to: linkedRide?.to || req.destination,
+        time: linkedRide?.departureTime || req.time || '',
         passengers: [req, ...acceptedRequests]
       });
       setPendingAcceptReq(null);
     } catch (err) {
       setPendingAcceptReq(null);
       setActionError(err?.message || 'Unable to accept booking request.');
+    } finally {
+      setBusyRequestId('');
     }
   };
 
-  const handleReject = async (reqId) => {
+  const handleReject = async (req) => {
     if (!isApproved) {
       setActionError('Managing booking requests is disabled until authorized Captain verification is completed.');
       return;
     }
     setActionError('');
-    setPendingRequests(prev => prev.filter(r => r.id !== reqId));
+    setBusyRequestId(req.id);
+    try {
+      await rideRequestService.declineRequest(req.id, req.passengerId, user?.uid);
+    } catch (err) {
+      setActionError(err?.message || 'Unable to decline booking request.');
+    } finally {
+      setBusyRequestId('');
+    }
   };
 
-  const handleStartActiveRide = () => {
+  const handleStartActiveRide = async () => {
     if (!isApproved) {
       setActionError('Starting rides is disabled until authorized Captain verification is completed.');
       return;
     }
+    const targetRideId = acceptedRequests[0]?.rideId || driverRides[0]?.id;
+    if (targetRideId) {
+      await rideRequestService
+        .advanceRideLifecycle({
+          rideId: targetRideId,
+          nextStatus: REQUEST_STATUS.IN_PROGRESS,
+          driverId: user?.uid
+        })
+        .catch(() => {});
+    }
     setHasActiveRide(true);
-    goToScreen(15); // Screen 15: Active Ride (Screen 10 in Reference Poster)
+    goToScreen(15);
   };
 
   return (
@@ -310,7 +263,15 @@ export const Screen14_RequestReceived = () => {
           {/* 1. PENDING REQUESTS TAB */}
           {activeTab === 'pending' && (
             <>
-              {pendingRequests.map((req) => (
+              {pendingRequests.map((req) => {
+                const reqName = req.passengerName || req.name || 'Passenger';
+                const reqAvatar = req.passengerAvatar || req.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
+                const reqRoute = req.route || `${req.from || req.pickupPoint || 'Pickup'} -> ${req.destination || 'Destination'}`;
+                const reqFare = req.estimatedCost ?? req.fare ?? 0;
+                const reqSeats = req.seatsRequested ?? req.seats ?? 1;
+                const isBusy = busyRequestId === req.id;
+
+                return (
                 <div
                   key={req.id}
                   style={{
@@ -324,11 +285,11 @@ export const Screen14_RequestReceived = () => {
                     gap: 12
                   }}
                 >
-                  {/* Top Row: Passenger Avatar + Name + Rating */}
+                  {/* Top Row: Passenger Avatar + Name + Match */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                     <img
-                      src={req.avatar}
-                      alt={req.name}
+                      src={reqAvatar}
+                      alt={reqName}
                       style={{
                         width: 48,
                         height: 48,
@@ -341,19 +302,15 @@ export const Screen14_RequestReceived = () => {
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <h3 style={{ fontSize: '1.02rem', fontWeight: '800', color: '#0F172A', margin: 0 }}>
-                          {req.name}
+                          {reqName}
                         </h3>
                         <ShieldCheck size={16} color="#10B981" />
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                        <Star size={13} fill="#F59E0B" color="#F59E0B" />
-                        <span style={{ fontSize: '0.82rem', fontWeight: '800', color: '#B45309' }}>
-                          {req.rating}
-                        </span>
-                        <span style={{ fontSize: '0.74rem', color: '#64748B' }}>
-                          ({req.ridesCount} rides)
-                        </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, fontSize: '0.76rem', color: '#64748B', fontWeight: '700' }}>
+                        <span>{reqSeats} seat(s)</span>
+                        {reqFare > 0 && <span>• ₹{reqFare}</span>}
+                        {req.matchScore > 0 && <span style={{ color: '#059669' }}>• {req.matchScore}% match</span>}
                       </div>
                     </div>
                   </div>
@@ -371,19 +328,18 @@ export const Screen14_RequestReceived = () => {
                     }}
                   >
                     <div style={{ fontSize: '0.86rem', fontWeight: '800', color: '#1E293B' }}>
-                      {req.route}
+                      {reqRoute}
                     </div>
                     <div style={{ fontSize: '0.76rem', color: '#64748B', display: 'flex', alignItems: 'center', gap: 6 }}>
                       <Clock size={13} color="#2563EB" />
-                      <span>{req.date} • {req.time}</span>
+                      <span>{req.date || 'Today'} {req.time ? `• ${req.time}` : ''}</span>
                     </div>
                   </div>
 
-                  {/* Action Buttons: [Accept] and [Reject] (Exact match to reference poster Screen 9) */}
+                  {/* Action Buttons: [Accept] and [Reject] */}
                   <div style={{ display: 'flex', gap: 10 }}>
-                    {/* Accept Button (Solid Green #16A34A) */}
                     <button
-                      disabled={!isApproved}
+                      disabled={!isApproved || isBusy}
                       onClick={() => (isApproved ? setPendingAcceptReq(req) : setActionError('Accepting bookings is disabled until authorized Captain verification is completed.'))}
                       style={{
                         flex: 1,
@@ -399,18 +355,17 @@ export const Screen14_RequestReceived = () => {
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: 6,
-                        opacity: isApproved ? 1 : 0.65,
+                        opacity: isApproved && !isBusy ? 1 : 0.65,
                         boxShadow: isApproved ? '0 4px 12px rgba(22, 163, 74, 0.25)' : 'none'
                       }}
                     >
                       <Check size={16} strokeWidth={2.8} />
-                      <span>Accept</span>
+                      <span>{isBusy ? 'Processing...' : 'Accept'}</span>
                     </button>
 
-                    {/* Reject Button (Outline Red / Gray) */}
                     <button
-                      disabled={!isApproved}
-                      onClick={() => handleReject(req.id)}
+                      disabled={!isApproved || isBusy}
+                      onClick={() => handleReject(req)}
                       style={{
                         flex: 1,
                         height: 44,
@@ -432,7 +387,8 @@ export const Screen14_RequestReceived = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               {pendingRequests.length === 0 && (
                 <div style={{ textAlign: 'center', padding: '36px 20px', color: '#64748B' }}>
@@ -440,7 +396,7 @@ export const Screen14_RequestReceived = () => {
                     No pending ride requests
                   </p>
                   <p style={{ fontSize: '0.82rem', margin: 0 }}>
-                    All requests have been answered. Check the Accepted tab to start your trip.
+                    Incoming passenger requests for your published rides appear here in real time.
                   </p>
                 </div>
               )}
@@ -450,7 +406,12 @@ export const Screen14_RequestReceived = () => {
           {/* 2. ACCEPTED PASSENGERS TAB */}
           {activeTab === 'accepted' && (
             <>
-              {acceptedRequests.map((req) => (
+              {acceptedRequests.map((req) => {
+                const reqName = req.passengerName || req.name || 'Passenger';
+                const reqAvatar = req.passengerAvatar || req.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
+                const reqRoute = req.route || `${req.from || req.pickupPoint || 'Pickup'} -> ${req.destination || 'Destination'}`;
+
+                return (
                 <div
                   key={req.id}
                   style={{
@@ -466,8 +427,8 @@ export const Screen14_RequestReceived = () => {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                     <img
-                      src={req.avatar}
-                      alt={req.name}
+                      src={reqAvatar}
+                      alt={reqName}
                       style={{
                         width: 48,
                         height: 48,
@@ -480,39 +441,41 @@ export const Screen14_RequestReceived = () => {
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <span style={{ fontSize: '1rem', fontWeight: '800', color: '#0F172A' }}>
-                          {req.name}
+                          {reqName}
                         </span>
                         <div style={{ background: '#DCFCE7', color: '#15803D', fontSize: '0.66rem', fontWeight: '800', padding: '2px 6px', borderRadius: 6 }}>
-                          Confirmed
+                          {req.status || 'Confirmed'}
                         </div>
                       </div>
 
                       <div style={{ fontSize: '0.76rem', color: '#64748B', marginTop: 2 }}>
-                        {req.route} • {req.time}
+                        {reqRoute} {req.time ? `• ${req.time}` : ''}
                       </div>
                     </div>
                   </div>
 
                   {/* Direct Contact Tools: Call / Chat */}
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      onClick={() => alert(`Calling passenger ${req.name} at ${req.phone}`)}
-                      style={{
-                        width: 36,
-                        height: 36,
-                        borderRadius: 12,
-                        background: '#EFF6FF',
-                        border: '1px solid #BFDBFE',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: '#2563EB',
-                        cursor: 'pointer'
-                      }}
-                      aria-label="Call passenger"
-                    >
-                      <Phone size={16} />
-                    </button>
+                    {req.phone && (
+                      <button
+                        onClick={() => alert(`Calling passenger ${reqName} at ${req.phone}`)}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 12,
+                          background: '#EFF6FF',
+                          border: '1px solid #BFDBFE',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: '#2563EB',
+                          cursor: 'pointer'
+                        }}
+                        aria-label="Call passenger"
+                      >
+                        <Phone size={16} />
+                      </button>
+                    )}
 
                     <button
                       onClick={() => goToScreen(18)} // Screen 18: In-App Chat
@@ -534,9 +497,22 @@ export const Screen14_RequestReceived = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
+
+              {acceptedRequests.length === 0 && (
+                <div style={{ textAlign: 'center', padding: '32px 20px', color: '#64748B' }}>
+                  <p style={{ fontSize: '0.92rem', fontWeight: '800', color: '#0F172A', margin: '0 0 6px 0' }}>
+                    No confirmed passengers yet
+                  </p>
+                  <p style={{ fontSize: '0.80rem', margin: 0 }}>
+                    Accept pending booking requests to reserve seats and begin navigation.
+                  </p>
+                </div>
+              )}
 
               {/* Ready to Start Trip CTA */}
+              {acceptedRequests.length > 0 && (
               <div style={{ marginTop: 8 }}>
                 <button
                   className="rm-btn rm-btn-primary"
@@ -556,6 +532,7 @@ export const Screen14_RequestReceived = () => {
                   <ArrowRight size={18} />
                 </button>
               </div>
+              )}
             </>
           )}
         </div>
@@ -606,10 +583,10 @@ export const Screen14_RequestReceived = () => {
             </div>
 
             <h3 style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0F172A', marginBottom: 6 }}>
-              Accept {pendingAcceptReq.name}?
+              Accept {pendingAcceptReq.passengerName || pendingAcceptReq.name || 'Passenger'}?
             </h3>
             <p style={{ fontSize: '0.84rem', color: '#64748B', lineHeight: 1.45, marginBottom: 18 }}>
-              Confirm passenger seat along your route: <strong>{pendingAcceptReq.route}</strong> at <strong>{pendingAcceptReq.time}</strong>. Fare share: ₹{pendingAcceptReq.fare}.
+              Confirm {pendingAcceptReq.seatsRequested || 1} passenger seat(s) along your route: <strong>{pendingAcceptReq.route || `${pendingAcceptReq.from || pendingAcceptReq.pickupPoint} -> ${pendingAcceptReq.destination}`}</strong>. Fare share: ₹{pendingAcceptReq.estimatedCost ?? pendingAcceptReq.fare ?? 0}.
             </p>
 
             <div style={{ display: 'flex', gap: 10 }}>
@@ -622,10 +599,11 @@ export const Screen14_RequestReceived = () => {
               </button>
               <button
                 className="rm-btn rm-btn-primary"
+                disabled={Boolean(busyRequestId)}
                 onClick={() => handleConfirmAccept(pendingAcceptReq)}
                 style={{ flex: 1.4, height: 46, fontSize: '0.92rem', fontWeight: '800', background: '#16A34A' }}
               >
-                Confirm Accept
+                {busyRequestId ? 'Confirming...' : 'Confirm Accept'}
               </button>
             </div>
           </div>

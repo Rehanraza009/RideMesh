@@ -34,7 +34,8 @@ const getArgValue = (flag) => {
 
 const targetUidArg = getArgValue('--uid');
 const targetEmailArg = getArgValue('--email');
-const createSynthetic = args.includes('--synthetic') || (!targetUidArg && !targetEmailArg);
+const includePassenger = args.includes('--both') || args.includes('--passenger');
+const createSynthetic = args.includes('--synthetic') || includePassenger || (!targetUidArg && !targetEmailArg);
 
 async function ensureEmulatorReachable() {
   const res = await fetch(`http://${FIRESTORE_EMULATOR}/`).catch(() => null);
@@ -156,14 +157,57 @@ async function createSyntheticCaptainAccount() {
   return { uid, email: syntheticEmail, password: syntheticPass, vehicleId };
 }
 
+async function createSyntheticPassengerAccount() {
+  const syntheticEmail = `synthetic.passenger.${Date.now()}@ridemesh.emulator`;
+  const syntheticPass = 'SyntheticTest@123';
+  const app = initializeApp(
+    {
+      apiKey: 'demo-emulator-key',
+      authDomain: `${PROJECT_ID}.firebaseapp.com`,
+      projectId: PROJECT_ID
+    },
+    `syn_pax_${Date.now()}`
+  );
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, `http://${AUTH_EMULATOR}`, { disableWarnings: true });
+
+  let uid = '';
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, syntheticPass);
+    uid = cred.user.uid;
+  } finally {
+    await deleteApp(app).catch(() => {});
+  }
+
+  await patchFirestoreDocAdmin('users', uid, {
+    uid,
+    email: syntheticEmail,
+    fullName: 'Synthetic Emulator Passenger',
+    phoneNumber: '+91 90000 00002',
+    role: 'passenger',
+    activeMode: 'passenger',
+    emailVerified: true,
+    verified: false,
+    totalRides: 0,
+    updatedAt: new Date().toISOString()
+  });
+
+  return { uid, email: syntheticEmail, password: syntheticPass };
+}
+
 async function main() {
   await ensureEmulatorReachable();
 
   if (createSynthetic) {
-    const created = await createSyntheticCaptainAccount();
-    assert.ok(created.uid);
-    console.log('[Emulator Dev Tool] Synthetic Approved Captain ready:');
-    console.log(JSON.stringify(created, null, 2));
+    const captain = await createSyntheticCaptainAccount();
+    assert.ok(captain.uid);
+    let passenger = null;
+    if (includePassenger) {
+      passenger = await createSyntheticPassengerAccount();
+      assert.ok(passenger.uid);
+    }
+    console.log('[Emulator Dev Tool] Synthetic Emulator Accounts ready:');
+    console.log(JSON.stringify(passenger ? { captain, passenger } : captain, null, 2));
     return;
   }
 

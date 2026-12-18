@@ -53,13 +53,14 @@ if (isFirebaseConfigured) {
       storage = getStorage(app);
     }
 
-    // Optional local Firebase Emulator Suite wiring for development/testing
-    if (import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
+    // Optional local Firebase Emulator Suite wiring (strictly excluded from production builds)
+    if ((import.meta.env.DEV || import.meta.env.MODE === 'emulator') && import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
       try {
-        connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-        connectFirestoreEmulator(db, '127.0.0.1', 8080);
+        const emuHost = import.meta.env.VITE_FIREBASE_EMULATOR_HOST || '127.0.0.1';
+        connectAuthEmulator(auth, `http://${emuHost}:9099`, { disableWarnings: true });
+        connectFirestoreEmulator(db, emuHost, 8080);
         if (storage) {
-          connectStorageEmulator(storage, '127.0.0.1', 9199);
+          connectStorageEmulator(storage, emuHost, 9199);
         }
       } catch {
         // Ignore duplicate emulator hookups during Vite HMR

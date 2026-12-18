@@ -70,7 +70,9 @@ export const Screen8_HomePassenger = () => {
     saveNamedPlace,
     performRideSearch,
     matchedRides,
+    liveAvailableRides,
     isSearching,
+    searchError,
     selectedPickup,
     setSelectedPickup,
     pickupOptions,
@@ -166,17 +168,18 @@ export const Screen8_HomePassenger = () => {
     );
   }, [fromLocation, toLocation, searchParams?.fromCoords, searchParams?.toCoords]);
 
-  // Dynamic distance & time category estimates
+  // Dynamic distance & time category estimates using real Firestore ride counts
   const categoryEstimates = useMemo(() => {
     if (!routeMetrics.isValid) return [];
+    const pool = (matchedRides && matchedRides.length > 0) ? matchedRides : liveAvailableRides;
     return rideService.getVehicleCategoryEstimates(
       fromLocation,
       toLocation,
-      matchedRides,
+      pool,
       searchParams?.fromCoords,
       searchParams?.toCoords
     );
-  }, [routeMetrics.isValid, fromLocation, toLocation, matchedRides, searchParams?.fromCoords, searchParams?.toCoords]);
+  }, [routeMetrics.isValid, fromLocation, toLocation, matchedRides, liveAvailableRides, searchParams?.fromCoords, searchParams?.toCoords]);
 
   const selectedCategoryObj = useMemo(() => {
     return categoryEstimates.find(c => c.id === activeCategory) || categoryEstimates[0] || null;
@@ -356,28 +359,20 @@ export const Screen8_HomePassenger = () => {
     });
   }, [setSelectedPickup]);
 
-  // Explicit Confirm Booking (Double-click / duplicate booking guarded)
+  // Explicit Confirm Booking (Requires real selected Firestore ride; double-click guarded)
   const handleConfirmBooking = useCallback(async () => {
     if (confirmLockRef.current || isConfirmingBooking) return;
+    if (!chosenRide || !chosenRide.id || !chosenRide.driverId) {
+      setBookingError('No available Captain ride selected. Please choose a matched ride first.');
+      return;
+    }
+
     confirmLockRef.current = true;
     setIsConfirmingBooking(true);
     setBookingError('');
 
     try {
-      const targetRide = chosenRide || {
-        id: `ride_${activeCategory}`,
-        driverId: `drv_${activeCategory}`,
-        driverName: 'Assigned Captain',
-        vehicle: selectedCategoryObj?.name || 'Cab Go',
-        vehicleCategory: activeCategory,
-        cost: selectedCategoryObj?.estimatedFare || 0,
-        etaMins: selectedCategoryObj?.etaMins || 4,
-        from: fromLocation,
-        to: toLocation,
-        distanceKm: routeMetrics.distanceKm,
-        durationMin: selectedCategoryObj?.durationMins || routeMetrics.durationMin,
-        paymentMethod
-      };
+      const targetRide = chosenRide;
 
       const res = await confirmRideBooking({
         ...targetRide,
@@ -849,6 +844,8 @@ export const Screen8_HomePassenger = () => {
                 categoryName={selectedCategoryObj?.name || 'Ride'}
                 rides={categoryMatches}
                 isSearching={isSearching}
+                searchError={searchError}
+                onRetrySearch={handleFindBestRide}
                 selectedPickup={selectedPickup}
                 routeMetrics={routeMetrics}
                 onBackToVehicles={() => setHomeStep('vehicles')}

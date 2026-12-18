@@ -41,80 +41,9 @@ export const Screen10_RideResults = () => {
   const [filterMode, setFilterMode] = useState('best'); // 'best' | 'cheapest' | 'fastest' | 'closest'
   const [expandedExplanationId, setExpandedExplanationId] = useState(null);
 
-  // Fallback default rides if search hasn't been run yet
+  // Real matched Firestore rides only (never return fake starter drivers)
   const effectiveRides = useMemo(() => {
-    if (matchedRides && matchedRides.length > 0) {
-      return matchedRides;
-    }
-    // Deterministic starter candidates matching reference poster
-    return [
-      {
-        id: 'ride_1',
-        driverName: 'Rahul Sharma',
-        avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-        rating: 4.8,
-        reviewCount: 120,
-        cost: 60,
-        time: '08:30 AM',
-        etaMins: 15,
-        route: 'Galgotias -> Knowledge Park',
-        from: 'Galgotias University',
-        to: 'Knowledge Park',
-        pickup: 'Galgotias Gate 1',
-        seatsLeft: 2,
-        vehicle: 'Hyundai i20',
-        plate: 'UP16AB1234',
-        matchScore: 92,
-        detourKm: 0.4,
-        subScores: { routeMatchPercent: 96, timeMatchPercent: 94, pickupFeasibilityPercent: 92 },
-        explanation: '92% Match: High corridor alignment along the Expressway, 0.4 km detour.',
-        verified: true
-      },
-      {
-        id: 'ride_2',
-        driverName: 'Priya Mehta',
-        avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-        rating: 4.6,
-        reviewCount: 85,
-        cost: 70,
-        time: '08:00 AM',
-        etaMins: 18,
-        route: 'Via Pari Chowk',
-        from: 'Galgotias University',
-        to: 'Pari Chowk',
-        pickup: 'Pari Chowk Roundabout',
-        seatsLeft: 3,
-        vehicle: 'Tata Nexon EV',
-        plate: 'UP16BC5678',
-        matchScore: 87,
-        detourKm: 0.8,
-        subScores: { routeMatchPercent: 88, timeMatchPercent: 90, pickupFeasibilityPercent: 85 },
-        explanation: '87% Match: Close timing schedule with green electric vehicle.',
-        verified: true
-      },
-      {
-        id: 'ride_3',
-        driverName: 'Amit Verma',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-        rating: 4.9,
-        reviewCount: 210,
-        cost: 80,
-        time: '08:15 AM',
-        etaMins: 20,
-        route: 'Galgotias -> Noida Sec 62',
-        from: 'Galgotias University',
-        to: 'Noida Sector 62',
-        pickup: 'Alpha 1 Ramp',
-        seatsLeft: 1,
-        vehicle: 'Honda City',
-        plate: 'DL8CA9902',
-        matchScore: 81,
-        detourKm: 1.2,
-        subScores: { routeMatchPercent: 82, timeMatchPercent: 85, pickupFeasibilityPercent: 80 },
-        explanation: '81% Match: Direct destination corridor match with 1.2 km detour.',
-        verified: true
-      }
-    ];
+    return Array.isArray(matchedRides) ? matchedRides : [];
   }, [matchedRides]);
 
   // Sort candidates dynamically based on active filter policy
@@ -268,6 +197,37 @@ export const Screen10_RideResults = () => {
 
         {/* Matched Ride Cards List */}
         <div style={{ padding: '0 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {sortedRides.length === 0 && (
+            <div
+              style={{
+                background: '#FFFFFF',
+                borderRadius: 20,
+                padding: '28px 18px',
+                border: '1.5px solid #E2E8F0',
+                textAlign: 'center',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 8
+              }}
+            >
+              <Car size={32} color="#94A3B8" />
+              <div style={{ fontSize: '0.96rem', fontWeight: '800', color: '#0F172A' }}>
+                No matching rides available
+              </div>
+              <p style={{ fontSize: '0.80rem', color: '#64748B', margin: 0 }}>
+                No verified Captains have published a compatible ride for this route yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => goToScreen(8)}
+                className="rm-btn rm-btn-primary"
+                style={{ marginTop: 8, width: 'auto', padding: '8px 18px', fontSize: '0.82rem' }}
+              >
+                Adjust Search
+              </button>
+            </div>
+          )}
           {sortedRides.map((ride) => {
             const isExpanded = expandedExplanationId === ride.id;
             const sub = ride.subScores || {};

@@ -57,11 +57,13 @@ export const Screen15_ActiveRideTracking = () => {
   const { t } = useTranslation();
   const {
     selectedDriver,
+    user,
     goToScreen,
     activeMode,
     setHasActiveRide,
     confirmedRide,
     activeRide,
+    driverRequests = [],
     selectedPickup,
     cancelActiveBooking,
     completeActiveBooking,
@@ -157,39 +159,32 @@ export const Screen15_ActiveRideTracking = () => {
     };
   }, [isDriver, activeRide?.id, activeRide?.rideId, driver?.id]);
 
-  // Driver onboard passengers (from reference poster Screen 10)
-  const [passengersOnboard] = useState([
-    {
-      id: 'p1',
-      name: 'Aman Kumar',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-      phone: '+91 98765 43210'
-    },
-    {
-      id: 'p2',
-      name: 'Sneha Singh',
-      avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-      phone: '+91 98765 88214'
-    }
-  ]);
-
-  // Smooth realistic GPS telemetry (Driver navigation preview only — never fake Passenger driver telemetry)
-  useEffect(() => {
-    if (!isDriver) return;
-    const timer = setInterval(() => {
-      setEtaMins(prev => (prev > 1 ? prev - 1 : 1));
-      setDistanceKm(prev => (prev > 0.3 ? Number((prev - 0.2).toFixed(1)) : 0.2));
-      setCarProgress(prev => (prev < 90 ? prev + 5 : 90));
-    }, 14000);
-    return () => clearInterval(timer);
-  }, [isDriver]);
+  // Real onboard passengers synchronized from Firestore driverRequests (no hardcoded Aman/Sneha pool)
+  const activeDriverRideId = confirmedRide?.id || driver?.id || '';
+  const passengersOnboard = isDriver
+    ? driverRequests
+        .filter(
+          (r) =>
+            ['ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status) &&
+            (!activeDriverRideId || r.rideId === activeDriverRideId)
+        )
+        .map((r) => ({
+          id: r.id,
+          name: r.passengerName || 'Passenger',
+          avatar: r.passengerAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+          pickup: r.pickupPoint || r.from || 'Confirmed Pickup',
+          fare: r.estimatedCost || 0,
+          seats: r.seatsRequested || 1
+        }))
+    : [];
 
   const handleShareTrip = async () => {
+    const shareText = `Tracking live ride on RideMesh: ${driver.from || searchParams?.from || 'Pickup'} -> ${driver.to || searchParams?.to || 'Destination'}.`;
     if (navigator.share) {
       try {
         await navigator.share({
           title: 'RideMesh Live Ride',
-          text: `Tracking live ride on RideMesh. ETA: ${etaMins} mins.`,
+          text: shareText,
           url: window.location.href
         });
       } catch { }
@@ -202,10 +197,34 @@ export const Screen15_ActiveRideTracking = () => {
     setShowCancelModal(false);
     if (!isDriver && cancelActiveBooking) {
       await cancelActiveBooking('Cancelled by passenger');
+      goToScreen(8);
     } else {
+      if (activeDriverRideId && user?.uid) {
+        await rideRequestService
+          .advanceRideLifecycle({
+            rideId: activeDriverRideId,
+            nextStatus: REQUEST_STATUS.CANCELLED,
+            driverId: user.uid
+          })
+          .catch(() => {});
+      }
       setHasActiveRide(false);
+      goToScreen(22);
     }
-    goToScreen(8); // Return to Passenger Home
+  };
+
+  const handleAdvanceDriverStage = async (nextStatus, nextStageNum) => {
+    if (!isDriver || !activeDriverRideId || !user?.uid) return;
+    try {
+      await rideRequestService.advanceRideLifecycle({
+        rideId: activeDriverRideId,
+        nextStatus,
+        driverId: user.uid
+      });
+      setRideStage(nextStageNum);
+    } catch {
+      // Keep UI state intact if Firestore rejects
+    }
   };
 
   const handleConfirmEndRide = async () => {
@@ -213,18 +232,25 @@ export const Screen15_ActiveRideTracking = () => {
     if (!isDriver && completeActiveBooking) {
       completeActiveBooking();
     } else {
+      if (activeDriverRideId && user?.uid) {
+        await rideRequestService
+          .advanceRideLifecycle({
+            rideId: activeDriverRideId,
+            nextStatus: REQUEST_STATUS.COMPLETED,
+            driverId: user.uid
+          })
+          .catch(() => {});
+      }
       setHasActiveRide(false);
     }
-    try {
-      await rideService.updateRideStatus(driver.id || 'ride_1', RIDE_STATUS.COMPLETED);
-    } catch { }
     goToScreen(19); // Screen 19: Ride Completed -> Rating
   };
 
   const handleOpenNavigation = () => {
     setIsNavigating(true);
-    // In Android webview / native, this can launch Google Maps intent
-    const url = `https://www.google.com/maps/dir/?api=1&origin=Galgotias+University&destination=Noida+Sector+62`;
+    const navOrigin = encodeURIComponent(confirmedRide?.from || driver.from || 'Greater Noida');
+    const navDest = encodeURIComponent(confirmedRide?.to || driver.to || 'Noida Sector 62');
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${navOrigin}&destination=${navDest}`;
     window.open(url, '_blank');
   };
 
@@ -420,19 +446,23 @@ export const Screen15_ActiveRideTracking = () => {
           {/* Handle */}
           <div style={{ width: 36, height: 4, borderRadius: 2, background: '#CBD5E1', margin: '0 auto 12px auto' }} />
 
-          {/* Heading: "2 Passengers Onboard" (Exact match to reference poster Screen 10) */}
+          {/* Heading: Dynamic Onboard Passenger Count */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
             <h3 style={{ fontSize: '1.05rem', fontWeight: '900', color: '#0F172A', margin: 0 }}>
-              2 Passengers Onboard
+              {passengersOnboard.length} Passenger(s) Onboard
             </h3>
             <span style={{ fontSize: '0.76rem', color: '#16A34A', fontWeight: '800', background: '#DCFCE7', padding: '3px 8px', borderRadius: 8 }}>
-              Fare Split: ₹120
+              Fare Split: ₹{passengersOnboard.reduce((acc, p) => acc + Number(p.fare || 0), 0)}
             </span>
           </div>
 
-          {/* Passenger List: Aman Kumar & Sneha Singh */}
+          {/* Real Passenger List */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
-            {passengersOnboard.map((passenger) => (
+            {passengersOnboard.length === 0 ? (
+              <div style={{ background: '#F8FAFC', borderRadius: 14, padding: '12px 14px', border: '1px solid #E2E8F0', fontSize: '0.80rem', color: '#64748B', fontWeight: '700' }}>
+                No passengers accepted yet for this ride. Accept requests from Ride Requests to confirm seats.
+              </div>
+            ) : passengersOnboard.map((passenger) => (
               <div
                 key={passenger.id}
                 style={{
@@ -462,32 +492,13 @@ export const Screen15_ActiveRideTracking = () => {
                       {passenger.name}
                     </div>
                     <div style={{ fontSize: '0.72rem', color: '#64748B' }}>
-                      Pickup confirmed • Galgotias Ramp
+                      Pickup: {passenger.pickup} • {passenger.seats} seat(s)
                     </div>
                   </div>
                 </div>
 
-                {/* Call & Chat Icons */}
+                {/* Chat Tool */}
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    onClick={() => alert(`Calling passenger ${passenger.name} at ${passenger.phone}`)}
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 12,
-                      background: '#EFF6FF',
-                      border: '1px solid #BFDBFE',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#2563EB',
-                      cursor: 'pointer'
-                    }}
-                    aria-label="Call passenger"
-                  >
-                    <Phone size={16} />
-                  </button>
-
                   <button
                     onClick={() => goToScreen(18)} // In-App Chat
                     style={{
@@ -508,6 +519,33 @@ export const Screen15_ActiveRideTracking = () => {
                   </button>
                 </div>
               </div>
+            ))}
+          </div>
+
+          {/* Live Trip Stage Controls for Captain */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 10 }}>
+            {[
+              { label: 'Arriving', status: REQUEST_STATUS.ARRIVING, stage: 3 },
+              { label: 'At Pickup', status: REQUEST_STATUS.ARRIVED, stage: 4 },
+              { label: 'Start Ride', status: REQUEST_STATUS.IN_PROGRESS, stage: 5 }
+            ].map((stepBtn) => (
+              <button
+                key={stepBtn.status}
+                type="button"
+                onClick={() => handleAdvanceDriverStage(stepBtn.status, stepBtn.stage)}
+                style={{
+                  height: 36,
+                  borderRadius: 12,
+                  border: rideStage === stepBtn.stage ? '1.5px solid #235347' : '1px solid #CBD5E1',
+                  background: rideStage >= stepBtn.stage ? '#DAF1DE' : '#F8FAFC',
+                  color: rideStage >= stepBtn.stage ? '#0B2B26' : '#475569',
+                  fontSize: '0.76rem',
+                  fontWeight: '800',
+                  cursor: 'pointer'
+                }}
+              >
+                {stepBtn.label}
+              </button>
             ))}
           </div>
 

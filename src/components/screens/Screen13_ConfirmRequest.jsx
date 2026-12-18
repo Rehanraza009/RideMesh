@@ -13,7 +13,7 @@ import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { MapPin, Calendar, Clock, ShieldCheck, Car, AlertCircle, Sparkles, CheckCircle2, X, ArrowRight, UserCheck } from 'lucide-react';
-import { rideRequestService } from '../../services/rideRequestService';
+import { rideRequestService, REQUEST_STATUS } from '../../services/rideRequestService';
 
 export const Screen13_ConfirmRequest = () => {
   const { selectedDriver, selectedPickup, searchParams, user, goToScreen } = useRideMesh();
@@ -22,31 +22,60 @@ export const Screen13_ConfirmRequest = () => {
   const [isSent, setIsSent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [requestId, setRequestId] = useState(null);
+  const [liveStatus, setLiveStatus] = useState(REQUEST_STATUS.PENDING);
+  const [requestError, setRequestError] = useState('');
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
+  React.useEffect(() => {
+    if (!isSent || !requestId) return undefined;
+    const unsub = rideRequestService.subscribeRequest(requestId, (docData) => {
+      if (!docData) return;
+      if (docData.status) {
+        setLiveStatus(docData.status);
+      }
+      if (docData.status === REQUEST_STATUS.ACCEPTED) {
+        goToScreen(15);
+      }
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [isSent, requestId, goToScreen]);
+
   const handleSendRequest = async () => {
+    if (!driver?.id || !driver?.driverId) {
+      setRequestError('Please select a valid Captain ride before confirming.');
+      return;
+    }
     setLoading(true);
+    setRequestError('');
     try {
       const req = await rideRequestService.sendRequest({
-        rideId: driver.id || 'ride_1',
-        passengerId: user?.uid || 'passenger_default',
-        passengerName: user?.name || 'Mohd Rehan',
-        passengerAvatar: user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-        driverId: driver.driverId || 'driver_default',
-        driverName: driver.driverName || 'Rahul Sharma',
-        pickupPoint: selectedPickup.name || 'Pari Chowk Metro',
-        destination: searchParams.to || 'Noida Sector 62',
-        matchScore: driver.matchScore || 94,
-        routeMatch: driver.routeMatch || 96,
-        timeMatch: driver.timeMatch || 92,
-        detour: driver.detourKm || 0.4,
-        estimatedCost: driver.cost || 82
+        rideId: driver.id,
+        passengerId: user?.uid,
+        passengerName: user?.name || 'RideMesh Passenger',
+        passengerAvatar: user?.avatar || '',
+        driverId: driver.driverId,
+        driverName: driver.driverName || 'Assigned Captain',
+        pickupPoint: selectedPickup.name || driver.pickup || searchParams.from || '',
+        from: searchParams.from || driver.from || '',
+        destination: searchParams.to || driver.to || '',
+        matchScore: driver.matchScore || 0,
+        routeMatch: driver.routeMatch || 0,
+        timeMatch: driver.timeMatch || 0,
+        detour: driver.detourKm || 0,
+        estimatedCost: driver.cost || 0,
+        vehicle: driver.vehicle || '',
+        vehicleCategory: driver.vehicleCategory || 'cab',
+        plate: driver.plate || '',
+        seatsRequested: Number(searchParams.passengers || 1)
       });
 
       setRequestId(req.id);
+      setLiveStatus(REQUEST_STATUS.PENDING);
       setIsSent(true);
-    } catch {
-      setIsSent(true); // Graceful fallback
+    } catch (err) {
+      setRequestError(err?.message || 'Could not send booking request. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -54,7 +83,7 @@ export const Screen13_ConfirmRequest = () => {
 
   const handleCancelRequest = async () => {
     if (requestId) {
-      await rideRequestService.cancelRequest(requestId);
+      await rideRequestService.cancelRequest(requestId).catch(() => { });
     }
     setIsSent(false);
   };
@@ -98,56 +127,81 @@ export const Screen13_ConfirmRequest = () => {
               </div>
 
               <h2 style={{ fontSize: '1.4rem', fontWeight: '800', color: 'var(--rm-text-primary)', marginBottom: 4 }}>
-                Request Sent!
+                {liveStatus === REQUEST_STATUS.DECLINED
+                  ? 'Request Declined'
+                  : liveStatus === REQUEST_STATUS.ACCEPTED
+                    ? 'Booking Confirmed!'
+                    : 'Request Sent!'}
               </h2>
 
-              <div style={{ fontSize: '0.86rem', color: '#059669', fontWeight: '700', marginBottom: 6 }}>
-                Status: Waiting for driver confirmation...
+              <div style={{ fontSize: '0.86rem', color: liveStatus === REQUEST_STATUS.DECLINED ? '#DC2626' : '#059669', fontWeight: '700', marginBottom: 6 }}>
+                Status: {liveStatus === REQUEST_STATUS.DECLINED
+                  ? 'Captain could not accept this booking.'
+                  : liveStatus === REQUEST_STATUS.ACCEPTED
+                    ? 'Captain confirmed your seat!'
+                    : 'Waiting for Captain confirmation...'}
               </div>
 
               <p style={{ fontSize: '0.82rem', color: 'var(--rm-text-secondary)', marginBottom: 20, lineHeight: 1.45 }}>
-                We've notified <strong>{driver.driverName || 'Rahul Sharma'}</strong>. You'll receive instant notification as soon as your seat is confirmed.
+                We've notified <strong>{driver.driverName || 'your Captain'}</strong>. You'll receive a real-time update as soon as your seat is confirmed.
               </p>
 
               {/* Trip Snapshot */}
               <div style={{ background: 'var(--rm-surface)', borderRadius: 14, padding: '14px', border: '1px solid var(--rm-border)', marginBottom: 20, textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                   <span style={{ color: 'var(--rm-text-muted)' }}>Pickup:</span>
-                  <strong style={{ color: 'var(--rm-text-primary)' }}>{selectedPickup.name || 'Pari Chowk Metro'}</strong>
+                  <strong style={{ color: 'var(--rm-text-primary)' }}>{selectedPickup.name || driver.pickup || searchParams.from}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                   <span style={{ color: 'var(--rm-text-muted)' }}>Destination:</span>
-                  <strong style={{ color: 'var(--rm-text-primary)' }}>{searchParams.to || 'Noida Sector 62'}</strong>
+                  <strong style={{ color: 'var(--rm-text-primary)' }}>{searchParams.to || driver.to}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                   <span style={{ color: 'var(--rm-text-muted)' }}>Estimated Share:</span>
-                  <strong style={{ color: '#059669', fontSize: '0.95rem' }}>₹{driver.cost || 82}</strong>
+                  <strong style={{ color: '#059669', fontSize: '0.95rem' }}>₹{driver.cost || 0}</strong>
                 </div>
               </div>
 
-              {/* Action Simulation: Driver Accepts (Instant Flow to Live Tracking) */}
+              {/* Real-time status navigation (no fake simulation) */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <button
                   className="rm-btn rm-btn-primary"
-                  onClick={() => goToScreen(15)} // Screen 15: Live Active Ride Tracking
+                  onClick={() => goToScreen(15)}
                   style={{ height: 46, fontSize: '0.9rem', fontWeight: '800' }}
                 >
                   <UserCheck size={18} />
-                  <span>Simulate Driver Acceptance → Start Trip</span>
+                  <span>Open Live Booking Status</span>
                 </button>
 
                 <button
                   className="rm-btn rm-btn-secondary"
-                  onClick={() => goToScreen(14)} // Screen 14: Driver's incoming prompt
+                  onClick={handleCancelRequest}
                   style={{ height: 44, fontSize: '0.82rem' }}
                 >
-                  View Driver Request Prompt (Screen 14)
+                  Cancel Request
                 </button>
               </div>
             </div>
           ) : (
             /* Confirmation Bottom Sheet Card */
             <div className="rm-card" style={{ padding: '20px', border: '1px solid var(--rm-border)' }}>
+              {requestError && (
+                <div
+                  role="alert"
+                  style={{
+                    background: '#FEF2F2',
+                    border: '1px solid #FECACA',
+                    color: '#991B1B',
+                    borderRadius: 12,
+                    padding: '10px 12px',
+                    fontSize: '0.80rem',
+                    fontWeight: '700',
+                    marginBottom: 12
+                  }}
+                >
+                  {requestError}
+                </div>
+              )}
               {/* Header Route */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 14, borderBottom: '1px solid var(--rm-border-subtle)' }}>
                 <div>

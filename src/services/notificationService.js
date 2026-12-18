@@ -5,44 +5,16 @@ import {
   firestoreAddDoc,
   firestoreSetDoc,
   firestoreQueryDocs,
+  firestoreListenQuery,
   COLLECTIONS
 } from '../firebase/firestore';
 
-const DEFAULT_NOTIFICATIONS = [
-  {
-    id: 'notif_1',
-    title: 'Ride Request Accepted',
-    message: 'Rahul Sharma accepted your ride to Sector 62.',
-    type: 'ride',
-    read: false,
-    time: '5m ago',
-    createdAt: new Date(Date.now() - 5 * 60000).toISOString()
-  },
-  {
-    id: 'notif_2',
-    title: 'High AI Demand Tomorrow',
-    message: '7 commuters traveling along your daily route. Save up to ₹120.',
-    type: 'ai',
-    read: false,
-    time: '1h ago',
-    createdAt: new Date(Date.now() - 60 * 60000).toISOString()
-  },
-  {
-    id: 'notif_3',
-    title: 'Safety Check Reminder',
-    message: 'Remember to verify OTP & driver vehicle number before boarding.',
-    type: 'safety',
-    read: true,
-    time: 'Yesterday',
-    createdAt: new Date(Date.now() - 86400000).toISOString()
-  }
-];
-
 export const notificationService = {
-  // Create an in-app notification
+  // Create an in-app notification (server/admin in production; catches client rule restriction cleanly)
   async createNotification({ recipientId, title, message, type = 'ride', relatedId = null }) {
+    if (!recipientId) return null;
     const payload = {
-      recipientId: recipientId || 'user_default',
+      recipientId,
       title,
       message,
       type, // 'ride' | 'chat' | 'safety' | 'ai' | 'system'
@@ -51,40 +23,48 @@ export const notificationService = {
       time: 'Just now'
     };
 
-    return firestoreAddDoc(COLLECTIONS.NOTIFICATIONS, payload);
+    return firestoreAddDoc(COLLECTIONS.NOTIFICATIONS, payload).catch(() => null);
   },
 
   // Mark a notification as read
   async markAsRead(notificationId) {
-    return firestoreSetDoc(COLLECTIONS.NOTIFICATIONS, notificationId, { read: true });
+    if (!notificationId || String(notificationId).startsWith('derived_')) return null;
+    return firestoreSetDoc(COLLECTIONS.NOTIFICATIONS, notificationId, { read: true }).catch(() => null);
   },
 
   // Mark all notifications as read
   async markAllAsRead(recipientId) {
+    if (!recipientId) return;
     const notifs = await this.getNotifications(recipientId);
     for (const n of notifs) {
-      if (!n.read) {
+      if (!n.read && !String(n.id).startsWith('derived_')) {
         await this.markAsRead(n.id);
       }
     }
   },
 
-  // Get notifications for recipient
+  // Get notifications for recipient (returns empty array if none; no fake Rahul Sharma seed)
   async getNotifications(recipientId) {
+    if (!recipientId) return [];
     const list = await firestoreQueryDocs(COLLECTIONS.NOTIFICATIONS, [
-      { field: 'recipientId', op: '==', value: recipientId || 'user_default' }
-    ]);
-    return list && list.length > 0 ? list : DEFAULT_NOTIFICATIONS;
+      { field: 'recipientId', op: '==', value: recipientId }
+    ]).catch(() => []);
+    return Array.isArray(list) ? list : [];
   },
 
-  // Real-time listener for notification center
+  // Real-time Firestore listener for notification center
   subscribeNotifications(recipientId, callback) {
-    const fetch = async () => {
-      const list = await this.getNotifications(recipientId);
-      callback(list);
-    };
-    fetch();
-    const interval = setInterval(fetch, 3500);
-    return () => clearInterval(interval);
+    if (!recipientId) {
+      callback([]);
+      return () => {};
+    }
+    return firestoreListenQuery(
+      COLLECTIONS.NOTIFICATIONS,
+      [{ field: 'recipientId', op: '==', value: recipientId }],
+      (list) => callback(Array.isArray(list) ? list : []),
+      () => callback([]),
+      null,
+      30
+    );
   }
 };

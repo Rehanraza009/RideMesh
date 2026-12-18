@@ -15,6 +15,7 @@ import {
   orderBy,
   limit,
   onSnapshot,
+  runTransaction,
   serverTimestamp
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './config';
@@ -174,4 +175,66 @@ export const firestoreListenDoc = (colName, docId, callback) => {
   poll();
   const interval = setInterval(poll, 3000);
   return () => clearInterval(interval);
+};
+
+export const firestoreListenQuery = (
+  colName,
+  conditions = [],
+  callback,
+  onError = null,
+  sortField = null,
+  limitCount = 50
+) => {
+  if (isFirebaseConfigured && db) {
+    const colRef = collection(db, colName);
+    let q = query(colRef);
+    conditions.forEach((cond) => {
+      q = query(q, where(cond.field, cond.op, cond.value));
+    });
+    if (sortField) {
+      q = query(q, orderBy(sortField.field, sortField.dir || 'desc'));
+    }
+    if (limitCount) {
+      q = query(q, limit(limitCount));
+    }
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        callback(docs);
+      },
+      (err) => {
+        console.warn('[RideMesh Firestore Query Listener]:', err.message);
+        if (typeof onError === 'function') onError(err);
+      }
+    );
+  }
+
+  if (!import.meta.env.DEV) {
+    return () => {};
+  }
+
+  const poll = async () => {
+    try {
+      const list = await firestoreQueryDocs(colName, conditions, sortField, limitCount);
+      callback(list);
+    } catch (err) {
+      if (typeof onError === 'function') onError(err);
+    }
+  };
+  poll();
+  const interval = setInterval(poll, 3000);
+  return () => clearInterval(interval);
+};
+
+export const firestoreDocRef = (colName, docId) => {
+  if (!isFirebaseConfigured || !db) return null;
+  return doc(db, colName, docId);
+};
+
+export const firestoreRunTransaction = async (updateFn) => {
+  if (ensureLiveFirestoreOrDevFallback()) {
+    return runTransaction(db, updateFn);
+  }
+  throw new Error('Atomic Firestore transactions require a configured Cloud Firestore connection.');
 };
