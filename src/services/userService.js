@@ -11,6 +11,7 @@ import {
   firebaseUpdateAuthProfile,
   firebaseRequestEmailChange
 } from '../firebase/auth';
+import { CAPTAIN_VERIFICATION_STATES } from './captainRules';
 
 const calculateAgeFromDob = (dobStr) => {
   if (!dobStr) return null;
@@ -116,9 +117,23 @@ export const userService = {
     };
   },
 
-  // Switch role: PASSENGER, DRIVER, or BOTH
+  // Switch role: strictly allows 'passenger' or 'driver', never preserves verification across role switch
   async updateRole(uid, role) {
-    return firestoreSetDoc(COLLECTIONS.USERS, uid, { role });
+    const normalizedRole = role === 'driver' ? 'driver' : 'passenger';
+    const existing = await this.getProfile(uid).catch(() => null);
+    const roleChanged = Boolean(existing?.role && existing.role !== normalizedRole);
+    const patch = {
+      role: normalizedRole,
+      activeMode: normalizedRole
+    };
+    if (roleChanged) {
+      patch.verified = false;
+      patch.captainVerificationStatus =
+        normalizedRole === 'driver' ? CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE : null;
+    } else if (normalizedRole === 'driver' && !existing?.captainVerificationStatus) {
+      patch.captainVerificationStatus = CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE;
+    }
+    return firestoreSetDoc(COLLECTIONS.USERS, uid, patch);
   },
 
   // Update ride preferences

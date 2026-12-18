@@ -10,7 +10,7 @@ import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { RideMeshLogo } from '../common/RideMeshLogo';
 import { PrimaryButton, SecondaryButton, ToastBanner, BackButton } from '../common/RideMeshUI';
 import { Mail, Lock, Eye, EyeOff, CheckSquare, Square, ArrowRight, Globe } from 'lucide-react';
-import { authService } from '../../services/authService';
+import { authService, isDemoModeAvailable } from '../../services/authService';
 import { getCaptainAccountState } from '../../services/captainService';
 
 export const Screen5_Login = ({ initialView = 'login' }) => {
@@ -355,42 +355,44 @@ export const Screen5_Login = ({ initialView = 'login' }) => {
             <span>Continue with Google</span>
           </SecondaryButton>
 
-          {/* Compact Demo Quick-Access for Local Evaluation */}
-          <div
-            className="mt-3 p-2 rounded-3 border"
-            style={{ backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)' }}
-          >
-            <div className="d-flex justify-content-between align-items-center mb-2 px-1">
-              <span style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--rm-text-secondary)', letterSpacing: '0.04em' }}>
-                QUICK DEMO ACCOUNTS
-              </span>
-              <span style={{ fontSize: '0.68rem', color: 'var(--rm-text-muted)' }}>Testing only</span>
-            </div>
-            <div className="row g-2">
-              <div className="col-6">
-                <button
-                  type="button"
-                  onClick={() => handleDemoQuickLogin('passenger')}
-                  className="btn btn-sm w-100 text-start py-2 px-2 rounded-3 border"
-                  style={{ backgroundColor: 'var(--rm-surface)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
-                >
-                  <div style={{ fontSize: '0.76rem', fontWeight: 700 }}>Passenger Demo</div>
-                  <div style={{ fontSize: '0.66rem', color: 'var(--rm-text-muted)' }} className="text-truncate">passenger@ridemesh.demo</div>
-                </button>
+          {/* Compact Demo Quick-Access strictly in Dev Offline Mode */}
+          {isDemoModeAvailable && (
+            <div
+              className="mt-3 p-2 rounded-3 border"
+              style={{ backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)' }}
+            >
+              <div className="d-flex justify-content-between align-items-center mb-2 px-1">
+                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--rm-text-secondary)', letterSpacing: '0.04em' }}>
+                  QUICK DEMO ACCOUNTS
+                </span>
+                <span style={{ fontSize: '0.68rem', color: 'var(--rm-text-muted)' }}>Testing only</span>
               </div>
-              <div className="col-6">
-                <button
-                  type="button"
-                  onClick={() => handleDemoQuickLogin('driver')}
-                  className="btn btn-sm w-100 text-start py-2 px-2 rounded-3 border"
-                  style={{ backgroundColor: 'var(--rm-surface)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
-                >
-                  <div style={{ fontSize: '0.76rem', fontWeight: 700 }}>Captain Demo</div>
-                  <div style={{ fontSize: '0.66rem', color: 'var(--rm-text-muted)' }} className="text-truncate">driver@ridemesh.demo</div>
-                </button>
+              <div className="row g-2">
+                <div className="col-6">
+                  <button
+                    type="button"
+                    onClick={() => handleDemoQuickLogin('passenger')}
+                    className="btn btn-sm w-100 text-start py-2 px-2 rounded-3 border"
+                    style={{ backgroundColor: 'var(--rm-surface)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
+                  >
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700 }}>Passenger Demo</div>
+                    <div style={{ fontSize: '0.66rem', color: 'var(--rm-text-muted)' }} className="text-truncate">passenger@ridemesh.demo</div>
+                  </button>
+                </div>
+                <div className="col-6">
+                  <button
+                    type="button"
+                    onClick={() => handleDemoQuickLogin('driver')}
+                    className="btn btn-sm w-100 text-start py-2 px-2 rounded-3 border"
+                    style={{ backgroundColor: 'var(--rm-surface)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
+                  >
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700 }}>Captain Demo</div>
+                    <div style={{ fontSize: '0.66rem', color: 'var(--rm-text-muted)' }} className="text-truncate">driver@ridemesh.demo</div>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Create Account Footer */}

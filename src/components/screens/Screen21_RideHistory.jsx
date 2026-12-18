@@ -24,7 +24,7 @@ import {
 
 export const Screen21_RideHistory = () => {
   const { t } = useTranslation();
-  const { rideHistory, activeRide, goToScreen } = useRideMesh();
+  const { rideHistory, activeRide, goToScreen, activeMode } = useRideMesh();
   const [activeTab, setActiveTab] = useState(activeRide ? 'active' : 'upcoming'); // 'upcoming' | 'active' | 'completed' | 'cancelled'
 
   const upcomingRides = rideHistory?.upcoming || [];
@@ -47,7 +47,7 @@ export const Screen21_RideHistory = () => {
         <ScreenHeader
           title={t('home.services.myTrips')}
           showBack={true}
-          onBack={() => goToScreen(8)}
+          onBack={() => goToScreen(activeMode === 'driver' ? 22 : 8)}
         />
 
         {/* 4 Tabs: Upcoming | Active | Completed | Cancelled */}
@@ -245,7 +245,7 @@ export const Screen21_RideHistory = () => {
                     <button
                       onClick={() => {
                         if (navigator.share) {
-                          navigator.share({ title: 'RideMesh Trip', text: `${activeRide.from} → ${activeRide.to}` }).catch(() => {});
+                          navigator.share({ title: 'RideMesh Trip', text: `${activeRide.from} → ${activeRide.to}` }).catch(() => { });
                         } else {
                           alert('Trip details copied.');
                         }

@@ -1,37 +1,50 @@
 // ==============================================================================
 // FIREBASE AUTHENTICATION WRAPPER
+// Connects directly to Firebase Auth when configured; blocks mock fallbacks in production.
 // ==============================================================================
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signOut,
   sendPasswordResetEmail,
+  sendEmailVerification,
   updateProfile,
   verifyBeforeUpdateEmail,
   onAuthStateChanged,
   GoogleAuthProvider,
-  signInWithPopup
+  signInWithPopup,
+  reload
 } from 'firebase/auth';
 import { auth, isFirebaseConfigured } from './config';
 
-// Local storage key for offline session persistence
 const OFFLINE_AUTH_KEY = 'ridemesh_offline_auth_user';
 
+const assertLiveAuthReady = () => {
+  if (isFirebaseConfigured && auth) return true;
+  if (import.meta.env.DEV) return false;
+  throw new Error('Firebase Authentication is not configured for this build.');
+};
+
 export const firebaseSignUp = async (email, password, fullName) => {
-  if (isFirebaseConfigured && auth) {
+  if (assertLiveAuthReady()) {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     if (fullName) {
       await updateProfile(userCredential.user, { displayName: fullName });
     }
+    try {
+      await sendEmailVerification(userCredential.user);
+    } catch {
+      // Do not fail registration if verification email triggers rate limits
+    }
     return userCredential.user;
   }
 
-  // Graceful offline fallback
+  // Dev-only fallback when Firebase keys are deliberately unset
   const mockUser = {
     uid: 'user_' + Date.now(),
     email,
     displayName: fullName || 'RideMesh Commuter',
-    photoURL: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+    photoURL: '',
     emailVerified: false
   };
   localStorage.setItem(OFFLINE_AUTH_KEY, JSON.stringify(mockUser));
@@ -39,20 +52,21 @@ export const firebaseSignUp = async (email, password, fullName) => {
 };
 
 export const firebaseSignIn = async (email, password) => {
-  if (isFirebaseConfigured && auth) {
+  if (assertLiveAuthReady()) {
     const userCredential = await signInWithEmailAndPassword(auth, email, password);
     return userCredential.user;
   }
 
-  // Graceful offline fallback
   const existing = localStorage.getItem(OFFLINE_AUTH_KEY);
-  const user = existing ? JSON.parse(existing) : {
-    uid: 'user_default',
-    email,
-    displayName: 'Mohd Rehan',
-    photoURL: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-    emailVerified: true
-  };
+  const user = existing
+    ? JSON.parse(existing)
+    : {
+        uid: 'user_default',
+        email,
+        displayName: 'RideMesh Commuter',
+        photoURL: '',
+        emailVerified: true
+      };
   localStorage.setItem(OFFLINE_AUTH_KEY, JSON.stringify(user));
   return user;
 };
@@ -65,10 +79,26 @@ export const firebaseSignOut = async () => {
 };
 
 export const firebaseResetPassword = async (email) => {
-  if (isFirebaseConfigured && auth) {
+  if (assertLiveAuthReady()) {
     return sendPasswordResetEmail(auth, email);
   }
   return true;
+};
+
+export const firebaseSendVerificationEmail = async () => {
+  if (isFirebaseConfigured && auth?.currentUser) {
+    await sendEmailVerification(auth.currentUser);
+    return { success: true, email: auth.currentUser.email };
+  }
+  throw new Error('Sign in with a live Firebase account to verify your email.');
+};
+
+export const firebaseRefreshCurrentUser = async () => {
+  if (isFirebaseConfigured && auth?.currentUser) {
+    await reload(auth.currentUser);
+    return auth.currentUser;
+  }
+  return null;
 };
 
 export const firebaseUpdateAuthProfile = async ({ displayName, photoURL }) => {
@@ -82,18 +112,22 @@ export const firebaseUpdateAuthProfile = async ({ displayName, photoURL }) => {
     return { success: true };
   }
 
-  try {
-    const stored = localStorage.getItem(OFFLINE_AUTH_KEY);
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      if (typeof displayName === 'string') parsed.displayName = displayName;
-      if (typeof photoURL === 'string') parsed.photoURL = photoURL;
-      localStorage.setItem(OFFLINE_AUTH_KEY, JSON.stringify(parsed));
+  if (import.meta.env.DEV && !isFirebaseConfigured) {
+    try {
+      const stored = localStorage.getItem(OFFLINE_AUTH_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (typeof displayName === 'string') parsed.displayName = displayName;
+        if (typeof photoURL === 'string') parsed.photoURL = photoURL;
+        localStorage.setItem(OFFLINE_AUTH_KEY, JSON.stringify(parsed));
+      }
+    } catch {
+      // ignore storage errors
     }
-  } catch {
-    // ignore storage errors
+    return { success: true };
   }
-  return { success: true };
+
+  throw new Error('Authenticated Firebase session required to update profile.');
 };
 
 export const firebaseRequestEmailChange = async (newEmail) => {
@@ -128,7 +162,7 @@ export const firebaseRequestEmailChange = async (newEmail) => {
   return {
     success: false,
     requiresFirebaseAuth: true,
-    error: 'Email updates require live Firebase authentication verification and cannot be verified in offline/demo mode.'
+    error: 'Email updates require live Firebase authentication verification.'
   };
 };
 
@@ -137,12 +171,15 @@ export const firebaseSubscribeAuth = (callback) => {
     return onAuthStateChanged(auth, callback);
   }
 
-  // Offline subscriber
-  const stored = localStorage.getItem(OFFLINE_AUTH_KEY);
-  if (stored) {
-    try {
-      callback(JSON.parse(stored));
-    } catch {
+  if (import.meta.env.DEV) {
+    const stored = localStorage.getItem(OFFLINE_AUTH_KEY);
+    if (stored) {
+      try {
+        callback(JSON.parse(stored));
+      } catch {
+        callback(null);
+      }
+    } else {
       callback(null);
     }
   } else {
@@ -153,18 +190,17 @@ export const firebaseSubscribeAuth = (callback) => {
 };
 
 export const firebaseGoogleSignIn = async () => {
-  if (isFirebaseConfigured && auth) {
+  if (assertLiveAuthReady()) {
     const provider = new GoogleAuthProvider();
     const result = await signInWithPopup(auth, provider);
     return result.user;
   }
 
-  // Offline fallback
   const mockUser = {
-    uid: 'google_user_' + Date.now(),
-    email: 'google.user@ridemesh.ai',
+    uid: 'user_google_' + Date.now(),
+    email: 'rehan@ridemesh.dev',
     displayName: 'Mohd Rehan',
-    photoURL: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+    photoURL: '',
     emailVerified: true
   };
   localStorage.setItem(OFFLINE_AUTH_KEY, JSON.stringify(mockUser));

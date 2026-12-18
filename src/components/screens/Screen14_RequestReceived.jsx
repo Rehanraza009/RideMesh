@@ -26,11 +26,31 @@ import {
   MessageSquare
 } from 'lucide-react';
 
+import { rideRequestService } from '../../services/rideRequestService';
+import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
+
 export const Screen14_RequestReceived = () => {
   const { t } = useTranslation();
-  const { goToScreen, setHasActiveRide, setConfirmedRide } = useRideMesh();
+  const { goToScreen, user, setHasActiveRide, setConfirmedRide } = useRideMesh();
 
+  const [isApproved, setIsApproved] = useState(() => isCaptainApproved(user));
+  const [actionError, setActionError] = useState('');
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'accepted'
+
+  React.useEffect(() => {
+    let active = true;
+    if (!user?.uid) return undefined;
+    getCaptainAccountState(user.uid)
+      .then((state) => {
+        if (active && state?.accessState) {
+          setIsApproved(Boolean(state.accessState.isApproved));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
 
   const [pendingRequests, setPendingRequests] = useState([
     {
@@ -111,27 +131,50 @@ export const Screen14_RequestReceived = () => {
 
   const [pendingAcceptReq, setPendingAcceptReq] = useState(null);
 
-  const handleConfirmAccept = (req) => {
-    setPendingRequests(prev => prev.filter(r => r.id !== req.id));
-    setAcceptedRequests(prev => [req, ...prev]);
-    setHasActiveRide(true);
-    setConfirmedRide({
-      id: 'ride_active_driver',
-      driverName: 'Rahul Sharma',
-      from: 'Galgotias University',
-      to: 'Noida Sector 62',
-      time: '08:30 AM',
-      seats: `${acceptedRequests.length + 1} / 3 seats filled`,
-      passengers: [req, ...acceptedRequests]
-    });
-    setPendingAcceptReq(null);
+  const handleConfirmAccept = async (req) => {
+    if (!isApproved) {
+      setPendingAcceptReq(null);
+      setActionError('Accepting bookings is disabled until authorized Captain verification is completed.');
+      return;
+    }
+    setActionError('');
+    try {
+      if (req.id && !String(req.id).startsWith('req_')) {
+        await rideRequestService.acceptRequest(req.id, user?.uid, req.passengerId);
+      }
+      setPendingRequests(prev => prev.filter(r => r.id !== req.id));
+      setAcceptedRequests(prev => [req, ...prev]);
+      setHasActiveRide(true);
+      setConfirmedRide({
+        id: 'ride_active_driver',
+        driverName: user?.name || 'Captain',
+        from: 'Galgotias University',
+        to: 'Noida Sector 62',
+        time: '08:30 AM',
+        seats: `${acceptedRequests.length + 1} / 3 seats filled`,
+        passengers: [req, ...acceptedRequests]
+      });
+      setPendingAcceptReq(null);
+    } catch (err) {
+      setPendingAcceptReq(null);
+      setActionError(err?.message || 'Unable to accept booking request.');
+    }
   };
 
-  const handleReject = (reqId) => {
+  const handleReject = async (reqId) => {
+    if (!isApproved) {
+      setActionError('Managing booking requests is disabled until authorized Captain verification is completed.');
+      return;
+    }
+    setActionError('');
     setPendingRequests(prev => prev.filter(r => r.id !== reqId));
   };
 
   const handleStartActiveRide = () => {
+    if (!isApproved) {
+      setActionError('Starting rides is disabled until authorized Captain verification is completed.');
+      return;
+    }
     setHasActiveRide(true);
     goToScreen(15); // Screen 15: Active Ride (Screen 10 in Reference Poster)
   };
@@ -210,6 +253,60 @@ export const Screen14_RequestReceived = () => {
 
         {/* Tab Content */}
         <div style={{ padding: '0 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {!isApproved && (
+            <div
+              role="alert"
+              style={{
+                background: '#FEF4DE',
+                border: '1.5px solid #F6D58E',
+                color: '#92400E',
+                borderRadius: 14,
+                padding: '12px 14px',
+                fontSize: '0.80rem',
+                fontWeight: '700',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8
+              }}
+            >
+              <span>Verification Pending: Accepting bookings is disabled until authorized Captain verification is completed.</span>
+              <button
+                type="button"
+                onClick={() => goToScreen(37)}
+                style={{
+                  alignSelf: 'flex-start',
+                  background: '#235347',
+                  color: '#DAF1DE',
+                  border: 'none',
+                  borderRadius: 8,
+                  padding: '5px 10px',
+                  fontSize: '0.74rem',
+                  fontWeight: '800',
+                  cursor: 'pointer'
+                }}
+              >
+                View Verification Status
+              </button>
+            </div>
+          )}
+
+          {actionError && (
+            <div
+              role="alert"
+              style={{
+                background: '#FDECEC',
+                border: '1px solid #F5B7B5',
+                color: '#991B1B',
+                borderRadius: 14,
+                padding: '10px 12px',
+                fontSize: '0.78rem',
+                fontWeight: '700'
+              }}
+            >
+              {actionError}
+            </div>
+          )}
+
           {/* 1. PENDING REQUESTS TAB */}
           {activeTab === 'pending' && (
             <>
@@ -286,22 +383,24 @@ export const Screen14_RequestReceived = () => {
                   <div style={{ display: 'flex', gap: 10 }}>
                     {/* Accept Button (Solid Green #16A34A) */}
                     <button
-                      onClick={() => setPendingAcceptReq(req)}
+                      disabled={!isApproved}
+                      onClick={() => (isApproved ? setPendingAcceptReq(req) : setActionError('Accepting bookings is disabled until authorized Captain verification is completed.'))}
                       style={{
                         flex: 1,
                         height: 44,
                         borderRadius: 22,
-                        background: '#16A34A',
+                        background: isApproved ? '#16A34A' : '#CBD5E1',
                         color: '#FFFFFF',
                         border: 'none',
                         fontSize: '0.92rem',
                         fontWeight: '800',
-                        cursor: 'pointer',
+                        cursor: isApproved ? 'pointer' : 'not-allowed',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: 6,
-                        boxShadow: '0 4px 12px rgba(22, 163, 74, 0.25)'
+                        opacity: isApproved ? 1 : 0.65,
+                        boxShadow: isApproved ? '0 4px 12px rgba(22, 163, 74, 0.25)' : 'none'
                       }}
                     >
                       <Check size={16} strokeWidth={2.8} />
@@ -310,17 +409,18 @@ export const Screen14_RequestReceived = () => {
 
                     {/* Reject Button (Outline Red / Gray) */}
                     <button
+                      disabled={!isApproved}
                       onClick={() => handleReject(req.id)}
                       style={{
                         flex: 1,
                         height: 44,
                         borderRadius: 22,
                         background: '#FFFFFF',
-                        color: '#EF4444',
-                        border: '1.5px solid #FCA5A5',
+                        color: isApproved ? '#EF4444' : '#94A3B8',
+                        border: isApproved ? '1.5px solid #FCA5A5' : '1.5px solid #E2E8F0',
                         fontSize: '0.92rem',
                         fontWeight: '800',
-                        cursor: 'pointer',
+                        cursor: isApproved ? 'pointer' : 'not-allowed',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -440,16 +540,19 @@ export const Screen14_RequestReceived = () => {
               <div style={{ marginTop: 8 }}>
                 <button
                   className="rm-btn rm-btn-primary"
+                  disabled={!isApproved}
                   onClick={handleStartActiveRide}
                   style={{
                     height: 52,
                     borderRadius: 26,
                     fontSize: '1rem',
                     fontWeight: '800',
-                    boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)'
+                    opacity: isApproved ? 1 : 0.55,
+                    cursor: isApproved ? 'pointer' : 'not-allowed',
+                    boxShadow: isApproved ? '0 8px 24px rgba(37, 99, 235, 0.35)' : 'none'
                   }}
                 >
-                  <span>Start Navigation ({acceptedRequests.length} Onboard)</span>
+                  <span>{isApproved ? `Start Navigation (${acceptedRequests.length} Onboard)` : 'Verification Required'}</span>
                   <ArrowRight size={18} />
                 </button>
               </div>

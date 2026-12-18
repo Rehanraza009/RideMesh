@@ -4,6 +4,7 @@
 // ==============================================================================
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { authService, DEMO_ACCOUNTS } from '../services/authService';
+import { isFirebaseConfigured } from '../firebase/config';
 import { userService } from '../services/userService';
 import { rideService, RIDE_STATUS } from '../services/rideService';
 import { rideRequestService, REQUEST_STATUS } from '../services/rideRequestService';
@@ -97,7 +98,7 @@ export const RideMeshProvider = ({ children }) => {
     await i18n.changeLanguage(meta.code);
     setLanguageState(meta.code);
     if (user?.uid) {
-      userService.createOrUpdateProfile(user.uid, { preferredLanguage: meta.code }).catch(() => {});
+      userService.createOrUpdateProfile(user.uid, { preferredLanguage: meta.code }).catch(() => { });
     }
   }, [user?.uid]);
 
@@ -122,7 +123,7 @@ export const RideMeshProvider = ({ children }) => {
     setActiveModeState(targetMode);
     localStorage.setItem('ridemesh_active_mode', targetMode);
     if (user?.uid) {
-      userService.updateRole(user.uid, newRole).catch(() => {});
+      userService.updateRole(user.uid, newRole).catch(() => { });
     }
   }, [user?.uid]);
 
@@ -144,75 +145,102 @@ export const RideMeshProvider = ({ children }) => {
 
   // Check saved session or listen to Firebase
   useEffect(() => {
-    const savedSession = localStorage.getItem('ridemesh_user_session');
-    if (savedSession) {
-      try {
-        const parsed = JSON.parse(savedSession);
-        if (parsed?.user) {
-          const resolvedPhoto = parsed.profile?.photoURL !== undefined
-            ? parsed.profile.photoURL
-            : (parsed.user.photoURL || '');
-          setUser({
-            uid: parsed.user.uid,
-            name: parsed.profile?.fullName || parsed.user.displayName || 'Mohd Rehan',
-            fullName: parsed.profile?.fullName || parsed.user.displayName || 'Mohd Rehan',
-            email: parsed.user.email || 'rehan.demo@gmail.com',
-            phone: parsed.profile?.phoneNumber || '+91 98765 43210',
-            phoneNumber: parsed.profile?.phoneNumber || '+91 98765 43210',
-            phoneVerified: parsed.profile?.phoneVerified ?? false,
-            dateOfBirth: parsed.profile?.dateOfBirth || '',
-            gender: parsed.profile?.gender || '',
-            address: parsed.profile?.address || '',
-            pendingEmailVerification: parsed.profile?.pendingEmailVerification || '',
-            avatar: resolvedPhoto,
-            rating: parsed.profile?.rating || 4.9,
-            rides: parsed.profile?.totalRides || 28,
-            totalRides: parsed.profile?.totalRides || 28,
-            verified: true,
-            vehicle: parsed.profile?.vehicle || null,
-            isDemo: parsed.profile?.isDemo || false
-          });
-          if (parsed.profile?.role) {
-            setRoleState(parsed.profile.role);
+    if (!isFirebaseConfigured) {
+      const savedSession = localStorage.getItem('ridemesh_user_session');
+      if (savedSession) {
+        try {
+          const parsed = JSON.parse(savedSession);
+          if (parsed?.user) {
+            const resolvedPhoto = parsed.profile?.photoURL !== undefined
+              ? parsed.profile.photoURL
+              : (parsed.user.photoURL || '');
+            setUser({
+              uid: parsed.user.uid,
+              name: parsed.profile?.fullName || parsed.user.displayName || 'RideMesh User',
+              fullName: parsed.profile?.fullName || parsed.user.displayName || 'RideMesh User',
+              email: parsed.user.email || '',
+              phone: parsed.profile?.phoneNumber || '',
+              phoneNumber: parsed.profile?.phoneNumber || '',
+              phoneVerified: parsed.profile?.phoneVerified ?? false,
+              dateOfBirth: parsed.profile?.dateOfBirth || '',
+              gender: parsed.profile?.gender || '',
+              address: parsed.profile?.address || '',
+              pendingEmailVerification: parsed.profile?.pendingEmailVerification || '',
+              avatar: resolvedPhoto,
+              emailVerified: Boolean(parsed.user.emailVerified ?? parsed.profile?.emailVerified ?? false),
+              rating: parsed.profile?.rating ?? null,
+              rides: parsed.profile?.totalRides ?? 0,
+              totalRides: parsed.profile?.totalRides ?? 0,
+              verified: Boolean(parsed.profile?.verified),
+              captainVerificationStatus: parsed.profile?.captainVerificationStatus || null,
+              vehicle: parsed.profile?.vehicle || null,
+              isDemo: parsed.profile?.isDemo || false
+            });
+            if (parsed.profile?.role) {
+              setRoleState(parsed.profile.role);
+            }
+            if (parsed.profile?.activeMode) {
+              setActiveModeState(parsed.profile.activeMode);
+            }
           }
-          if (parsed.profile?.activeMode) {
-            setActiveModeState(parsed.profile.activeMode);
-          }
-        }
-      } catch {}
+        } catch { }
+      }
     }
 
     const unsub = authService.onAuthStateChange(async (authData) => {
       if (authData?.user) {
         const profile = authData.profile || {};
         const resolvedPhoto = profile.photoURL !== undefined ? profile.photoURL : (authData.user.photoURL || '');
+        const resolvedRole = profile.role === 'driver' ? 'driver' : 'passenger';
         setUser({
           uid: authData.user.uid,
-          name: profile.fullName || authData.user.displayName || 'Mohd Rehan',
-          fullName: profile.fullName || authData.user.displayName || 'Mohd Rehan',
-          email: authData.user.email || 'rehan@ridemesh.ai',
-          phone: profile.phoneNumber || '+91 98765 43210',
-          phoneNumber: profile.phoneNumber || '+91 98765 43210',
+          name: profile.fullName || authData.user.displayName || 'RideMesh User',
+          fullName: profile.fullName || authData.user.displayName || 'RideMesh User',
+          email: authData.user.email || profile.email || '',
+          phone: profile.phoneNumber || authData.user.phoneNumber || '',
+          phoneNumber: profile.phoneNumber || authData.user.phoneNumber || '',
           phoneVerified: profile.phoneVerified ?? false,
           dateOfBirth: profile.dateOfBirth || '',
           gender: profile.gender || '',
           address: profile.address || '',
           pendingEmailVerification: profile.pendingEmailVerification || '',
           avatar: resolvedPhoto,
-          rating: profile.rating || 4.8,
-          rides: profile.totalRides || 24,
-          totalRides: profile.totalRides || 24,
-          verified: profile.verified ?? true,
-          vehicle: profile.vehicle || null
+          emailVerified: Boolean(authData.user.emailVerified ?? profile.emailVerified ?? false),
+          rating: profile.rating ?? null,
+          rides: profile.totalRides ?? 0,
+          totalRides: profile.totalRides ?? 0,
+          verified: Boolean(profile.verified),
+          captainVerificationStatus: profile.captainVerificationStatus || null,
+          vehicle: profile.vehicle || null,
+          createdAt: profile.createdAt || authData.user.metadata?.creationTime || '',
+          updatedAt: profile.updatedAt || ''
         });
 
-        if (profile.role) {
-          setRoleState(profile.role);
-          localStorage.setItem('ridemesh_role', profile.role);
-          const targetMode = profile.role === 'driver' ? 'driver' : 'passenger';
-          setActiveModeState(targetMode);
-          localStorage.setItem('ridemesh_active_mode', targetMode);
+        setRoleState(resolvedRole);
+        localStorage.setItem('ridemesh_role', resolvedRole);
+        const targetMode = profile.activeMode === 'driver' || resolvedRole === 'driver' ? 'driver' : 'passenger';
+        setActiveModeState(targetMode);
+        localStorage.setItem('ridemesh_active_mode', targetMode);
+        try {
+          localStorage.setItem(
+            'ridemesh_user_session',
+            JSON.stringify({
+              user: {
+                uid: authData.user.uid,
+                email: authData.user.email,
+                displayName: authData.user.displayName,
+                photoURL: authData.user.photoURL,
+                emailVerified: Boolean(authData.user.emailVerified)
+              },
+              profile
+            })
+          );
+        } catch {
+          // ignore storage quota errors
         }
+      } else if (isFirebaseConfigured) {
+        setUser(null);
+        localStorage.removeItem('ridemesh_user_session');
       }
       setAuthInitialized(true);
     });
@@ -334,7 +362,7 @@ export const RideMeshProvider = ({ children }) => {
   const logout = useCallback(async () => {
     try {
       await authService.logout();
-    } catch {}
+    } catch { }
     localStorage.removeItem('ridemesh_user_session');
     localStorage.removeItem('ridemesh_role');
     localStorage.removeItem('ridemesh_active_mode');
@@ -812,17 +840,17 @@ export const RideMeshProvider = ({ children }) => {
         const updatedCompleted = exists
           ? (prev.completed || []).map((r) => (r.id === bookingId && ratingValue ? { ...r, rating: ratingValue } : r))
           : [
-              {
-                id: bookingId,
-                date: new Date().toLocaleDateString([], { day: 'numeric', month: 'short' }),
-                route: routeText,
-                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                cost: current.cost || current.driver?.cost || 0,
-                rating: ratingValue,
-                driver: current.driver?.driverName || current.driverName || current.driver?.driver || 'Captain'
-              },
-              ...(prev.completed || [])
-            ];
+            {
+              id: bookingId,
+              date: new Date().toLocaleDateString([], { day: 'numeric', month: 'short' }),
+              route: routeText,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              cost: current.cost || current.driver?.cost || 0,
+              rating: ratingValue,
+              driver: current.driver?.driverName || current.driverName || current.driver?.driver || 'Captain'
+            },
+            ...(prev.completed || [])
+          ];
         return {
           ...prev,
           upcoming: (prev.upcoming || []).filter((r) => r.id !== bookingId),

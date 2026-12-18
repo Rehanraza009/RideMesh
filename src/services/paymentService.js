@@ -3,7 +3,9 @@
 // Supports: UPI (GPay, PhonePe, Paytm), Cards (Visa, Mastercard), Wallets, Net Banking
 // Strict Security: Secret keys never in client frontend; uses client Key ID + Order ID architecture
 // ==============================================================================
-import { firestoreAddDoc, firestoreQueryDocs, COLLECTIONS } from '../firebase/firestore';
+import { firestoreAddDoc, firestoreGetDoc, COLLECTIONS } from '../firebase/firestore';
+import { isFirebaseConfigured } from '../firebase/config';
+import { isCaptainApproved } from './captainRules';
 
 export const PAYMENT_METHODS = {
   UPI: 'UPI',
@@ -173,6 +175,20 @@ export const paymentService = {
       // Attempt Firestore persistence if available
       firestoreAddDoc(COLLECTIONS.PAYMENTS, txn).catch(() => {});
     } catch {}
+  },
+
+  /**
+   * Ensures Captain payouts and settlement operations stay locked until authorized verification.
+   */
+  async assertCaptainSettlementAllowed(driverId) {
+    if (!driverId) {
+      throw new Error('Authenticated Captain ID is required for payment settlements.');
+    }
+    const driverProfile = await firestoreGetDoc(COLLECTIONS.USERS, driverId).catch(() => null);
+    if ((isFirebaseConfigured || driverProfile) && !isCaptainApproved(driverProfile)) {
+      throw new Error('Payment and settlement operations are disabled until Captain verification is completed.');
+    }
+    return driverProfile;
   },
 
   /**

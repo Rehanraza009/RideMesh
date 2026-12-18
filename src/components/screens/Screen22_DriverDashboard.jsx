@@ -13,7 +13,7 @@
 // Quick Actions: "Create Ride" & "View Requests"
 // Bottom Navigation: Home | Rides | Earnings | Profile
 // ==============================================================================
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
@@ -21,42 +21,115 @@ import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { GoogleMapView } from '../common/GoogleMapView';
 import { RideMeshLogo } from '../common/RideMeshLogo';
 import {
+  getCaptainAccountState,
+  getCaptainAccessState,
+  setCaptainOnlineStatus,
+  CAPTAIN_VERIFICATION_STATES
+} from '../../services/captainService';
+import {
   Bell,
-  Calendar,
   Wallet,
   User,
   PlusCircle,
-  Repeat,
   ChevronRight,
   Car,
-  TrendingUp,
-  Sparkles,
-  Users,
   Navigation,
-  CheckCircle2,
   Inbox,
   Sun,
-  Moon
+  Moon,
+  Lock,
+  Clock,
+  ShieldCheck,
+  Settings,
+  HelpCircle
 } from 'lucide-react';
 
 export const Screen22_DriverDashboard = () => {
   const { t } = useTranslation();
   const {
     user,
-    role,
     theme,
     toggleTheme,
-    toggleActiveMode,
     goToScreen,
     setIsNotificationOpen,
-    setIsLanguagePickerOpen,
     hasActiveRide,
-    confirmedRide
+    updateUserPersonalInfo
   } = useRideMesh();
 
-  const [isOnline, setIsOnline] = useState(true);
+  const [accountState, setAccountState] = useState(null);
+  const [isOnline, setIsOnline] = useState(false);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [lockNotice, setLockNotice] = useState('');
+  const [showHelpDialog, setShowHelpDialog] = useState(false);
 
-  const driverName = user?.name ? (user.name.split(' ')[1] || user.name.split(' ')[0]) : 'Rahul';
+  useEffect(() => {
+    let active = true;
+    if (!user?.uid) return undefined;
+    getCaptainAccountState(user.uid)
+      .then((state) => {
+        if (!active || !state) return;
+        setAccountState(state);
+        const approvedNow = state.accessState?.isApproved;
+        setIsOnline(Boolean(approvedNow && state.profile?.isOnline));
+        if (state.profile) {
+          updateUserPersonalInfo({
+            verified: Boolean(state.profile.verified),
+            captainVerificationStatus: state.profile.captainVerificationStatus || state.verificationStatus,
+            vehicle: state.profile.vehicle || undefined
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
+
+  const effectiveProfile = accountState?.profile || user;
+  const accessState = getCaptainAccessState(effectiveProfile, accountState?.verificationStatus);
+  const isApproved = accessState.isApproved;
+
+  const statusBadgeLabel =
+    accessState.verificationStatus === CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE
+      ? 'Registration Incomplete'
+      : accessState.verificationStatus === CAPTAIN_VERIFICATION_STATES.REJECTED
+        ? 'Verification Action Needed'
+        : accessState.verificationStatus === CAPTAIN_VERIFICATION_STATES.INFO_REQUIRED
+          ? 'Additional Info Required'
+          : 'Verification Pending';
+
+  const registeredVehicle = accountState?.vehicles?.[0];
+  const vehicleSummary = registeredVehicle
+    ? `${registeredVehicle.brand || ''} ${registeredVehicle.model || ''} (${registeredVehicle.registrationMasked || registeredVehicle.registrationNumber || 'Registered'})`.trim()
+    : (effectiveProfile?.vehicle || 'No vehicle registered yet');
+
+  const completedRidesCount = effectiveProfile?.isDemo ? 12 : Number(effectiveProfile?.totalRides || 0);
+  const earningsDisplay = effectiveProfile?.isDemo ? '₹1,250' : (isApproved ? `₹${Number(effectiveProfile?.totalEarnings || 0)}` : '₹0');
+
+  const handleToggleOnline = async () => {
+    if (!isApproved) {
+      setLockNotice('Go Online is disabled until authorized Captain verification is completed.');
+      return;
+    }
+    if (onlineBusy || !user?.uid) return;
+    setLockNotice('');
+    setOnlineBusy(true);
+    try {
+      const res = await setCaptainOnlineStatus(user.uid, !isOnline);
+      setIsOnline(Boolean(res.isOnline));
+    } catch (err) {
+      setLockNotice(err?.message || 'Unable to update online status.');
+      setIsOnline(false);
+    } finally {
+      setOnlineBusy(false);
+    }
+  };
+
+  const handleLockedAction = (featureLabel) => {
+    setLockNotice(`${featureLabel} is disabled until your Captain verification is approved.`);
+  };
+
+  const driverName = user?.name ? (user.name.split(' ')[1] || user.name.split(' ')[0]) : 'Captain';
   const displayAvatar = user?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150';
 
   return (
@@ -128,8 +201,22 @@ export const Screen22_DriverDashboard = () => {
             >
               {t('home.greeting', { name: driverName })}
             </h2>
-            <span style={{ fontSize: '0.72rem', color: isOnline ? 'var(--rm-success, #1B7A4E)' : 'var(--rm-text-muted, #527366)', fontWeight: '700' }}>
-              {isOnline ? `● ${t('captain.goOnline')}` : `○ ${t('captain.offline')}`}
+            <span
+              style={{
+                fontSize: '0.72rem',
+                color: !isApproved
+                  ? '#B45309'
+                  : isOnline
+                    ? 'var(--rm-success, #1B7A4E)'
+                    : 'var(--rm-text-muted, #527366)',
+                fontWeight: '700'
+              }}
+            >
+              {!isApproved
+                ? `● ${statusBadgeLabel}`
+                : isOnline
+                  ? `● ${t('captain.goOnline')}`
+                  : `○ ${t('captain.offline')}`}
             </span>
           </div>
         </div>
@@ -186,6 +273,93 @@ export const Screen22_DriverDashboard = () => {
 
       {/* Main Scrollable Content */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px 20px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {/* Verification Pending Banner for Unverified Captains */}
+        {!isApproved && (
+          <div
+            role="status"
+            style={{
+              background: '#FEF4DE',
+              border: '1.5px solid #F6D58E',
+              borderRadius: 18,
+              padding: '14px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Clock size={18} color="#92400E" />
+                <span style={{ fontSize: '0.90rem', fontWeight: '900', color: '#92400E' }}>
+                  {statusBadgeLabel}
+                </span>
+              </div>
+              <span
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: '800',
+                  background: '#FFFFFF',
+                  color: '#92400E',
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  border: '1px solid #F6D58E'
+                }}
+              >
+                Limited Access
+              </span>
+            </div>
+            <p style={{ margin: 0, fontSize: '0.76rem', color: '#78350F', lineHeight: 1.4 }}>
+              You can access your Profile, Vehicle Details, Settings, Help, and Verification Status. Go Online, ride publishing, booking acceptance, and settlements unlock after authorized approval.
+            </p>
+            <button
+              type="button"
+              onClick={() => goToScreen(37)}
+              style={{
+                alignSelf: 'flex-start',
+                background: '#235347',
+                color: '#DAF1DE',
+                border: 'none',
+                borderRadius: 10,
+                padding: '6px 12px',
+                fontSize: '0.76rem',
+                fontWeight: '800',
+                cursor: 'pointer'
+              }}
+            >
+              View Verification Status
+            </button>
+          </div>
+        )}
+
+        {lockNotice && (
+          <div
+            role="alert"
+            style={{
+              background: '#FDECEC',
+              border: '1px solid #F5B7B5',
+              color: '#991B1B',
+              borderRadius: 14,
+              padding: '10px 12px',
+              fontSize: '0.76rem',
+              fontWeight: '700',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8
+            }}
+          >
+            <span>{lockNotice}</span>
+            <button
+              type="button"
+              onClick={() => setLockNotice('')}
+              style={{ background: 'none', border: 'none', color: '#991B1B', fontWeight: '900', cursor: 'pointer' }}
+              aria-label="Dismiss"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         {/* Go Online Banner Card */}
         <div
           className="rm-card rm-interactive-card"
@@ -197,33 +371,42 @@ export const Screen22_DriverDashboard = () => {
             boxShadow: 'var(--rm-shadow-sm)',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between'
+            justifyContent: 'space-between',
+            opacity: isApproved ? 1 : 0.78
           }}
         >
           <div>
-            <div style={{ fontSize: '0.96rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)' }}>
-              {t('captain.goOnline')}
+            <div style={{ fontSize: '0.96rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span>{t('captain.goOnline')}</span>
+              {!isApproved && <Lock size={14} color="#92400E" />}
             </div>
             <div style={{ fontSize: '0.76rem', color: 'var(--rm-text-muted, #527366)', marginTop: 2 }}>
-              Receive carpool ride requests along your route
+              {isApproved
+                ? 'Receive carpool ride requests along your route'
+                : 'Disabled until authorized verification is completed'}
             </div>
           </div>
 
-          {/* Green Interactive Toggle Switch */}
-          <div
-            onClick={() => setIsOnline(!isOnline)}
+          {/* Interactive Toggle Switch (Disabled while unverified) */}
+          <button
+            type="button"
+            onClick={handleToggleOnline}
+            aria-disabled={!isApproved || onlineBusy}
+            aria-label={isApproved ? 'Toggle Online Status' : 'Go Online Locked Until Verified'}
             style={{
               width: 54,
               height: 30,
               borderRadius: 15,
-              background: isOnline ? '#10B981' : 'var(--rm-border, #CBD5E1)',
+              border: 'none',
+              background: isApproved && isOnline ? '#10B981' : 'var(--rm-border, #CBD5E1)',
               padding: 3,
-              cursor: 'pointer',
+              cursor: isApproved ? 'pointer' : 'not-allowed',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: isOnline ? 'flex-end' : 'flex-start',
+              justifyContent: isApproved && isOnline ? 'flex-end' : 'flex-start',
               transition: 'all 0.2s ease',
-              flexShrink: 0
+              flexShrink: 0,
+              opacity: isApproved ? 1 : 0.6
             }}
           >
             <div
@@ -235,12 +418,11 @@ export const Screen22_DriverDashboard = () => {
                 boxShadow: '0 2px 6px rgba(0,0,0,0.2)'
               }}
             />
-          </div>
+          </button>
         </div>
 
         {/* Stats Row */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          {/* Card 1: 12 Rides Completed */}
           <div
             className="rm-card rm-interactive-card"
             style={{
@@ -253,14 +435,13 @@ export const Screen22_DriverDashboard = () => {
             }}
           >
             <div style={{ fontSize: '1.9rem', fontWeight: '900', color: 'var(--rm-text-primary, #051F20)', lineHeight: 1 }}>
-              12
+              {completedRidesCount}
             </div>
             <div style={{ fontSize: '0.78rem', fontWeight: '700', color: 'var(--rm-text-muted, #527366)', marginTop: 6 }}>
               Rides Completed
             </div>
           </div>
 
-          {/* Card 2: ₹1,250 Total Earnings */}
           <div
             className="rm-card rm-interactive-card"
             style={{
@@ -272,58 +453,65 @@ export const Screen22_DriverDashboard = () => {
               textAlign: 'center'
             }}
           >
-            <div style={{ fontSize: '1.9rem', fontWeight: '900', color: 'var(--rm-success, #16A34A)', lineHeight: 1 }}>
-              ₹1,250
+            <div style={{ fontSize: '1.9rem', fontWeight: '900', color: isApproved ? 'var(--rm-success, #16A34A)' : 'var(--rm-text-muted, #527366)', lineHeight: 1 }}>
+              {earningsDisplay}
             </div>
             <div style={{ fontSize: '0.78rem', fontWeight: '700', color: 'var(--rm-text-muted, #527366)', marginTop: 6 }}>
-              Total Earnings
+              {isApproved ? 'Total Earnings' : 'Settlements Locked'}
             </div>
           </div>
         </div>
 
-        {/* Quick Actions Strip: Create Ride & View Requests */}
+        {/* Quick Actions Strip: Create Ride & View Requests (Disabled until approved) */}
         <div style={{ display: 'flex', gap: 10 }}>
           <button
+            type="button"
             className="rm-btn rm-btn-primary"
-            onClick={() => goToScreen(23)} // Screen 23: Create Ride (Screen 8 in poster)
+            disabled={!isApproved}
+            onClick={() => (isApproved ? goToScreen(23) : handleLockedAction('Ride publishing'))}
             style={{
               flex: 1,
               height: 48,
               borderRadius: 24,
               fontSize: '0.94rem',
               fontWeight: '800',
-              gap: 6
+              gap: 6,
+              opacity: isApproved ? 1 : 0.55,
+              cursor: isApproved ? 'pointer' : 'not-allowed'
             }}
           >
-            <PlusCircle size={18} />
+            {isApproved ? <PlusCircle size={18} /> : <Lock size={16} />}
             <span>{t('captain.createRide')}</span>
           </button>
 
           <button
-            onClick={() => goToScreen(14)} // Screen 14: Ride Requests (Screen 9 in poster)
+            type="button"
+            disabled={!isApproved}
+            onClick={() => (isApproved ? goToScreen(14) : handleLockedAction('Accepting bookings'))}
             style={{
               flex: 1,
               height: 48,
               borderRadius: 24,
-              background: '#EFF6FF',
-              border: '1.5px solid #BFDBFE',
-              color: '#2563EB',
+              background: isApproved ? '#EFF6FF' : 'var(--rm-surface-tint, #EDF8EF)',
+              border: isApproved ? '1.5px solid #BFDBFE' : '1.5px solid var(--rm-border, #C8E2CF)',
+              color: isApproved ? '#2563EB' : 'var(--rm-text-muted, #527366)',
               fontSize: '0.94rem',
               fontWeight: '800',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
-              cursor: 'pointer'
+              cursor: isApproved ? 'pointer' : 'not-allowed',
+              opacity: isApproved ? 1 : 0.6
             }}
           >
-            <Inbox size={18} />
-            <span>{t('captain.requests')} (3)</span>
+            {isApproved ? <Inbox size={18} /> : <Lock size={16} />}
+            <span>{t('captain.requests')}</span>
           </button>
         </div>
 
-        {/* Confirmed / Active Ride Banner (if driver has confirmed ride) */}
-        {hasActiveRide && (
+        {/* Confirmed / Active Ride Banner (only when verified Captain has an active ride) */}
+        {isApproved && hasActiveRide && (
           <div
             style={{
               background: 'linear-gradient(135deg, #1E3A8A 0%, #2563EB 100%)',
@@ -453,10 +641,10 @@ export const Screen22_DriverDashboard = () => {
             <ChevronRight size={18} color="var(--rm-text-muted, #94A3B8)" />
           </div>
 
-          {/* 2. Earnings */}
+          {/* 2. Verification Status */}
           <div
             className="rm-interactive-card"
-            onClick={() => goToScreen(25)} // Screen 25: Earnings Dashboard
+            onClick={() => goToScreen(37)}
             style={{
               background: 'var(--rm-surface-card, #FFFFFF)',
               borderRadius: 18,
@@ -475,22 +663,22 @@ export const Screen22_DriverDashboard = () => {
                   width: 40,
                   height: 40,
                   borderRadius: 14,
-                  background: 'var(--rm-warning-bg, #FEF3C7)',
-                  color: 'var(--rm-warning, #D97706)',
+                  background: isApproved ? '#DAF1DE' : '#FEF4DE',
+                  color: isApproved ? '#1B7A4E' : '#92400E',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}
               >
-                <Wallet size={20} />
+                <ShieldCheck size={20} />
               </div>
 
               <div>
                 <div style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)' }}>
-                  Earnings
+                  Verification Status
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-muted, #527366)' }}>
-                  View your earnings
+                  {isApproved ? 'Approved & active' : statusBadgeLabel}
                 </div>
               </div>
             </div>
@@ -498,10 +686,102 @@ export const Screen22_DriverDashboard = () => {
             <ChevronRight size={18} color="var(--rm-text-muted, #94A3B8)" />
           </div>
 
-          {/* 3. Profile */}
+          {/* 3. Vehicle Details */}
           <div
             className="rm-interactive-card"
-            onClick={() => goToScreen(26)} // Screen 26: Driver Profile
+            onClick={() => goToScreen(registeredVehicle ? 26 : 35)}
+            style={{
+              background: 'var(--rm-surface-card, #FFFFFF)',
+              borderRadius: 18,
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              boxShadow: 'var(--rm-shadow-sm)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: 'var(--rm-surface-tint, #EDF8EF)',
+                  color: 'var(--rm-primary, #235347)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0
+                }}
+              >
+                <Car size={20} />
+              </div>
+
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)' }}>
+                  Vehicle Details
+                </div>
+                <div className="text-truncate" style={{ fontSize: '0.74rem', color: 'var(--rm-text-muted, #527366)' }}>
+                  {vehicleSummary}
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight size={18} color="var(--rm-text-muted, #94A3B8)" />
+          </div>
+
+          {/* 4. Earnings & Payouts */}
+          <div
+            className="rm-interactive-card"
+            onClick={() => (isApproved ? goToScreen(25) : handleLockedAction('Payment & settlement operations'))}
+            style={{
+              background: 'var(--rm-surface-card, #FFFFFF)',
+              borderRadius: 18,
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: isApproved ? 'pointer' : 'not-allowed',
+              opacity: isApproved ? 1 : 0.72,
+              boxShadow: 'var(--rm-shadow-sm)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: 'var(--rm-warning-bg, #FEF3C7)',
+                  color: 'var(--rm-warning, #D97706)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                {isApproved ? <Wallet size={20} /> : <Lock size={18} />}
+              </div>
+
+              <div>
+                <div style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)' }}>
+                  Earnings &amp; Payments
+                </div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-muted, #527366)' }}>
+                  {isApproved ? 'View your earnings' : 'Unlocks after Captain approval'}
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight size={18} color="var(--rm-text-muted, #94A3B8)" />
+          </div>
+
+          {/* 5. Profile */}
+          <div
+            className="rm-interactive-card"
+            onClick={() => goToScreen(26)}
             style={{
               background: 'var(--rm-surface-card, #FFFFFF)',
               borderRadius: 18,
@@ -542,8 +822,154 @@ export const Screen22_DriverDashboard = () => {
 
             <ChevronRight size={18} color="var(--rm-text-muted, #94A3B8)" />
           </div>
+
+          {/* 6. Settings */}
+          <div
+            className="rm-interactive-card"
+            onClick={() => goToScreen(27)}
+            style={{
+              background: 'var(--rm-surface-card, #FFFFFF)',
+              borderRadius: 18,
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              boxShadow: 'var(--rm-shadow-sm)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: 'var(--rm-surface-tint, #EDF8EF)',
+                  color: 'var(--rm-primary, #235347)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Settings size={20} />
+              </div>
+
+              <div>
+                <div style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)' }}>
+                  Settings
+                </div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-muted, #527366)' }}>
+                  Theme, language &amp; preferences
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight size={18} color="var(--rm-text-muted, #94A3B8)" />
+          </div>
+
+          {/* 7. Help */}
+          <div
+            className="rm-interactive-card"
+            onClick={() => setShowHelpDialog(true)}
+            style={{
+              background: 'var(--rm-surface-card, #FFFFFF)',
+              borderRadius: 18,
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              boxShadow: 'var(--rm-shadow-sm)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: 'var(--rm-surface-tint, #EDF8EF)',
+                  color: 'var(--rm-primary, #235347)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <HelpCircle size={20} />
+              </div>
+
+              <div>
+                <div style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)' }}>
+                  Help &amp; Support
+                </div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-muted, #527366)' }}>
+                  Onboarding guide &amp; support details
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight size={18} color="var(--rm-text-muted, #94A3B8)" />
+          </div>
         </div>
       </div>
+
+      {showHelpDialog && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'rgba(5, 31, 32, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+            zIndex: 80
+          }}
+          onClick={() => setShowHelpDialog(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              background: 'var(--rm-surface-card, #FFFFFF)',
+              color: 'var(--rm-text-primary, #051F20)',
+              borderRadius: 20,
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              padding: '20px'
+            }}
+          >
+            <h3 style={{ margin: '0 0 8px 0', fontSize: '1.05rem', fontWeight: 900 }}>
+              RideMesh Captain Support
+            </h3>
+            <p style={{ margin: '0 0 12px 0', fontSize: '0.82rem', color: 'var(--rm-text-secondary)', lineHeight: 1.45 }}>
+              While your verification is pending, you can review your Profile, Vehicle Details, Settings, and Verification Status. Once an authorized RideMesh administrator approves your profile, Go Online, ride publishing, booking requests, and payouts unlock automatically.
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHelpDialog(false);
+                  goToScreen(37);
+                }}
+                className="rm-btn rm-btn-primary"
+                style={{ flex: 1, height: 40, borderRadius: 12, fontSize: '0.82rem' }}
+              >
+                Verification Status
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHelpDialog(false)}
+                className="rm-btn rm-btn-secondary"
+                style={{ height: 40, borderRadius: 12, padding: '0 14px', fontSize: '0.82rem' }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Driver 4-Tab Bottom Navigation */}
       <AndroidBottomNav />

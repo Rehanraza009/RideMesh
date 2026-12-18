@@ -16,13 +16,13 @@ import {
   loadCaptainDraft,
   saveCaptainDraft,
   CAPTAIN_VEHICLE_CATEGORIES,
+  getCaptainDocumentSpecs,
   uploadCaptainScopedFile,
   submitCaptainVerification
 } from '../../../services/captainService';
 import {
   pickImageFromGallery,
-  readImageFileAsDataUrl,
-  compressImageDataUrl,
+  validateAndPrepareDocumentImage,
   getFirebaseStorageStatus
 } from '../../../services/profilePhotoService';
 import {
@@ -33,7 +33,8 @@ import {
   Lock,
   ArrowRight,
   Loader2,
-  AlertTriangle
+  AlertTriangle,
+  HardDrive
 } from 'lucide-react';
 import '../../../styles/captain.css';
 
@@ -42,18 +43,7 @@ export const CaptainDocumentUploadScreen = () => {
   const draft = loadCaptainDraft(user?.uid);
   const categoryId = draft.vehicleCategory || draft.vehicleForm?.category || 'cab';
   const catMeta = CAPTAIN_VEHICLE_CATEGORIES.find((c) => c.id === categoryId) || CAPTAIN_VEHICLE_CATEGORIES[2];
-
-  const docSpecs = [
-    { key: 'drivingLicence', title: 'Driving Licence (DL)', subtitle: 'Clear front photo showing licence number & validity', required: true },
-    { key: 'rc', title: 'Vehicle Registration Certificate (RC)', subtitle: 'Official RC card or DigiLocker RC copy', required: true },
-    { key: 'insurance', title: 'Vehicle Insurance Certificate', subtitle: 'Active third-party or comprehensive motor policy', required: true },
-    {
-      key: 'permit',
-      title: 'Commercial / State Permit',
-      subtitle: catMeta.permitRequired ? `Required for ${catMeta.name} commercial operations` : 'Optional for private two-wheeler sharing',
-      required: catMeta.permitRequired
-    }
-  ];
+  const docSpecs = getCaptainDocumentSpecs(catMeta);
 
   const storageStatus = getFirebaseStorageStatus();
   const fileInputRef = useRef(null);
@@ -82,37 +72,50 @@ export const CaptainDocumentUploadScreen = () => {
     });
   };
 
-  const processSelectedImage = async (docKey, dataUrl) => {
+  const processValidatedDocument = async (docKey, { file = null, dataUrl = '' }) => {
     setErrorMsg('');
     try {
-      const compressed = await compressImageDataUrl(dataUrl, { maxDimension: 1200, quality: 0.82 });
+      const prepared = await validateAndPrepareDocumentImage({ file, dataUrl });
+      const nowIso = new Date().toISOString();
+
       updateDocEntry(docKey, {
-        previewUrl: compressed.dataUrl,
-        blob: compressed.blob,
-        sizeKb: compressed.sizeKb,
-        uploadStatus: 'selected',
+        previewUrl: prepared.dataUrl,
+        blob: prepared.blob,
+        sizeKb: prepared.sizeKb,
+        fileName: prepared.fileName,
+        mimeType: prepared.mimeType,
+        dimensions: `${prepared.originalWidth}x${prepared.originalHeight}`,
+        localSelectedAt: nowIso,
+        cloudUploaded: false,
+        uploadStatus: storageStatus.configured ? 'selected' : 'local_only',
         error: ''
       });
 
-      // Attempt authenticated upload immediately when Firebase Storage is configured
+      // Attempt authenticated upload ONLY when Firebase Storage is enabled
       if (storageStatus.configured && user?.uid) {
-        await performUpload(docKey, compressed.blob);
+        await performUpload(docKey, prepared.blob, {
+          fileName: prepared.fileName,
+          mimeType: prepared.mimeType,
+          sizeKb: prepared.sizeKb
+        });
       }
     } catch (err) {
-      updateDocEntry(docKey, { uploadStatus: 'error', error: err?.message || 'Failed to prepare document image.' });
+      const message = err?.message || 'Selected document failed readability or format checks.';
+      updateDocEntry(docKey, { uploadStatus: 'error', cloudUploaded: false, error: message });
+      setErrorMsg(message);
     }
   };
 
-  const performUpload = async (docKey, blobOverride = null) => {
+  const performUpload = async (docKey, blobOverride = null, metaOverride = {}) => {
     const blob = blobOverride || docsState[docKey]?.blob;
     if (!blob) {
-      setErrorMsg('Please select an image first.');
+      setErrorMsg('Please select a valid document image first.');
       return;
     }
 
     setUploadingKey(docKey);
     setUploadProgress((p) => ({ ...p, [docKey]: 5 }));
-    updateDocEntry(docKey, { uploadStatus: 'uploading', error: '' });
+    updateDocEntry(docKey, { uploadStatus: 'uploading', cloudUploaded: false, error: '' });
 
     const res = await uploadCaptainScopedFile({
       uid: user?.uid,
@@ -124,15 +127,23 @@ export const CaptainDocumentUploadScreen = () => {
 
     setUploadingKey('');
     if (!res?.success) {
-      updateDocEntry(docKey, { uploadStatus: 'error', error: res?.error || 'Upload failed.' });
+      updateDocEntry(docKey, {
+        uploadStatus: res?.code === 'STORAGE_NOT_CONFIGURED' ? 'local_only' : 'error',
+        cloudUploaded: false,
+        error: res?.error || 'Upload failed.'
+      });
       setErrorMsg(res?.error || 'Document upload failed.');
       return;
     }
 
     updateDocEntry(docKey, {
       uploadStatus: 'uploaded',
+      cloudUploaded: true,
       storagePath: res.storagePath,
       uploadedAt: new Date().toISOString(),
+      fileName: metaOverride.fileName || docsState[docKey]?.fileName || '',
+      mimeType: metaOverride.mimeType || docsState[docKey]?.mimeType || 'image/jpeg',
+      sizeKb: metaOverride.sizeKb || docsState[docKey]?.sizeKb || 0,
       error: ''
     });
   };
@@ -147,7 +158,7 @@ export const CaptainDocumentUploadScreen = () => {
       return;
     }
     if (res?.dataUrl) {
-      await processSelectedImage(docKey, res.dataUrl);
+      await processValidatedDocument(docKey, { dataUrl: res.dataUrl });
     }
   };
 
@@ -155,12 +166,7 @@ export const CaptainDocumentUploadScreen = () => {
     const file = e.target?.files?.[0];
     const docKey = activeDocKeyRef.current;
     if (!file || !docKey) return;
-    try {
-      const raw = await readImageFileAsDataUrl(file);
-      await processSelectedImage(docKey, raw);
-    } catch (err) {
-      setErrorMsg(err?.message || 'Unable to read selected document.');
-    }
+    await processValidatedDocument(docKey, { file });
   };
 
   const handleSubmitVerification = async () => {
@@ -168,21 +174,29 @@ export const CaptainDocumentUploadScreen = () => {
     const missing = docSpecs.filter((d) => {
       if (!d.required) return false;
       const entry = docsState[d.key];
-      return !entry?.previewUrl && !entry?.storagePath;
+      const hasFile = Boolean(entry?.previewUrl || entry?.storagePath);
+      return !hasFile || entry?.uploadStatus === 'error';
     });
 
     if (missing.length > 0) {
-      setErrorMsg(`Please attach required documents: ${missing.map((m) => m.title).join(', ')}.`);
+      setErrorMsg(`Please attach valid readable images for: ${missing.map((m) => m.title).join(', ')}.`);
       return;
     }
 
-    // If Firebase Storage is configured, require actual cloud uploads to finish before submitting
+    // When Firebase Storage is configured, require actual cloud uploads to complete
     if (storageStatus.configured) {
-      const notUploaded = docSpecs.filter((d) => d.required && docsState[d.key]?.uploadStatus !== 'uploaded');
+      const notUploaded = docSpecs.filter(
+        (d) => d.required && !(docsState[d.key]?.uploadStatus === 'uploaded' && docsState[d.key]?.cloudUploaded)
+      );
       if (notUploaded.length > 0) {
         setErrorMsg('Please wait for or retry failed Firebase Storage uploads before submitting.');
         return;
       }
+    }
+
+    if (!user?.uid) {
+      setErrorMsg('Please sign in again before continuing Captain verification.');
+      return;
     }
 
     setSubmitting(true);
@@ -191,25 +205,33 @@ export const CaptainDocumentUploadScreen = () => {
       docSpecs.forEach((d) => {
         const entry = docsState[d.key];
         if (entry?.previewUrl || entry?.storagePath) {
+          const isCloudUploaded = Boolean(
+            storageStatus.configured && entry.cloudUploaded && entry.uploadStatus === 'uploaded' && entry.storagePath
+          );
           cleanMeta[d.key] = {
             title: d.title,
-            storagePath: entry.storagePath || '',
-            localDraftOnly: !storageStatus.configured,
-            uploadedAt: entry.uploadedAt || new Date().toISOString()
+            storagePath: isCloudUploaded ? entry.storagePath : '',
+            cloudUploaded: isCloudUploaded,
+            localSelectedOnly: !isCloudUploaded,
+            fileName: entry.fileName || '',
+            mimeType: entry.mimeType || '',
+            sizeKb: entry.sizeKb || 0,
+            localSelectedAt: entry.localSelectedAt || new Date().toISOString(),
+            ...(isCloudUploaded && entry.uploadedAt ? { uploadedAt: entry.uploadedAt } : {})
           };
         }
       });
 
-      await submitCaptainVerification(user?.uid || 'pending', {
+      await submitCaptainVerification(user.uid, {
         documentsMeta: cleanMeta,
         verificationNotes: storageStatus.configured
           ? 'Encrypted documents submitted under private /verification path; awaiting reviewer approval.'
-          : 'Firebase Storage not configured in .env; documents staged locally only until live storage is connected.'
+          : 'Firebase Storage is disabled on Spark Free Plan; selected previews remain local only (not submitted or reviewed).'
       });
 
       goToScreen(37); // Screen 07: Verification Status
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to submit verification documents right now.');
+      setErrorMsg(err?.message || 'Unable to update verification status right now.');
     } finally {
       setSubmitting(false);
     }
@@ -238,14 +260,14 @@ export const CaptainDocumentUploadScreen = () => {
         >
           <Lock size={15} className="flex-shrink-0 mt-1" style={{ color: 'var(--rm-primary)' }} />
           <span>
-            Documents are stored privately under your authenticated account and are not shared publicly. Submitting files records your application for review — it does not auto-verify authenticity.
+            Supported files: <strong>JPG, PNG, or WebP images (5 KB – 10 MB, readable resolution)</strong>. Selecting an image validates file format only — it does not verify authenticity with RTO/Parivahan or grant verification approval.
           </span>
         </div>
 
         {!storageStatus.configured && (
           <CaptainAlertBanner
             type="warning"
-            message={`${storageStatus.message} Previews can be staged locally, but cloud upload requires live Firebase Storage credentials.`}
+            message={`${storageStatus.message} Selected images stay local only and will NOT be marked as uploaded, submitted, or reviewed.`}
           />
         )}
 
@@ -254,8 +276,11 @@ export const CaptainDocumentUploadScreen = () => {
         {docSpecs.map((spec) => {
           const entry = docsState[spec.key] || {};
           const isUploading = uploadingKey === spec.key || entry.uploadStatus === 'uploading';
-          const isUploaded = entry.uploadStatus === 'uploaded';
+          const isCloudUploaded = Boolean(
+            storageStatus.configured && entry.cloudUploaded && entry.uploadStatus === 'uploaded' && entry.storagePath
+          );
           const hasPreview = Boolean(entry.previewUrl);
+          const isLocalOnly = hasPreview && !isCloudUploaded;
 
           return (
             <div key={spec.key} className="rm-cap-card p-3">
@@ -270,12 +295,22 @@ export const CaptainDocumentUploadScreen = () => {
                       </span>
                     </div>
                     <div style={{ fontSize: '0.74rem', color: 'var(--rm-text-muted)' }}>{spec.subtitle}</div>
+                    {spec.instructions && (
+                      <div style={{ fontSize: '0.71rem', color: 'var(--rm-text-secondary)', marginTop: 4, lineHeight: 1.35 }}>
+                        {spec.instructions}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {isUploaded && (
-                  <span className="rm-cap-badge" style={{ backgroundColor: 'var(--rm-success-bg)', color: 'var(--rm-success)' }}>
+                {isCloudUploaded && (
+                  <span className="rm-cap-badge flex-shrink-0" style={{ backgroundColor: 'var(--rm-success-bg)', color: 'var(--rm-success)' }}>
                     <CheckCircle2 size={12} /> Uploaded
+                  </span>
+                )}
+                {isLocalOnly && (
+                  <span className="rm-cap-badge flex-shrink-0" style={{ backgroundColor: '#FEF4DE', color: '#92400E', border: '1px solid #F6D58E' }}>
+                    <HardDrive size={12} /> Local Only
                   </span>
                 )}
               </div>
@@ -287,6 +322,23 @@ export const CaptainDocumentUploadScreen = () => {
                     alt={`${spec.title} preview`}
                     style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block' }}
                   />
+                  {entry.dimensions && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        bottom: 6,
+                        right: 6,
+                        fontSize: '0.66rem',
+                        fontWeight: 700,
+                        padding: '2px 7px',
+                        borderRadius: 6,
+                        backgroundColor: 'rgba(5, 31, 32, 0.78)',
+                        color: '#DAF1DE'
+                      }}
+                    >
+                      {entry.dimensions} • {entry.sizeKb || 1} KB • {isCloudUploaded ? 'Cloud Uploaded' : 'Local Preview Only'}
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -330,7 +382,7 @@ export const CaptainDocumentUploadScreen = () => {
                 style={{ minHeight: 42, fontSize: '0.82rem' }}
               >
                 <Upload size={15} />
-                <span>{hasPreview ? 'Replace Document Image' : 'Upload from Gallery / Camera'}</span>
+                <span>{hasPreview ? 'Replace Document Image' : 'Select Document Image (JPG / PNG / WebP)'}</span>
               </button>
             </div>
           );
@@ -344,7 +396,13 @@ export const CaptainDocumentUploadScreen = () => {
             className="rm-cap-btn-primary"
           >
             {submitting && <Loader2 size={17} />}
-            <span>{submitting ? 'Submitting Application...' : 'Submit for Verification'}</span>
+            <span>
+              {submitting
+                ? 'Saving Status...'
+                : storageStatus.configured
+                  ? 'Submit Documents for Verification'
+                  : 'Save Local Previews & Continue'}
+            </span>
             {!submitting && <ArrowRight size={17} />}
           </button>
         </div>
@@ -353,7 +411,7 @@ export const CaptainDocumentUploadScreen = () => {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
         onChange={handleWebFileChange}
         style={{ display: 'none' }}
       />

@@ -2,7 +2,7 @@
 // FIREBASE STORAGE UTILITIES (IMAGE COMPRESSION & UPLOADS)
 // ==============================================================================
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
-import { storage, isFirebaseConfigured } from './config';
+import { storage, isFirebaseConfigured, isStorageEnabled } from './config';
 
 /**
  * Compresses an image file on the client before uploading to Firebase Storage.
@@ -60,7 +60,7 @@ export const compressImage = async (file, maxWidth = 1200, quality = 0.85) => {
  * @returns {Promise<string>} Download URL
  */
 export const uploadFile = async (path, file, onProgress = null) => {
-  if (isFirebaseConfigured && storage) {
+  if (isFirebaseConfigured && isStorageEnabled && storage) {
     const compressed = await compressImage(file);
     const storageRef = ref(storage, path);
     const uploadTask = uploadBytesResumable(storageRef, compressed);
@@ -84,19 +84,9 @@ export const uploadFile = async (path, file, onProgress = null) => {
     });
   }
 
-  // Graceful offline mock: simulate progress and return data URL
-  if (onProgress) {
-    onProgress(30);
-    await new Promise(r => setTimeout(r, 200));
-    onProgress(80);
-    await new Promise(r => setTimeout(r, 200));
-    onProgress(100);
-  }
-
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => resolve('https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150');
-    reader.readAsDataURL(file);
-  });
+  throw new Error(
+    isFirebaseConfigured
+      ? 'Firebase Storage is disabled on the Spark Free Plan.'
+      : 'Firebase Storage is not configured.'
+  );
 };

@@ -12,15 +12,19 @@ import { PageHeader, PrimaryButton, ToastBanner } from '../common/RideMeshUI';
 import { CheckCircle2, ArrowRight, User, Car, MailCheck, ShieldCheck } from 'lucide-react';
 import { auth, isFirebaseConfigured } from '../../firebase/config';
 import { sendEmailVerification } from 'firebase/auth';
+import { authService } from '../../services/authService';
+import { userService } from '../../services/userService';
 import { getCaptainAccountState } from '../../services/captainService';
 
 export const Screen7_ChooseRole = () => {
   const { t } = useTranslation();
-  const { goToScreen, role, setRole, setActiveMode, user } = useRideMesh();
+  const { goToScreen, role, setRole, setActiveMode, user, updateUserPersonalInfo } = useRideMesh();
   const [selected, setSelected] = useState(role === 'driver' ? 'driver' : 'passenger');
   const [verifyFeedback, setVerifyFeedback] = useState('');
   const [verifyError, setVerifyError] = useState('');
   const [isSendingVerify, setIsSendingVerify] = useState(false);
+  const [isCheckingVerify, setIsCheckingVerify] = useState(false);
+  const [isSavingRole, setIsSavingRole] = useState(false);
 
   const isEmailVerified = Boolean(user?.emailVerified || !isFirebaseConfigured);
 
@@ -59,19 +63,48 @@ export const Screen7_ChooseRole = () => {
     }
   };
 
-  const handleContinue = async () => {
-    const normalized = selected === 'driver' ? 'driver' : 'passenger';
-    setRole(normalized);
-    setActiveMode(normalized);
-    localStorage.setItem('ridemesh_role', normalized);
-    localStorage.setItem('ridemesh_active_mode', normalized);
-    localStorage.setItem('ridemesh_onboarded', 'true');
+  const handleRefreshVerification = async () => {
+    setIsCheckingVerify(true);
+    setVerifyError('');
+    setVerifyFeedback('');
+    try {
+      const res = await authService.refreshVerificationStatus();
+      if (res?.emailVerified) {
+        updateUserPersonalInfo({ emailVerified: true });
+        setVerifyFeedback('Email verified! You can continue cleanly.');
+      } else {
+        setVerifyError('Email is still unverified. Please click the link sent to your inbox first.');
+      }
+    } finally {
+      setIsCheckingVerify(false);
+    }
+  };
 
-    if (normalized === 'driver') {
-      const capState = await getCaptainAccountState(user?.uid);
-      goToScreen(capState?.nextStepScreen || 34);
-    } else {
-      goToScreen(8);
+  const handleContinue = async () => {
+    if (isSavingRole) return;
+    setIsSavingRole(true);
+    setVerifyError('');
+    try {
+      const normalized = selected === 'driver' ? 'driver' : 'passenger';
+      if (user?.uid) {
+        await userService.updateRole(user.uid, normalized);
+      }
+      setRole(normalized);
+      setActiveMode(normalized);
+      localStorage.setItem('ridemesh_role', normalized);
+      localStorage.setItem('ridemesh_active_mode', normalized);
+      localStorage.setItem('ridemesh_onboarded', 'true');
+
+      if (normalized === 'driver') {
+        const capState = await getCaptainAccountState(user?.uid);
+        goToScreen(capState?.nextStepScreen || 34);
+      } else {
+        goToScreen(8);
+      }
+    } catch (err) {
+      setVerifyError(err?.message || 'Unable to save selected role right now. Please check your connection.');
+    } finally {
+      setIsSavingRole(false);
     }
   };
 
@@ -119,19 +152,35 @@ export const Screen7_ChooseRole = () => {
                     : 'Your RideMesh profile session is active.'}
                 </div>
                 {isFirebaseConfigured && !user?.emailVerified && (
-                  <button
-                    type="button"
-                    onClick={handleSendVerificationEmail}
-                    disabled={isSendingVerify}
-                    className="btn btn-sm mt-2 px-3 rounded-pill fw-bold"
-                    style={{
-                      backgroundColor: 'var(--rm-primary)',
-                      color: '#FFFFFF',
-                      fontSize: '0.74rem'
-                    }}
-                  >
-                    {isSendingVerify ? 'Sending...' : 'Send Verification Email'}
-                  </button>
+                  <div className="d-flex flex-wrap gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={handleSendVerificationEmail}
+                      disabled={isSendingVerify || isCheckingVerify}
+                      className="btn btn-sm px-3 rounded-pill fw-bold"
+                      style={{
+                        backgroundColor: 'var(--rm-primary)',
+                        color: '#FFFFFF',
+                        fontSize: '0.74rem'
+                      }}
+                    >
+                      {isSendingVerify ? 'Sending...' : 'Send Verification Email'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRefreshVerification}
+                      disabled={isSendingVerify || isCheckingVerify}
+                      className="btn btn-sm px-3 rounded-pill fw-bold border"
+                      style={{
+                        backgroundColor: 'var(--rm-surface)',
+                        borderColor: 'var(--rm-primary)',
+                        color: 'var(--rm-primary)',
+                        fontSize: '0.74rem'
+                      }}
+                    >
+                      {isCheckingVerify ? 'Checking...' : "I've Verified"}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

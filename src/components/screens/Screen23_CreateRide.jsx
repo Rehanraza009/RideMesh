@@ -26,11 +26,13 @@ import {
   MapPin
 } from 'lucide-react';
 import { rideService } from '../../services/rideService';
+import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
 
 export const Screen23_CreateRide = () => {
   const { t } = useTranslation();
   const { goToScreen, user, setHasActiveRide, setConfirmedRide } = useRideMesh();
 
+  const [isApproved, setIsApproved] = useState(() => isCaptainApproved(user));
   const [fromLocation, setFromLocation] = useState('Galgotias University');
   const [toLocation, setToLocation] = useState('Noida Sector 62');
   const [dateStr, setDateStr] = useState('Mon, 13 Oct 2026');
@@ -42,7 +44,26 @@ export const Screen23_CreateRide = () => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  React.useEffect(() => {
+    let active = true;
+    if (!user?.uid) return undefined;
+    getCaptainAccountState(user.uid)
+      .then((state) => {
+        if (active && state?.accessState) {
+          setIsApproved(Boolean(state.accessState.isApproved));
+        }
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
+
   const handlePublishClick = () => {
+    if (!isApproved) {
+      setErrorMsg('Ride publishing is disabled until authorized Captain verification is completed.');
+      return;
+    }
     if (!fromLocation.trim() || !toLocation.trim()) {
       setErrorMsg('Please specify both pickup and destination.');
       return;
@@ -52,13 +73,20 @@ export const Screen23_CreateRide = () => {
   };
 
   const handleConfirmPublish = async () => {
+    if (!isApproved) {
+      setShowConfirmModal(false);
+      setErrorMsg('Ride publishing is disabled until authorized Captain verification is completed.');
+      return;
+    }
+
     setLoading(true);
     setShowConfirmModal(false);
+    setErrorMsg('');
 
     try {
       await rideService.createRide({
-        driverId: user?.uid || 'driver_default',
-        driverName: user?.name || 'Rahul Sharma',
+        driverId: user?.uid,
+        driverName: user?.name || 'Captain',
         driverAvatar: user?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
         from: fromLocation,
         to: toLocation,
@@ -67,23 +95,25 @@ export const Screen23_CreateRide = () => {
         availableSeats: seats,
         routePreference,
         pricePerPassenger: 60,
-        vehicle: 'Hyundai i20',
-        plate: 'UP16AB1234'
+        vehicle: user?.vehicle || 'Registered Vehicle'
       });
-    } catch {}
 
-    setHasActiveRide(true);
-    setConfirmedRide({
-      from: fromLocation,
-      to: toLocation,
-      date: dateStr,
-      time: timeStr,
-      seats: `${seats} seats`,
-      price: 60 * seats
-    });
+      setHasActiveRide(true);
+      setConfirmedRide({
+        from: fromLocation,
+        to: toLocation,
+        date: dateStr,
+        time: timeStr,
+        seats: `${seats} seats`,
+        price: 60 * seats
+      });
 
-    setIsPublished(true);
-    setLoading(false);
+      setIsPublished(true);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to publish ride right now. Please verify your Captain status.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -108,6 +138,43 @@ export const Screen23_CreateRide = () => {
         />
 
         <div style={{ padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {!isApproved && (
+            <div
+              role="alert"
+              style={{
+                background: '#FEF4DE',
+                border: '1.5px solid #F6D58E',
+                color: '#92400E',
+                borderRadius: 14,
+                padding: '12px 14px',
+                fontSize: '0.80rem',
+                fontWeight: '700',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8
+              }}
+            >
+              <span>Verification Pending: Ride publishing is disabled until authorized verification is completed.</span>
+              <button
+                type="button"
+                onClick={() => goToScreen(37)}
+                style={{
+                  alignSelf: 'flex-start',
+                  background: '#235347',
+                  color: '#DAF1DE',
+                  border: 'none',
+                  borderRadius: 8,
+                  padding: '5px 10px',
+                  fontSize: '0.74rem',
+                  fontWeight: '800',
+                  cursor: 'pointer'
+                }}
+              >
+                View Verification Status
+              </button>
+            </div>
+          )}
+
           {errorMsg && (
             <div
               style={{
@@ -489,6 +556,7 @@ export const Screen23_CreateRide = () => {
       >
         <button
           className="rm-btn rm-btn-primary"
+          disabled={!isApproved || loading}
           onClick={handlePublishClick}
           style={{
             height: 52,
@@ -496,10 +564,12 @@ export const Screen23_CreateRide = () => {
             fontSize: '1.05rem',
             fontWeight: '800',
             letterSpacing: '0.01em',
-            boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)'
+            boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)',
+            opacity: isApproved ? 1 : 0.55,
+            cursor: isApproved ? 'pointer' : 'not-allowed'
           }}
         >
-          <span>{t('captain.publishRide')}</span>
+          <span>{isApproved ? t('captain.publishRide') : 'Verification Required to Publish'}</span>
           <ArrowRight size={18} strokeWidth={2.5} />
         </button>
       </div>

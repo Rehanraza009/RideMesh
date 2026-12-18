@@ -2,7 +2,6 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -11,68 +10,185 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // 1. Users Collection
-    // users/{uid}
+    function isAdmin() {
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
+    }
+
+    function isValidRole(role) {
+      return role in ['passenger', 'driver'];
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isVerifiedCaptain() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && currentUserData().role == 'driver'
+        && currentUserData().verified == true
+        && currentUserData().get('captainVerificationStatus', '') in ['APPROVED', 'approved'];
+    }
+
+    function isAllowedNonApprovedCaptainStatus(status) {
+      return status in [
+        null,
+        'REGISTRATION_INCOMPLETE',
+        'DOCUMENTS_SUBMITTED',
+        'VERIFICATION_PENDING',
+        'INFO_REQUIRED',
+        'registration_incomplete',
+        'documents_submitted',
+        'verification_pending',
+        'additional_info_required'
+      ];
+    }
+
+    function isSafeOwnerStatusTransition(oldStatus, newStatus) {
+      return newStatus == oldStatus
+        || (
+          newStatus in [
+            'REGISTRATION_INCOMPLETE',
+            'DOCUMENTS_SUBMITTED',
+            'VERIFICATION_PENDING',
+            'registration_incomplete',
+            'documents_submitted',
+            'verification_pending'
+          ]
+          && oldStatus in [
+            null,
+            'REGISTRATION_INCOMPLETE',
+            'DOCUMENTS_SUBMITTED',
+            'VERIFICATION_PENDING',
+            'REJECTED',
+            'INFO_REQUIRED',
+            'registration_incomplete',
+            'documents_submitted',
+            'verification_pending',
+            'rejected',
+            'additional_info_required'
+          ]
+        );
+    }
+
+    // 1. Users Collection (Private owner read/write + privileged field protection)
     match /users/{userId} {
-      // Authenticated users can view profiles (needed for driver/passenger matching)
-      allow read: if isAuthenticated();
-      // Only the user can create or update their own profile
-      allow create, update: if isOwner(userId);
-      // Disallow user deletion directly from client
+      // Private PII (email, phone, DOB, address, verification docs) readable ONLY by owner or admin
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Users can create their own profile but NEVER as admin, verified=true, online, or with forged rating/rides/review flags
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidRole(request.resource.data.role)
+        && request.resource.data.verified == false
+        && request.resource.data.get('isOnline', false) == false
+        && request.resource.data.get('captainDocumentsReviewed', false) == false
+        && (!('rating' in request.resource.data) || request.resource.data.rating == null)
+        && (!('totalRides' in request.resource.data) || request.resource.data.totalRides == 0)
+        && (
+          !('captainVerificationStatus' in request.resource.data)
+          || request.resource.data.captainVerificationStatus == null
+          || request.resource.data.captainVerificationStatus in ['REGISTRATION_INCOMPLETE', 'registration_incomplete']
+        );
+
+      // Owners can update personal profile fields & submit/restart onboarding docs, NEVER promote to admin, self-verify, go online while unverified, tamper ratings, or carry privileges across role switches
+      allow update: if isOwner(userId)
+        && request.resource.data.get('uid', userId) == resource.data.get('uid', userId)
+        && isValidRole(request.resource.data.role)
+        && (
+          (
+            request.resource.data.role == resource.data.role
+            && request.resource.data.get('verified', false) == resource.data.get('verified', false)
+          )
+          || (
+            request.resource.data.role != resource.data.role
+            && request.resource.data.get('verified', false) == false
+          )
+        )
+        && (
+          request.resource.data.get('isOnline', false) == false
+          || (
+            resource.data.role == 'driver'
+            && resource.data.get('verified', false) == true
+            && resource.data.get('captainVerificationStatus', '') in ['APPROVED', 'approved']
+            && request.resource.data.role == 'driver'
+            && request.resource.data.get('verified', false) == true
+          )
+        )
+        && request.resource.data.get('captainDocumentsReviewed', resource.data.get('captainDocumentsReviewed', false)) == resource.data.get('captainDocumentsReviewed', false)
+        && request.resource.data.get('rating', null) == resource.data.get('rating', null)
+        && request.resource.data.get('totalRides', 0) == resource.data.get('totalRides', 0)
+        && isSafeOwnerStatusTransition(
+          resource.data.role == request.resource.data.role
+            ? resource.data.get('captainVerificationStatus', null)
+            : null,
+          request.resource.data.get('captainVerificationStatus', null)
+        );
+
+      // Admins may review/approve/reject Captain verification or maintain user records
+      allow update: if isAdmin();
       allow delete: if false;
     }
 
     // 2. Vehicles Collection
-    // vehicles/{vehicleId}
     match /vehicles/{vehicleId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow read: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.verified == false
+        && isAllowedNonApprovedCaptainStatus(request.resource.data.verificationStatus);
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.verified == false
+        && isAllowedNonApprovedCaptainStatus(request.resource.data.verificationStatus)
+        && !(resource.data.get('verificationStatus', '') in ['APPROVED', 'approved']);
+
+      allow update: if isAdmin();
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
 
-    // 3. Rides Collection
-    // rides/{rideId}
+    // 3. Rides Collection (Only verified Captains can publish/modify rides)
     match /rides/{rideId} {
-      // Any authenticated user can search for available rides
       allow read: if isAuthenticated();
-      // Only drivers can create rides where driverId matches their uid
-      allow create: if isAuthenticated() && request.resource.data.driverId == request.auth.uid;
-      // Only the driver can update or cancel their ride
-      allow update, delete: if isAuthenticated() && resource.data.driverId == request.auth.uid;
+      allow create: if isVerifiedCaptain() && request.resource.data.driverId == request.auth.uid;
+      allow update, delete: if isVerifiedCaptain() && resource.data.driverId == request.auth.uid;
     }
 
-    // 4. Ride Requests Collection
-    // rideRequests/{requestId}
+    // 4. Ride Requests Collection (Driver booking acceptance/updates require verified Captain)
     match /rideRequests/{requestId} {
-      // Only the passenger or the driver involved in this request can read it
       allow read: if isAuthenticated() && (
         resource.data.passengerId == request.auth.uid ||
         resource.data.driverId == request.auth.uid
       );
-      // A passenger can create a request with their own passengerId
-      allow create: if isAuthenticated() && request.resource.data.passengerId == request.auth.uid;
-      // Passenger can cancel/update; Driver can accept/decline
+      allow create: if isAuthenticated()
+        && request.resource.data.passengerId == request.auth.uid
+        && request.resource.data.status == 'PENDING';
       allow update: if isAuthenticated() && (
-        resource.data.passengerId == request.auth.uid ||
-        resource.data.driverId == request.auth.uid
+        (
+          resource.data.passengerId == request.auth.uid
+          && request.resource.data.passengerId == resource.data.passengerId
+          && request.resource.data.driverId == resource.data.driverId
+          && request.resource.data.status in ['PENDING', 'CANCELLED', 'COMPLETED']
+        )
+        || (
+          isVerifiedCaptain()
+          && resource.data.driverId == request.auth.uid
+          && request.resource.data.passengerId == resource.data.passengerId
+          && request.resource.data.driverId == resource.data.driverId
+        )
       );
       allow delete: if isAuthenticated() && resource.data.passengerId == request.auth.uid;
     }
 
     // 5. Real-Time Chats Collection
-    // chats/{chatId}
     match /chats/{chatId} {
-      allow read: if isAuthenticated() && (
-        request.auth.uid in resource.data.participants
-      );
-      allow create: if isAuthenticated() && (
-        request.auth.uid in request.resource.data.participants
-      );
-      allow update: if isAuthenticated() && (
-        request.auth.uid in resource.data.participants
-      );
+      allow read: if isAuthenticated() && (request.auth.uid in resource.data.participants);
+      allow create: if isAuthenticated() && (request.auth.uid in request.resource.data.participants);
+      allow update: if isAuthenticated() && (request.auth.uid in resource.data.participants);
 
-      // Subcollection: messages
       match /messages/{messageId} {
         allow read: if isAuthenticated() && (
           request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants
@@ -84,26 +200,46 @@ service cloud.firestore {
       }
     }
 
-    // 6. Notifications Collection
-    // notifications/{notificationId}
+    // 6. Notifications Collection (Server/Admin creation only to prevent spoofing)
     match /notifications/{notificationId} {
-      // Only recipient can read or update their own notifications
       allow read: if isAuthenticated() && resource.data.recipientId == request.auth.uid;
-      allow update: if isAuthenticated() && resource.data.recipientId == request.auth.uid;
-      // Creation allowed by authenticated users triggering ride actions or system
-      allow create: if isAuthenticated();
-      allow delete: if isAuthenticated() && resource.data.recipientId == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.recipientId == request.auth.uid
+        && request.resource.data.recipientId == resource.data.recipientId;
+      allow create, delete: if isAdmin();
     }
 
-    // 7. Ratings Collection
-    // ratings/{ratingId}
+    // 7. Ratings Collection (Immutable once created; prevent self-rating)
     match /ratings/{ratingId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.resource.data.authorId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.authorId == request.auth.uid
+        && 'driverId' in request.resource.data
+        && request.resource.data.driverId != request.auth.uid
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5;
       allow update, delete: if false;
     }
 
-    // Fallback: Deny everything else
+    // 8. Financial Collections (Read-only for involved users; writes restricted to backend/Admin SDK)
+    match /transactions/{txId} {
+      allow read: if isAuthenticated() && (
+        resource.data.passengerId == request.auth.uid ||
+        resource.data.driverId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /earnings/{earningId} {
+      allow read: if isAuthenticated() && (
+        resource.data.driverId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create, update, delete: if false;
+    }
+
+    // Deny all other access by default
     match /{document=**} {
       allow read, write: if false;
     }

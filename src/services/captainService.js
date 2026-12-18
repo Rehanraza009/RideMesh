@@ -16,18 +16,40 @@ import { getFirebaseStorageStatus } from './profilePhotoService';
 import {
   CAPTAIN_VERIFICATION_STATES,
   CAPTAIN_VEHICLE_CATEGORIES,
+  ALLOWED_DOCUMENT_MIME_TYPES,
+  DOCUMENT_MIN_BYTES,
+  DOCUMENT_MAX_BYTES,
+  DOCUMENT_MIN_LONG_EDGE,
+  DOCUMENT_MIN_SHORT_EDGE,
   validateIndianVehiclePlate,
   maskRegistrationPlate,
   validatePassengerCapacity,
+  validateVehicleRegistrationInput,
+  getCaptainDocumentSpecs,
+  validateCaptainDocumentFile,
+  validateCaptainDocumentDimensions,
+  isCaptainApproved,
+  getCaptainAccessState,
   resolveCaptainNextScreen
 } from './captainRules';
 
 export {
   CAPTAIN_VERIFICATION_STATES,
   CAPTAIN_VEHICLE_CATEGORIES,
+  ALLOWED_DOCUMENT_MIME_TYPES,
+  DOCUMENT_MIN_BYTES,
+  DOCUMENT_MAX_BYTES,
+  DOCUMENT_MIN_LONG_EDGE,
+  DOCUMENT_MIN_SHORT_EDGE,
   validateIndianVehiclePlate,
   maskRegistrationPlate,
   validatePassengerCapacity,
+  validateVehicleRegistrationInput,
+  getCaptainDocumentSpecs,
+  validateCaptainDocumentFile,
+  validateCaptainDocumentDimensions,
+  isCaptainApproved,
+  getCaptainAccessState,
   resolveCaptainNextScreen
 };
 
@@ -37,8 +59,21 @@ const getDraftKey = (uid) => `${DRAFT_STORAGE_PREFIX}${uid || 'pending'}`;
 
 export function loadCaptainDraft(uid) {
   try {
-    const raw = localStorage.getItem(getDraftKey(uid)) || localStorage.getItem(getDraftKey('pending'));
-    return raw ? JSON.parse(raw) : {};
+    if (uid) {
+      const uidRaw = localStorage.getItem(getDraftKey(uid));
+      if (uidRaw) return JSON.parse(uidRaw);
+    }
+    const pendingRaw = localStorage.getItem(getDraftKey('pending'));
+    if (!pendingRaw) return {};
+    const parsedPending = JSON.parse(pendingRaw);
+    // Never inherit persisted vehicle IDs across unauthenticated -> authenticated sessions
+    if (uid && parsedPending?.vehicleForm?.id) {
+      return {
+        ...parsedPending,
+        vehicleForm: { ...parsedPending.vehicleForm, id: undefined }
+      };
+    }
+    return parsedPending;
   } catch {
     return {};
   }
@@ -89,70 +124,138 @@ export async function getCaptainAccountState(uid) {
     draft?.verificationStatus ||
     CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE;
 
-  // Demo account override ONLY when account itself is marked isDemo + verified
-  if (profile?.isDemo && profile?.verified && !profile?.captainVerificationStatus) {
+  // Demo account override ONLY when disconnected in local DEV mode and marked isDemo + verified
+  if (
+    import.meta.env.DEV &&
+    !isFirebaseConfigured &&
+    profile?.isDemo &&
+    profile?.verified &&
+    !profile?.captainVerificationStatus
+  ) {
     verificationStatus = CAPTAIN_VERIFICATION_STATES.APPROVED;
   }
+
+  const accessState = getCaptainAccessState(profile, verificationStatus);
 
   return {
     profile,
     vehicles: resolvedVehicles,
     draft,
     verificationStatus,
+    accessState,
     nextStepScreen: resolveCaptainNextScreen({ profile, vehicles: resolvedVehicles, verificationStatus })
   };
 }
 
 /**
  * Saves Captain vehicle details into Firestore 'vehicles' collection (and user activeVehicleId).
- * Never auto-approves verification.
+ * Enforces real Firebase Auth UID ownership, Spark-safe photo handling, and never auto-approves verification.
  */
 export async function saveCaptainVehicle(uid, vehicleInput) {
-  if (!uid) throw new Error('Authenticated Captain ID is required.');
-  if (isFirebaseConfigured && auth?.currentUser && auth.currentUser.uid !== uid) {
-    throw new Error('Unauthorized: cannot register vehicle for another user.');
+  const liveUid = isFirebaseConfigured ? auth?.currentUser?.uid : uid;
+  const activeUid = liveUid || uid;
+
+  if (!activeUid) {
+    throw new Error('Your Captain session is not active. Please log in again.');
+  }
+  if (isFirebaseConfigured && (!auth?.currentUser || (uid && auth.currentUser.uid !== uid))) {
+    throw new Error('Authentication session mismatch. Please log out and sign back in as Captain.');
   }
 
-  const plateCheck = validateIndianVehiclePlate(vehicleInput.plate);
-  if (!plateCheck.valid) {
-    throw new Error(plateCheck.error);
+  const validation = validateVehicleRegistrationInput(vehicleInput);
+  if (!validation.valid) {
+    throw new Error(validation.error);
   }
+  const { normalized } = validation;
 
-  const capCheck = validatePassengerCapacity(vehicleInput.category, vehicleInput.passengerCapacity);
-  if (!capCheck.valid) {
-    throw new Error(capCheck.error);
-  }
+  // Spark plan / security: never write Base64 blobs into Firestore
+  const safePhotoUrl =
+    typeof vehicleInput.photoURL === 'string' && vehicleInput.photoURL.startsWith('https://')
+      ? vehicleInput.photoURL
+      : '';
 
   const payload = {
-    ownerId: uid,
-    category: vehicleInput.category,
-    brand: vehicleInput.brand.trim(),
-    model: vehicleInput.model.trim(),
-    color: vehicleInput.color.trim(),
-    year: String(vehicleInput.year || '').trim(),
-    registrationNumber: plateCheck.normalized,
-    registrationMasked: maskRegistrationPlate(plateCheck.normalized),
-    seatCapacity: capCheck.seats,
-    passengerCapacity: capCheck.seats,
-    rcNumber: String(vehicleInput.rcNumber || '').trim().toUpperCase(),
-    insuranceNumber: String(vehicleInput.insuranceNumber || '').trim().toUpperCase(),
-    photoURL: vehicleInput.photoURL || '',
+    ownerId: activeUid,
+    category: normalized.category,
+    brand: normalized.brand,
+    model: normalized.model,
+    color: normalized.color,
+    year: normalized.year,
+    registrationNumber: normalized.plate,
+    registrationMasked: maskRegistrationPlate(normalized.plate),
+    seatCapacity: normalized.passengerCapacity,
+    passengerCapacity: normalized.passengerCapacity,
+    rcNumber: normalized.rcNumber,
+    insuranceNumber: normalized.insuranceNumber,
+    photoURL: safePhotoUrl,
     verified: false,
     verificationStatus: CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE
   };
 
-  const saved = vehicleInput.id
-    ? await firestoreSetDoc(COLLECTIONS.VEHICLES, vehicleInput.id, payload)
+  // Prevent updating another account's vehicle or duplicate creation on double submit
+  let targetVehicleId = vehicleInput.id || '';
+  if (targetVehicleId) {
+    const existingDoc = await firestoreGetDoc(COLLECTIONS.VEHICLES, targetVehicleId).catch(() => null);
+    if (existingDoc && existingDoc.ownerId !== activeUid) {
+      targetVehicleId = '';
+    }
+  } else {
+    const ownedVehicles = await firestoreQueryDocs(COLLECTIONS.VEHICLES, [
+      { field: 'ownerId', op: '==', value: activeUid }
+    ]).catch(() => []);
+    const duplicate = (ownedVehicles || []).find(
+      (v) => v.registrationNumber === normalized.plate
+    );
+    if (duplicate?.id) {
+      targetVehicleId = duplicate.id;
+    }
+  }
+
+  const saved = targetVehicleId
+    ? await firestoreSetDoc(COLLECTIONS.VEHICLES, targetVehicleId, payload)
     : await firestoreAddDoc(COLLECTIONS.VEHICLES, payload);
 
-  await firestoreSetDoc(COLLECTIONS.USERS, uid, {
-    activeVehicleId: saved.id,
-    vehicleCategory: payload.category,
-    vehicle: `${payload.brand} ${payload.model} (${payload.registrationMasked})`,
-    captainVerificationStatus: CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE
-  });
+  // Ensure users/{activeUid} exists cleanly and updates Captain metadata without violating security rules
+  const existingProfile = await firestoreGetDoc(COLLECTIONS.USERS, activeUid).catch(() => null);
+  if (!existingProfile) {
+    await firestoreSetDoc(
+      COLLECTIONS.USERS,
+      activeUid,
+      {
+        uid: activeUid,
+        email: auth?.currentUser?.email || '',
+        fullName: auth?.currentUser?.displayName || 'RideMesh Captain',
+        phoneNumber: '',
+        photoURL: '',
+        role: 'driver',
+        activeMode: 'driver',
+        emailVerified: Boolean(auth?.currentUser?.emailVerified),
+        phoneVerified: false,
+        verified: false,
+        isOnline: false,
+        totalRides: 0,
+        activeVehicleId: saved.id,
+        vehicleCategory: payload.category,
+        vehicle: `${payload.brand} ${payload.model} (${payload.registrationMasked})`,
+        captainVerificationStatus: CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE,
+        createdAt: new Date().toISOString()
+      },
+      false
+    );
+  } else {
+    await firestoreSetDoc(COLLECTIONS.USERS, activeUid, {
+      role: 'driver',
+      activeMode: 'driver',
+      verified: false,
+      isOnline: false,
+      activeVehicleId: saved.id,
+      vehicleCategory: payload.category,
+      vehicle: `${payload.brand} ${payload.model} (${payload.registrationMasked})`,
+      captainVerificationStatus: CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE
+    });
+  }
 
-  saveCaptainDraft(uid, { activeVehicle: saved, vehicleCategory: payload.category });
+  saveCaptainDraft(activeUid, { activeVehicle: saved, vehicleCategory: payload.category });
   return saved;
 }
 
@@ -223,31 +326,109 @@ export async function uploadCaptainScopedFile({ uid, scope, targetId, fileKey, b
 }
 
 /**
- * Records submitted Captain verification document metadata on the user profile and moves state
- * cleanly to DOCUMENTS_SUBMITTED / VERIFICATION_PENDING (never auto-approved!).
+ * Records Captain document staging or cloud submission metadata on the user profile.
+ * Strictly distinguishes local-only previews (Spark plan) from actual Firebase Storage uploads:
+ * never marks documents as submitted or reviewed when Firebase Storage is unavailable.
  */
-export async function submitCaptainVerification(uid, { documentsMeta, verificationNotes = '' }) {
-  if (!uid) throw new Error('Authenticated Captain ID required.');
+export async function submitCaptainVerification(uid, { documentsMeta = {}, verificationNotes = '' }) {
+  const activeUid = isFirebaseConfigured ? auth?.currentUser?.uid : uid;
+  if (!activeUid) {
+    throw new Error('Authenticated Captain ID required.');
+  }
+  if (isFirebaseConfigured && (!auth?.currentUser || (uid && auth.currentUser.uid !== uid))) {
+    throw new Error('Authentication session mismatch. Please log out and sign back in.');
+  }
 
-  const statusToSet = CAPTAIN_VERIFICATION_STATES.VERIFICATION_PENDING;
-  const submittedAt = new Date().toISOString();
+  const storageStatus = getFirebaseStorageStatus();
+  const sanitizedDocs = {};
+  let allCoreDocsUploadedToCloud = storageStatus.configured;
 
-  await firestoreSetDoc(COLLECTIONS.USERS, uid, {
-    captainDocuments: documentsMeta,
-    captainVerificationStatus: statusToSet,
-    captainSubmittedAt: submittedAt,
-    verificationNotes,
-    verified: false // Must await admin/server-side review
+  ['drivingLicence', 'rc', 'insurance', 'permit'].forEach((key) => {
+    const entry = documentsMeta[key];
+    if (!entry) return;
+    const isCloudUploaded = Boolean(storageStatus.configured && entry.cloudUploaded && entry.storagePath);
+    if (key !== 'permit' && !isCloudUploaded) {
+      allCoreDocsUploadedToCloud = false;
+    }
+    sanitizedDocs[key] = {
+      title: entry.title || key,
+      storagePath: isCloudUploaded ? entry.storagePath : '',
+      cloudUploaded: isCloudUploaded,
+      submitted: isCloudUploaded,
+      reviewed: false,
+      localSelectedOnly: !isCloudUploaded,
+      uploadStatus: isCloudUploaded ? 'UPLOADED' : 'LOCAL_ONLY_STORAGE_UNAVAILABLE',
+      fileName: entry.fileName || '',
+      mimeType: entry.mimeType || '',
+      sizeKb: entry.sizeKb || 0,
+      ...(isCloudUploaded && entry.uploadedAt ? { uploadedAt: entry.uploadedAt } : {}),
+      ...(entry.localSelectedAt ? { localSelectedAt: entry.localSelectedAt } : {})
+    };
   });
 
-  saveCaptainDraft(uid, {
-    documentsMeta,
+  if (
+    storageStatus.configured &&
+    (!sanitizedDocs.drivingLicence?.cloudUploaded ||
+      !sanitizedDocs.rc?.cloudUploaded ||
+      !sanitizedDocs.insurance?.cloudUploaded)
+  ) {
+    throw new Error('Required documents (DL, RC, and Insurance) must finish uploading before submitting.');
+  }
+
+  const statusToSet = CAPTAIN_VERIFICATION_STATES.VERIFICATION_PENDING;
+  const nowIso = new Date().toISOString();
+  const documentsSubmitted = Boolean(storageStatus.configured && allCoreDocsUploadedToCloud);
+
+  await firestoreSetDoc(COLLECTIONS.USERS, activeUid, {
+    captainDocuments: sanitizedDocs,
+    captainVerificationStatus: statusToSet,
+    captainDocumentsSubmitted: documentsSubmitted,
+    captainDocumentsCloudUploaded: documentsSubmitted,
+    captainDocumentsReviewed: false,
+    ...(documentsSubmitted ? { captainSubmittedAt: nowIso } : { captainDocumentsLocalStagedAt: nowIso }),
+    verificationNotes:
+      verificationNotes ||
+      (documentsSubmitted
+        ? 'Encrypted documents uploaded to private storage; awaiting administrator review.'
+        : 'Firebase Storage is unavailable on the Spark plan; document previews remain staged locally only (not submitted or reviewed).'),
+    verified: false, // Must await authorized admin verification
+    isOnline: false
+  });
+
+  saveCaptainDraft(activeUid, {
+    documentsMeta: sanitizedDocs,
+    documentsSubmitted,
     verificationStatus: statusToSet,
-    submittedAt
+    updatedAt: nowIso
   });
 
   return {
     verificationStatus: statusToSet,
-    submittedAt
+    documentsSubmitted,
+    cloudUploaded: documentsSubmitted,
+    updatedAt: nowIso
   };
+}
+
+/**
+ * Toggles Captain online availability only when authorized verification is approved.
+ * Enforces both client validation and Firestore security rule protection.
+ */
+export async function setCaptainOnlineStatus(uid, nextOnline) {
+  const activeUid = isFirebaseConfigured ? auth?.currentUser?.uid : uid;
+  if (!activeUid) {
+    throw new Error('Please sign in again to update online availability.');
+  }
+  const desired = Boolean(nextOnline);
+  const profile = await firestoreGetDoc(COLLECTIONS.USERS, activeUid).catch(() => null);
+
+  if (desired && !isCaptainApproved(profile)) {
+    throw new Error('Go Online is disabled until your Captain verification is approved.');
+  }
+
+  await firestoreSetDoc(COLLECTIONS.USERS, activeUid, {
+    isOnline: desired
+  });
+
+  return { isOnline: desired };
 }

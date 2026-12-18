@@ -1,10 +1,11 @@
 // ==============================================================================
 // RIDEMESH CENTRALIZED FIREBASE INITIALIZATION & CONFIGURATION
+// Connects cleanly to project ridemesh-8acbe with Spark-plan Storage guard.
 // ==============================================================================
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
+import { getAuth, browserLocalPersistence, setPersistence, connectAuthEmulator } from 'firebase/auth';
+import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { getMessaging, isSupported } from 'firebase/messaging';
 
 const firebaseConfig = {
@@ -25,6 +26,14 @@ export const isFirebaseConfigured = Boolean(
   firebaseConfig.projectId !== 'your_project_id'
 );
 
+// Spark (Free) Plan: Storage remains disabled unless explicitly enabled
+export const isStorageEnabled = Boolean(
+  isFirebaseConfigured &&
+  import.meta.env.VITE_FIREBASE_STORAGE_ENABLED === 'true' &&
+  firebaseConfig.storageBucket &&
+  !firebaseConfig.storageBucket.includes('your_project_id')
+);
+
 let app = null;
 let auth = null;
 let db = null;
@@ -35,11 +44,30 @@ if (isFirebaseConfigured) {
   try {
     app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
     auth = getAuth(app);
+    setPersistence(auth, browserLocalPersistence).catch(() => {
+      // Keep default persistence if WebView/private mode restricts browserLocalPersistence
+    });
     db = getFirestore(app);
-    storage = getStorage(app);
+
+    if (isStorageEnabled) {
+      storage = getStorage(app);
+    }
+
+    // Optional local Firebase Emulator Suite wiring for development/testing
+    if (import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
+      try {
+        connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        connectFirestoreEmulator(db, '127.0.0.1', 8080);
+        if (storage) {
+          connectStorageEmulator(storage, '127.0.0.1', 9199);
+        }
+      } catch {
+        // Ignore duplicate emulator hookups during Vite HMR
+      }
+    }
 
     // Initialize Messaging if supported in current client environment
-    isSupported().then(supported => {
+    isSupported().then((supported) => {
       if (supported) {
         messaging = getMessaging(app);
       }
@@ -49,13 +77,10 @@ if (isFirebaseConfigured) {
   } catch (error) {
     console.warn('[RideMesh] Firebase initialization warning:', error.message);
   }
-} else {
-  // Graceful development mode fallback
-  if (import.meta.env.DEV) {
-    console.info(
-      '[RideMesh] Firebase config not detected. Using local offline persistence layer. Add keys to .env to connect live project.'
-    );
-  }
+} else if (import.meta.env.DEV) {
+  console.info(
+    '[RideMesh] Firebase config not detected. Add VITE_FIREBASE_* keys to .env to connect live project.'
+  );
 }
 
 export { app, auth, db, storage, messaging };

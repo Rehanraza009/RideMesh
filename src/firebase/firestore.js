@@ -1,5 +1,7 @@
 // ==============================================================================
 // FIRESTORE COLLECTIONS & REUSABLE HELPERS
+// Connects directly to Cloud Firestore with server timestamps; disables silent local
+// fallback in production builds or when Firebase is configured.
 // ==============================================================================
 import {
   collection,
@@ -7,7 +9,6 @@ import {
   getDoc,
   getDocs,
   setDoc,
-  updateDoc,
   addDoc,
   query,
   where,
@@ -18,7 +19,6 @@ import {
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './config';
 
-// Collection references (when Firestore is active)
 export const getCol = (name) => {
   if (isFirebaseConfigured && db) {
     return collection(db, name);
@@ -33,12 +33,19 @@ export const COLLECTIONS = {
   RIDE_REQUESTS: 'rideRequests',
   CHATS: 'chats',
   NOTIFICATIONS: 'notifications',
-  RATINGS: 'ratings'
+  RATINGS: 'ratings',
+  TRANSACTIONS: 'transactions',
+  EARNINGS: 'earnings'
 };
 
-// Generic get document
+const ensureLiveFirestoreOrDevFallback = () => {
+  if (isFirebaseConfigured && db) return true;
+  if (import.meta.env.DEV) return false;
+  throw new Error('Cloud Firestore is not initialized for this production build.');
+};
+
 export const firestoreGetDoc = async (colName, docId) => {
-  if (isFirebaseConfigured && db) {
+  if (ensureLiveFirestoreOrDevFallback()) {
     const docRef = doc(db, colName, docId);
     const snap = await getDoc(docRef);
     if (snap.exists()) {
@@ -46,43 +53,53 @@ export const firestoreGetDoc = async (colName, docId) => {
     }
     return null;
   }
+
   const key = `rm_${colName}_${docId}`;
   const local = localStorage.getItem(key);
   return local ? JSON.parse(local) : null;
 };
 
-// Generic set / create document
 export const firestoreSetDoc = async (colName, docId, data, merge = true) => {
+  const nowIso = new Date().toISOString();
   const payload = {
     ...data,
-    updatedAt: new Date().toISOString()
+    updatedAt: nowIso
   };
 
-  if (isFirebaseConfigured && db) {
+  if (ensureLiveFirestoreOrDevFallback()) {
     const docRef = doc(db, colName, docId);
-    await setDoc(docRef, { ...payload, serverUpdatedAt: serverTimestamp() }, { merge });
+    const writePayload = { ...payload, serverUpdatedAt: serverTimestamp() };
+    if (!merge) {
+      writePayload.createdAt = data.createdAt || nowIso;
+      writePayload.serverCreatedAt = serverTimestamp();
+    }
+    await setDoc(docRef, writePayload, { merge });
     return { id: docId, ...payload };
   }
 
   const key = `rm_${colName}_${docId}`;
   const existing = localStorage.getItem(key);
-  const updated = existing && merge ? { ...JSON.parse(existing), ...payload } : payload;
+  const updated = existing && merge ? { ...JSON.parse(existing), ...payload } : { createdAt: nowIso, ...payload };
   localStorage.setItem(key, JSON.stringify(updated));
   return { id: docId, ...updated };
 };
 
-// Generic add document with generated ID
 export const firestoreAddDoc = async (colName, data) => {
   const generatedId = `${colName.slice(0, 3)}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+  const nowIso = new Date().toISOString();
   const payload = {
     ...data,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    createdAt: data.createdAt || nowIso,
+    updatedAt: nowIso
   };
 
-  if (isFirebaseConfigured && db) {
+  if (ensureLiveFirestoreOrDevFallback()) {
     const colRef = collection(db, colName);
-    const docRef = await addDoc(colRef, { ...payload, serverCreatedAt: serverTimestamp() });
+    const docRef = await addDoc(colRef, {
+      ...payload,
+      serverCreatedAt: serverTimestamp(),
+      serverUpdatedAt: serverTimestamp()
+    });
     return { id: docRef.id, ...payload };
   }
 
@@ -91,12 +108,11 @@ export const firestoreAddDoc = async (colName, data) => {
   return { id: generatedId, ...payload };
 };
 
-// Generic query documents with offline cache support
 export const firestoreQueryDocs = async (colName, conditions = [], sortField = null, limitCount = 50) => {
-  if (isFirebaseConfigured && db) {
+  if (ensureLiveFirestoreOrDevFallback()) {
     const colRef = collection(db, colName);
     let q = query(colRef);
-    conditions.forEach(cond => {
+    conditions.forEach((cond) => {
       q = query(q, where(cond.field, cond.op, cond.value));
     });
     if (sortField) {
@@ -106,10 +122,9 @@ export const firestoreQueryDocs = async (colName, conditions = [], sortField = n
       q = query(q, limit(limitCount));
     }
     const snapshot = await getDocs(q);
-    return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
   }
 
-  // Local storage query simulation
   const results = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
@@ -121,26 +136,36 @@ export const firestoreQueryDocs = async (colName, conditions = [], sortField = n
           if (cond.op === '==' && item[cond.field] !== cond.value) match = false;
         }
         if (match) results.push(item);
-      } catch {}
+      } catch {
+        // ignore invalid JSON cache entry
+      }
     }
   }
   return results.slice(0, limitCount);
 };
 
-// Real-time listener helper
 export const firestoreListenDoc = (colName, docId, callback) => {
   if (isFirebaseConfigured && db) {
     const docRef = doc(db, colName, docId);
-    return onSnapshot(docRef, snap => {
-      if (snap.exists()) {
-        callback({ id: snap.id, ...snap.data() });
-      } else {
-        callback(null);
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          callback({ id: snap.id, ...snap.data() });
+        } else {
+          callback(null);
+        }
+      },
+      (err) => {
+        console.warn('[RideMesh Firestore Listener]:', err.message);
       }
-    });
+    );
   }
 
-  // Offline mock stream
+  if (!import.meta.env.DEV) {
+    return () => {};
+  }
+
   const poll = () => {
     const key = `rm_${colName}_${docId}`;
     const local = localStorage.getItem(key);

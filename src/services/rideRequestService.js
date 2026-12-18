@@ -9,6 +9,8 @@ import {
   firestoreListenDoc,
   COLLECTIONS
 } from '../firebase/firestore';
+import { isFirebaseConfigured } from '../firebase/config';
+import { isCaptainApproved } from './captainRules';
 import { notificationService } from './notificationService';
 
 export const REQUEST_STATUS = {
@@ -53,8 +55,15 @@ export const rideRequestService = {
     return request;
   },
 
-  // Driver accepts request
+  // Driver accepts request (restricted to verified, approved Captains)
   async acceptRequest(requestId, driverId, passengerId) {
+    const driverProfile = driverId
+      ? await firestoreGetDoc(COLLECTIONS.USERS, driverId).catch(() => null)
+      : null;
+    if ((isFirebaseConfigured || driverProfile) && !isCaptainApproved(driverProfile)) {
+      throw new Error('Accepting bookings is disabled until authorized Captain verification is completed.');
+    }
+
     await firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, requestId, {
       status: REQUEST_STATUS.ACCEPTED
     });
@@ -71,8 +80,15 @@ export const rideRequestService = {
     return { success: true };
   },
 
-  // Driver declines request
-  async declineRequest(requestId, passengerId) {
+  // Driver declines request (restricted to verified, approved Captains)
+  async declineRequest(requestId, passengerId, driverId = null) {
+    const driverProfile = driverId
+      ? await firestoreGetDoc(COLLECTIONS.USERS, driverId).catch(() => null)
+      : null;
+    if (driverId && (isFirebaseConfigured || driverProfile) && !isCaptainApproved(driverProfile)) {
+      throw new Error('Managing booking requests is disabled until authorized Captain verification is completed.');
+    }
+
     await firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, requestId, {
       status: REQUEST_STATUS.DECLINED
     });

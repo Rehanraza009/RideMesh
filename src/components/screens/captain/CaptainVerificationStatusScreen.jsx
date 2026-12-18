@@ -16,8 +16,10 @@ import {
 } from '../../captain/CaptainUI';
 import {
   CAPTAIN_VERIFICATION_STATES,
-  getCaptainAccountState
+  getCaptainAccountState,
+  isCaptainApproved
 } from '../../../services/captainService';
+import { getFirebaseStorageStatus } from '../../../services/profilePhotoService';
 import {
   ShieldCheck,
   Clock,
@@ -28,7 +30,8 @@ import {
   ArrowRight,
   Car,
   FileText,
-  UserCheck
+  UserCheck,
+  LayoutDashboard
 } from 'lucide-react';
 import '../../../styles/captain.css';
 
@@ -123,11 +126,23 @@ export const CaptainVerificationStatusScreen = () => {
   const statusKey = accountState?.verificationStatus || CAPTAIN_VERIFICATION_STATES.VERIFICATION_PENDING;
   const meta = STATUS_CONFIG[statusKey] || STATUS_CONFIG[CAPTAIN_VERIFICATION_STATES.VERIFICATION_PENDING];
   const StatusIcon = meta.Icon;
+  const storageStatus = getFirebaseStorageStatus();
+  const isApproved = isCaptainApproved(accountState?.profile);
 
   const hasVehicle = Boolean(accountState?.vehicles?.length || accountState?.draft?.vehicleForm?.plate);
-  const hasDocs = Boolean(
-    accountState?.profile?.captainDocuments?.drivingLicence ||
-      accountState?.draft?.documents?.drivingLicence
+  const docsRecord = accountState?.profile?.captainDocuments || accountState?.draft?.documentsMeta || accountState?.draft?.documents || {};
+  const hasCloudUploadedDocs = Boolean(
+    storageStatus.configured &&
+      accountState?.profile?.captainDocumentsSubmitted &&
+      docsRecord?.drivingLicence?.cloudUploaded &&
+      docsRecord?.rc?.cloudUploaded &&
+      docsRecord?.insurance?.cloudUploaded
+  );
+  const hasLocalStagedDocs = Boolean(
+    !hasCloudUploadedDocs &&
+      (docsRecord?.drivingLicence?.localSelectedOnly ||
+        docsRecord?.drivingLicence?.previewUrl ||
+        docsRecord?.drivingLicence?.localSelectedAt)
   );
 
   return (
@@ -196,8 +211,12 @@ export const CaptainVerificationStatusScreen = () => {
                 <FileText size={17} style={{ color: 'var(--rm-primary)' }} />
                 <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>Driving Licence, RC &amp; Insurance</span>
               </div>
-              {hasDocs ? (
+              {hasCloudUploadedDocs ? (
                 <CheckCircle2 size={17} color="#1B7A4E" />
+              ) : hasLocalStagedDocs ? (
+                <span style={{ fontSize: '0.70rem', fontWeight: 700, color: '#92400E', backgroundColor: '#FEF4DE', padding: '2px 8px', borderRadius: 8 }}>
+                  Local Only (Not Uploaded)
+                </span>
               ) : (
                 <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#B87616' }}>Pending</span>
               )}
@@ -205,18 +224,34 @@ export const CaptainVerificationStatusScreen = () => {
           </div>
         </div>
 
-        {statusKey !== CAPTAIN_VERIFICATION_STATES.APPROVED && (
+        {!isApproved && (
           <CaptainAlertBanner
             type="info"
-            message="Limitation note: Automated third-party Parivahan/RTO verification is not configured on the client. Verification transitions to Approved only after an authorised reviewer updates your user status in Firebase."
+            message={
+              storageStatus.configured
+                ? 'Limited Captain Dashboard access is enabled. Go Online, ride publishing, booking acceptance, and settlements stay locked until authorized administrator approval. Automated RTO/Parivahan verification is not active.'
+                : 'Firebase Storage is unavailable on the Spark Free Plan, so local document previews are NOT submitted or reviewed. You can continue to the Captain Dashboard with limited access while Go Online, ride publishing, bookings, and settlements remain locked.'
+            }
           />
         )}
 
         <div className="d-flex flex-column gap-2 pt-1 pb-3">
+          {!isApproved && (
+            <button
+              type="button"
+              onClick={() => goToScreen(22)}
+              className="rm-cap-btn-primary"
+            >
+              <LayoutDashboard size={17} />
+              <span>Continue to Dashboard</span>
+              <ArrowRight size={17} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => goToScreen(meta.nextScreen)}
-            className="rm-cap-btn-primary"
+            className={isApproved ? 'rm-cap-btn-primary' : 'rm-cap-btn-secondary'}
           >
             <span>{meta.nextLabel}</span>
             <ArrowRight size={17} />

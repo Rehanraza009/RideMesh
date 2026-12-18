@@ -17,16 +17,17 @@ import {
   CAPTAIN_VEHICLE_CATEGORIES,
   loadCaptainDraft,
   saveCaptainDraft,
-  validateIndianVehiclePlate,
-  validatePassengerCapacity,
+  validateVehicleRegistrationInput,
   saveCaptainVehicle,
   uploadCaptainScopedFile
 } from '../../../services/captainService';
 import {
   pickImageFromGallery,
   readImageFileAsDataUrl,
-  compressImageDataUrl
+  compressImageDataUrl,
+  getFirebaseStorageStatus
 } from '../../../services/profilePhotoService';
+import { auth, isFirebaseConfigured } from '../../../firebase/config';
 import { Camera, ArrowRight, Loader2, Shield, Car, Users } from 'lucide-react';
 import '../../../styles/captain.css';
 
@@ -52,7 +53,9 @@ export const CaptainVehicleRegistrationScreen = () => {
   const [vehiclePhoto, setVehiclePhoto] = useState(vDraft.vehiclePhoto || null); // { dataUrl, blob, sizeKb }
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [storageWarning, setStorageWarning] = useState('');
+  const storageStatus = getFirebaseStorageStatus();
 
   useEffect(() => {
     saveCaptainDraft(user?.uid, {
@@ -106,106 +109,104 @@ export const CaptainVehicleRegistrationScreen = () => {
 
   const handleSubmitVehicle = async (e) => {
     if (e) e.preventDefault();
+    if (loading) return;
     setErrorMsg('');
+    setFieldErrors({});
     setStorageWarning('');
 
-    if (brand.trim().length < 2 || model.trim().length < 1) {
-      setErrorMsg('Please enter both vehicle manufacturer and model.');
-      return;
-    }
-
-    const plateCheck = validateIndianVehiclePlate(plate);
-    if (!plateCheck.valid) {
-      setErrorMsg(plateCheck.error);
-      return;
-    }
-
-    if (color.trim().length < 2) {
-      setErrorMsg('Please specify your vehicle colour.');
-      return;
-    }
-
-    const numericYear = Number(year);
-    const maxYear = new Date().getFullYear() + 1;
-    if (!numericYear || numericYear < 2005 || numericYear > maxYear) {
-      setErrorMsg(`Manufacturing year must be between 2005 and ${maxYear}.`);
-      return;
-    }
-
     const capToSave = categoryMeta.isFixedCapacity ? 1 : Number(passengerCapacity);
-    const capCheck = validatePassengerCapacity(categoryId, capToSave);
-    if (!capCheck.valid) {
-      setErrorMsg(capCheck.error);
+    const validation = validateVehicleRegistrationInput({
+      category: categoryId,
+      brand,
+      model,
+      plate,
+      color,
+      year,
+      passengerCapacity: capToSave,
+      rcNumber,
+      insuranceNumber
+    });
+
+    if (!validation.valid) {
+      setFieldErrors(validation.errors);
+      setErrorMsg(validation.error);
       return;
     }
 
-    if (rcNumber.trim().length < 5) {
-      setErrorMsg('Please enter your Registration Certificate (RC) number.');
-      return;
-    }
-
-    if (insuranceNumber.trim().length < 5) {
-      setErrorMsg('Please enter your active Vehicle Insurance policy number.');
+    const activeUid = isFirebaseConfigured ? auth?.currentUser?.uid : user?.uid;
+    if (!activeUid) {
+      setErrorMsg('Your Captain authentication session is missing or expired. Please log in again.');
       return;
     }
 
     setLoading(true);
     try {
-      const uid = user?.uid || `cap_draft_${Date.now()}`;
       let uploadedVehiclePhotoUrl = '';
 
+      // Spark Free Plan: only upload if Storage is explicitly enabled & configured
       if (vehiclePhoto?.blob) {
-        const uploadRes = await uploadCaptainScopedFile({
-          uid,
-          scope: 'vehicle',
-          targetId: vDraft.id || `${uid}_${plateCheck.normalized}`,
-          fileKey: 'vehicle_photo',
-          blob: vehiclePhoto.blob
-        });
-        if (uploadRes?.success && uploadRes.url) {
-          uploadedVehiclePhotoUrl = uploadRes.url;
-        } else if (uploadRes?.code === 'STORAGE_NOT_CONFIGURED') {
-          setStorageWarning(uploadRes.error);
-        } else if (!uploadRes?.success) {
-          setErrorMsg(uploadRes?.error || 'Vehicle photo upload failed. Please retry.');
-          setLoading(false);
-          return;
+        if (storageStatus.configured) {
+          const uploadRes = await uploadCaptainScopedFile({
+            uid: activeUid,
+            scope: 'vehicle',
+            targetId: vDraft.id || `${activeUid}_${validation.normalized.plate}`,
+            fileKey: 'vehicle_photo',
+            blob: vehiclePhoto.blob
+          });
+          if (uploadRes?.success && uploadRes.url) {
+            uploadedVehiclePhotoUrl = uploadRes.url;
+          } else if (uploadRes?.code === 'STORAGE_NOT_CONFIGURED') {
+            setStorageWarning(uploadRes.error);
+          } else if (!uploadRes?.success) {
+            setErrorMsg(uploadRes?.error || 'Vehicle photo upload failed. Please retry.');
+            return;
+          }
+        } else {
+          setStorageWarning(storageStatus.message);
         }
       }
 
-      const savedVehicle = await saveCaptainVehicle(uid, {
+      const savedVehicle = await saveCaptainVehicle(activeUid, {
         id: vDraft.id,
         category: categoryId,
-        brand,
-        model,
-        plate: plateCheck.normalized,
-        color,
-        year,
-        passengerCapacity: capCheck.seats,
-        rcNumber,
-        insuranceNumber,
+        brand: validation.normalized.brand,
+        model: validation.normalized.model,
+        plate: validation.normalized.plate,
+        color: validation.normalized.color,
+        year: validation.normalized.year,
+        passengerCapacity: validation.normalized.passengerCapacity,
+        rcNumber: validation.normalized.rcNumber,
+        insuranceNumber: validation.normalized.insuranceNumber,
         photoURL: uploadedVehiclePhotoUrl
       });
 
-      saveCaptainDraft(uid, {
+      saveCaptainDraft(activeUid, {
         vehicleForm: {
           ...vDraft,
           id: savedVehicle.id,
           category: categoryId,
-          brand,
-          model,
-          plate: plateCheck.normalized,
-          color,
-          year,
-          passengerCapacity: capCheck.seats,
-          rcNumber,
-          insuranceNumber
+          brand: validation.normalized.brand,
+          model: validation.normalized.model,
+          plate: validation.normalized.plate,
+          color: validation.normalized.color,
+          year: validation.normalized.year,
+          passengerCapacity: validation.normalized.passengerCapacity,
+          rcNumber: validation.normalized.rcNumber,
+          insuranceNumber: validation.normalized.insuranceNumber
         }
       });
 
       goToScreen(36); // Next: Document Upload
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to save vehicle details. Please check inputs.');
+      const msg = String(err?.message || '');
+      const code = String(err?.code || '');
+      if (code.includes('permission-denied') || msg.toLowerCase().includes('insufficient permissions')) {
+        setErrorMsg(
+          'Unable to save vehicle due to Firebase permission rules. Please confirm you are signed in with your own Captain account and try again.'
+        );
+      } else {
+        setErrorMsg(msg || 'Unable to save vehicle details. Please check your entries and try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -300,6 +301,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 </button>
                 <div style={{ fontSize: '0.70rem', color: 'var(--rm-text-muted)', marginTop: 4 }}>
                   Clear exterior view showing vehicle colour &amp; number plate.
+                  {!storageStatus.configured && ' (Cloud photo upload disabled on Spark Free Plan — preview stays local.)'}
                 </div>
               </div>
             </div>
@@ -315,6 +317,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
               />
+              {fieldErrors.brand && <div className="text-danger mt-1" style={{ fontSize: '0.68rem', fontWeight: 700 }}>{fieldErrors.brand}</div>}
             </div>
             <div className="col-6">
               <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem' }}>Model *</label>
@@ -325,6 +328,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
               />
+              {fieldErrors.model && <div className="text-danger mt-1" style={{ fontSize: '0.68rem', fontWeight: 700 }}>{fieldErrors.model}</div>}
             </div>
           </div>
 
@@ -342,6 +346,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 onChange={(e) => setPlate(e.target.value.toUpperCase())}
               />
             </div>
+            {fieldErrors.plate && <div className="text-danger mt-1" style={{ fontSize: '0.68rem', fontWeight: 700 }}>{fieldErrors.plate}</div>}
           </div>
 
           <div className="row g-2">
@@ -354,6 +359,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 value={color}
                 onChange={(e) => setColor(e.target.value)}
               />
+              {fieldErrors.color && <div className="text-danger mt-1" style={{ fontSize: '0.68rem', fontWeight: 700 }}>{fieldErrors.color}</div>}
             </div>
             <div className="col-6">
               <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem' }}>Year *</label>
@@ -365,6 +371,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 value={year}
                 onChange={(e) => setYear(e.target.value)}
               />
+              {fieldErrors.year && <div className="text-danger mt-1" style={{ fontSize: '0.68rem', fontWeight: 700 }}>{fieldErrors.year}</div>}
             </div>
           </div>
 
@@ -419,6 +426,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 value={rcNumber}
                 onChange={(e) => setRcNumber(e.target.value.toUpperCase())}
               />
+              {fieldErrors.rcNumber && <div className="text-danger mt-1" style={{ fontSize: '0.68rem', fontWeight: 700 }}>{fieldErrors.rcNumber}</div>}
             </div>
             <div className="col-6">
               <label className="form-label fw-semibold mb-1" style={{ fontSize: '0.78rem' }}>Insurance Policy *</label>
@@ -429,6 +437,7 @@ export const CaptainVehicleRegistrationScreen = () => {
                 value={insuranceNumber}
                 onChange={(e) => setInsuranceNumber(e.target.value.toUpperCase())}
               />
+              {fieldErrors.insuranceNumber && <div className="text-danger mt-1" style={{ fontSize: '0.68rem', fontWeight: 700 }}>{fieldErrors.insuranceNumber}</div>}
             </div>
           </div>
 
@@ -437,7 +446,7 @@ export const CaptainVehicleRegistrationScreen = () => {
             style={{ backgroundColor: 'var(--rm-surface-subtle)', fontSize: '0.72rem', color: 'var(--rm-text-muted)' }}
           >
             <Shield size={15} style={{ color: 'var(--rm-primary)', flexShrink: 0 }} />
-            <span>Your vehicle will remain unverified until you upload your supporting documents for verification review.</span>
+            <span>Registration format is validated locally; vehicle details remain unverified until documents are submitted and reviewed.</span>
           </div>
 
           <button type="submit" disabled={loading} className="rm-cap-btn-primary">

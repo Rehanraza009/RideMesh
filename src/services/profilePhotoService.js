@@ -9,10 +9,20 @@ import { Capacitor } from '@capacitor/core';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { updateProfile } from 'firebase/auth';
-import { auth, storage, isFirebaseConfigured } from '../firebase/config';
+import { auth, storage, isFirebaseConfigured, isStorageEnabled } from '../firebase/config';
 import { userService } from './userService';
+import { validateCaptainDocumentFile, validateCaptainDocumentDimensions } from './captainRules';
 
 export function getFirebaseStorageStatus() {
+  if (isFirebaseConfigured && !isStorageEnabled) {
+    return {
+      configured: false,
+      reason: 'SPARK_PLAN',
+      missingKeys: [],
+      message: 'Firebase Storage is unavailable on the Spark Free Plan. Uploads activate automatically after Blaze upgrade.'
+    };
+  }
+
   const missingKeys = [];
   if (!import.meta.env.VITE_FIREBASE_API_KEY || import.meta.env.VITE_FIREBASE_API_KEY === 'your_api_key_here') {
     missingKeys.push('VITE_FIREBASE_API_KEY');
@@ -24,7 +34,7 @@ export function getFirebaseStorageStatus() {
     missingKeys.push('VITE_FIREBASE_STORAGE_BUCKET');
   }
 
-  const configured = Boolean(isFirebaseConfigured && storage && missingKeys.length === 0);
+  const configured = Boolean(isFirebaseConfigured && isStorageEnabled && storage && missingKeys.length === 0);
   return {
     configured,
     missingKeys,
@@ -167,6 +177,74 @@ function assertPhotoOwnership(uid) {
 }
 
 /**
+ * Validates selected document file type, size, and decoded image dimensions before staging.
+ * Does not claim document authenticity or RTO/Parivahan verification.
+ */
+export async function validateAndPrepareDocumentImage({ file = null, dataUrl = '' } = {}) {
+  let rawDataUrl = dataUrl;
+  let fileName = file?.name || 'document.jpg';
+  let mimeType = file?.type || '';
+  let fileSize = file?.size || 0;
+
+  if (file) {
+    const fileCheck = validateCaptainDocumentFile({
+      name: file.name,
+      type: file.type,
+      size: file.size
+    });
+    if (!fileCheck.valid) {
+      throw new Error(fileCheck.error);
+    }
+    rawDataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read the selected document file.'));
+      reader.readAsDataURL(file);
+    });
+  } else if (rawDataUrl) {
+    const headerMatch = String(rawDataUrl).match(/^data:([^;]+);base64,(.+)$/i);
+    if (!headerMatch) {
+      throw new Error('Selected document could not be decoded as a valid image.');
+    }
+    mimeType = headerMatch[1].toLowerCase();
+    const base64Len = headerMatch[2].length;
+    fileSize = Math.floor((base64Len * 3) / 4);
+    const dataCheck = validateCaptainDocumentFile({
+      name: fileName,
+      type: mimeType,
+      size: fileSize
+    });
+    if (!dataCheck.valid) {
+      throw new Error(dataCheck.error);
+    }
+  } else {
+    throw new Error('No document image selected.');
+  }
+
+  // Verify decoded natural dimensions before compression to ensure readability
+  const dims = await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth || img.width, height: img.naturalHeight || img.height });
+    img.onerror = () => reject(new Error('Selected file could not be decoded as a readable image.'));
+    img.src = rawDataUrl;
+  });
+
+  const dimCheck = validateCaptainDocumentDimensions(dims);
+  if (!dimCheck.valid) {
+    throw new Error(dimCheck.error);
+  }
+
+  const compressed = await compressImageDataUrl(rawDataUrl, { maxDimension: 1200, quality: 0.82 });
+  return {
+    ...compressed,
+    fileName,
+    mimeType: mimeType || 'image/jpeg',
+    originalWidth: dims.width,
+    originalHeight: dims.height
+  };
+}
+
+/**
  * Uploads compressed image to Firebase Storage when configured and saves photoURL in profile.
  * Never simulates a fake upload when Firebase Storage is not configured.
  */
@@ -191,7 +269,7 @@ export async function uploadProfilePhoto(uid, compressedBlob) {
   }
 
   try {
-    const objectRef = ref(storage, `profile_photos/${uid}/avatar.jpg`);
+    const objectRef = ref(storage, `users/${uid}/avatar.jpg`);
     await uploadBytes(objectRef, compressedBlob, { contentType: 'image/jpeg' });
     const downloadURL = await getDownloadURL(objectRef);
 

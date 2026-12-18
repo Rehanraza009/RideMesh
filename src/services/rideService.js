@@ -9,6 +9,8 @@ import {
   firestoreListenDoc,
   COLLECTIONS
 } from '../firebase/firestore';
+import { isFirebaseConfigured } from '../firebase/config';
+import { isCaptainApproved } from './captainRules';
 import {
   estimateRoadDistanceKm,
   estimateDrivingMinutes,
@@ -350,8 +352,16 @@ export const STARTER_RIDES = [
 ];
 
 export const rideService = {
-  // Create a new ride offer (by Driver)
+  // Create a new ride offer (restricted to verified, approved Captains)
   async createRide(rideData) {
+    if (!rideData?.driverId) {
+      throw new Error('Authenticated Captain ID is required to publish a ride.');
+    }
+    const driverProfile = await firestoreGetDoc(COLLECTIONS.USERS, rideData.driverId).catch(() => null);
+    if ((isFirebaseConfigured || driverProfile) && !isCaptainApproved(driverProfile)) {
+      throw new Error('Ride publishing is disabled until authorized Captain verification is completed.');
+    }
+
     const payload = {
       driverId: rideData.driverId,
       driverName: rideData.driverName || 'Rahul Sharma',

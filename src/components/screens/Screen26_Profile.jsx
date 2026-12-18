@@ -19,6 +19,7 @@ import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { RideMeshLogo } from '../common/RideMeshLogo';
 import { EditPersonalInfoView } from '../profile/EditPersonalInfoView';
 import { SUPPORTED_LANGUAGES } from '../../i18n/translations';
+import { isCaptainApproved, CAPTAIN_VERIFICATION_STATES } from '../../services/captainService';
 import {
   getFirebaseStorageStatus,
   pickImageFromGallery,
@@ -192,13 +193,22 @@ export const Screen26_Profile = () => {
   };
 
   // Driver details
-  const driverName = user?.name || 'Rahul Sharma';
+  const isApprovedCaptain = Boolean(user?.isDemo || isCaptainApproved(user));
+  const captainStatusText =
+    user?.captainVerificationStatus === CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE
+      ? 'Registration Incomplete'
+      : user?.captainVerificationStatus === CAPTAIN_VERIFICATION_STATES.REJECTED
+        ? 'Action Required'
+        : isApprovedCaptain
+          ? 'Verified Captain Account'
+          : 'Verification Pending';
+  const driverName = user?.name || 'Captain';
   const driverAvatar = user?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150';
-  const driverEmail = user?.email || 'driver@ridemesh.demo';
-  const driverPhone = user?.phone || '+91 98111 22334';
-  const driverRating = user?.rating || 4.8;
-  const driverRides = user?.totalRides || 142;
-  const vehicleName = user?.vehicle || 'Hyundai i20 (UP16AB1234)';
+  const driverEmail = user?.email || '';
+  const driverPhone = user?.phone || '';
+  const driverRating = user?.rating ?? 'New';
+  const driverRides = user?.totalRides || 0;
+  const vehicleName = user?.vehicle || 'No vehicle registered yet';
 
   // Passenger details
   const passengerName = user?.name || 'RideMesh Commuter';
@@ -226,20 +236,20 @@ export const Screen26_Profile = () => {
       label: 'Vehicle Details & RC',
       icon: <Car size={18} color="#2563EB" />,
       detail: vehicleName,
-      action: () => alert(`Registered Vehicle:\n${vehicleName}\nRC Status: Verified & Compliant`)
+      action: () => (isApprovedCaptain ? alert(`Registered Vehicle:\n${vehicleName}`) : goToScreen(35))
     },
     {
       id: 'verification',
       label: 'Driver Verification & Documents',
-      icon: <ShieldCheck size={18} color="#16A34A" />,
-      detail: 'Driving License & KYC Verified',
-      action: () => alert('DL Status: Verified (Valid till 2032)\nAadhaar KYC: Verified\nBackground Check: Cleared')
+      icon: <ShieldCheck size={18} color={isApprovedCaptain ? '#16A34A' : '#D97706'} />,
+      detail: captainStatusText,
+      action: () => goToScreen(37)
     },
     {
       id: 'earnings',
       label: 'Earnings & Settlement',
       icon: <TrendingUp size={18} color="#D97706" />,
-      detail: 'Today: ₹1,250 • Weekly: ₹4,820',
+      detail: isApprovedCaptain ? 'View completed earnings & settlements' : 'Unlocks after Captain verification',
       action: () => goToScreen(25)
     },
     {
@@ -496,12 +506,12 @@ export const Screen26_Profile = () => {
                 fontWeight: '800',
                 padding: '3px 10px',
                 borderRadius: 12,
-                background: isDriver ? '#EFF6FF' : '#F0FDF4',
-                color: isDriver ? '#1D4ED8' : '#15803D',
-                border: `1px solid ${isDriver ? '#BFDBFE' : '#BBF7D0'}`
+                background: isDriver ? (isApprovedCaptain ? '#DCFCE7' : '#FEF4DE') : '#F0FDF4',
+                color: isDriver ? (isApprovedCaptain ? '#15803D' : '#92400E') : '#15803D',
+                border: `1px solid ${isDriver ? (isApprovedCaptain ? '#BBF7D0' : '#F6D58E') : '#BBF7D0'}`
               }}
             >
-              {isDriver ? '🚗 Verified Driver Account' : '👤 Verified Passenger Account'}
+              {isDriver ? (isApprovedCaptain ? '🚗 Verified Captain Account' : `⏳ ${captainStatusText}`) : '👤 Verified Passenger Account'}
             </span>
           </div>
 
@@ -559,8 +569,17 @@ export const Screen26_Profile = () => {
                   {vehicleName}
                 </span>
               </div>
-              <span style={{ fontSize: '0.70rem', fontWeight: '800', color: '#16A34A', background: '#DCFCE7', padding: '2px 8px', borderRadius: 8 }}>
-                RC Verified
+              <span
+                style={{
+                  fontSize: '0.70rem',
+                  fontWeight: '800',
+                  color: isApprovedCaptain ? '#16A34A' : '#92400E',
+                  background: isApprovedCaptain ? '#DCFCE7' : '#FEF4DE',
+                  padding: '2px 8px',
+                  borderRadius: 8
+                }}
+              >
+                {isApprovedCaptain ? 'RC Verified' : 'Pending Review'}
               </span>
             </div>
           )}

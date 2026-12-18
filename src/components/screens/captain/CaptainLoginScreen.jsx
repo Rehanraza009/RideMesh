@@ -10,7 +10,7 @@ import { useRideMesh } from '../../../context/RideMeshContext';
 import { AndroidStatusBar } from '../../common/AndroidStatusBar';
 import { RideMeshLogo } from '../../common/RideMeshLogo';
 import { CaptainHeader, CaptainAlertBanner } from '../../captain/CaptainUI';
-import { authService } from '../../../services/authService';
+import { authService, isDemoModeAvailable } from '../../../services/authService';
 import { getCaptainAccountState } from '../../../services/captainService';
 import { Mail, Lock, Eye, EyeOff, ArrowRight, Globe, Loader2 } from 'lucide-react';
 import '../../../styles/captain.css';
@@ -309,38 +309,40 @@ export const CaptainLoginScreen = () => {
             </form>
           </div>
 
-          {/* Local Demo Access for Verified Captain Testing */}
-          <div
-            className="p-3 rounded-4 border mb-2"
-            style={{ backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)' }}
-          >
-            <div className="d-flex justify-content-between align-items-center mb-2">
-              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--rm-text-secondary)' }}>
-                APPROVED CAPTAIN DEMO ACCOUNT
-              </span>
-              <span style={{ fontSize: '0.68rem', color: 'var(--rm-text-muted)' }}>Testing only</span>
+          {/* Dev-only Demo Access when Firebase is deliberately unconfigured */}
+          {isDemoModeAvailable && (
+            <div
+              className="p-3 rounded-4 border mb-2"
+              style={{ backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)' }}
+            >
+              <div className="d-flex justify-content-between align-items-center mb-2">
+                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--rm-text-secondary)' }}>
+                  APPROVED CAPTAIN DEMO ACCOUNT
+                </span>
+                <span style={{ fontSize: '0.68rem', color: 'var(--rm-text-muted)' }}>Testing only</span>
+              </div>
+              <div className="d-flex flex-column gap-2">
+                <button
+                  type="button"
+                  onClick={handleNewCaptainOnboardingDemo}
+                  disabled={loading}
+                  className="rm-cap-btn-primary"
+                  style={{ minHeight: 42, fontSize: '0.84rem' }}
+                >
+                  <span>Test Captain Onboarding (Vehicle &amp; Docs)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCaptainDemo}
+                  disabled={loading}
+                  className="rm-cap-btn-secondary"
+                  style={{ minHeight: 42, fontSize: '0.84rem' }}
+                >
+                  <span>Continue as Approved Captain (Demo)</span>
+                </button>
+              </div>
             </div>
-            <div className="d-flex flex-column gap-2">
-              <button
-                type="button"
-                onClick={handleNewCaptainOnboardingDemo}
-                disabled={loading}
-                className="rm-cap-btn-primary"
-                style={{ minHeight: 42, fontSize: '0.84rem' }}
-              >
-                <span>Test Captain Onboarding (Vehicle &amp; Docs)</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCaptainDemo}
-                disabled={loading}
-                className="rm-cap-btn-secondary"
-                style={{ minHeight: 42, fontSize: '0.84rem' }}
-              >
-                <span>Continue as Approved Captain (Demo)</span>
-              </button>
-            </div>
-          </div>
+          )}
         </div>
 
         <div className="text-center pt-3">

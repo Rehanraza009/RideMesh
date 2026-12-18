@@ -108,16 +108,220 @@ export function validatePassengerCapacity(categoryId, requestedSeats) {
   return { valid: true, seats: seatsNum, error: '' };
 }
 
+/**
+ * Validates all Captain vehicle registration fields with specific per-field errors.
+ * Note: Format validation checks syntax only and does NOT claim RTO / Vahan verification.
+ */
+export function validateVehicleRegistrationInput(input = {}) {
+  const errors = {};
+  const category = String(input.category || 'cab');
+  const brand = String(input.brand || '').trim();
+  const model = String(input.model || '').trim();
+  const color = String(input.color || '').trim();
+  const yearNum = Number(input.year);
+  const maxYear = new Date().getFullYear() + 1;
+  const rcNumber = String(input.rcNumber || '').trim().toUpperCase().replace(/\s+/g, '');
+  const insuranceNumber = String(input.insuranceNumber || '').trim().toUpperCase().replace(/\s+/g, '');
+
+  if (brand.length < 2 || !/[a-zA-Z]/.test(brand)) {
+    errors.brand = 'Enter a valid vehicle manufacturer (e.g., Maruti, Hyundai, Honda).';
+  }
+  if (model.length < 1) {
+    errors.model = 'Enter your vehicle model name (e.g., Dzire, Splendor, RE).';
+  }
+
+  const plateCheck = validateIndianVehiclePlate(input.plate);
+  if (!plateCheck.valid) {
+    errors.plate = plateCheck.error;
+  }
+
+  if (color.length < 2 || !/^[a-zA-Z\s-]+$/.test(color)) {
+    errors.color = 'Enter a valid vehicle colour (letters only, e.g., Polar White).';
+  }
+
+  if (!Number.isInteger(yearNum) || yearNum < 2005 || yearNum > maxYear) {
+    errors.year = `Manufacturing year must be between 2005 and ${maxYear}.`;
+  }
+
+  const capCheck = validatePassengerCapacity(category, input.passengerCapacity);
+  if (!capCheck.valid) {
+    errors.passengerCapacity = capCheck.error;
+  }
+
+  if (!/^[A-Z0-9/-]{5,24}$/.test(rcNumber)) {
+    errors.rcNumber = 'Enter a valid RC number (5–24 alphanumeric characters).';
+  }
+
+  if (!/^[A-Z0-9/-]{5,32}$/.test(insuranceNumber)) {
+    errors.insuranceNumber = 'Enter a valid Insurance policy number (5–32 alphanumeric characters).';
+  }
+
+  const valid = Object.keys(errors).length === 0;
+  const firstError = valid ? '' : errors[Object.keys(errors)[0]];
+
+  return {
+    valid,
+    errors,
+    error: firstError,
+    normalized: {
+      category,
+      brand,
+      model,
+      plate: plateCheck.normalized,
+      color,
+      year: String(yearNum || ''),
+      passengerCapacity: capCheck.seats || 1,
+      rcNumber,
+      insuranceNumber
+    }
+  };
+}
+
+export const ALLOWED_DOCUMENT_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+export const ALLOWED_DOCUMENT_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
+export const DOCUMENT_MIN_BYTES = 5 * 1024; // 5 KB minimum to reject blank/corrupt files
+export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB upper bound before compression
+export const DOCUMENT_MIN_LONG_EDGE = 300;
+export const DOCUMENT_MIN_SHORT_EDGE = 200;
+
+export function getCaptainDocumentSpecs(categoryMeta = {}) {
+  const catName = categoryMeta?.name || 'Cab';
+  const permitRequired = Boolean(categoryMeta?.permitRequired);
+  return [
+    {
+      key: 'drivingLicence',
+      title: 'Driving Licence (DL)',
+      subtitle: 'Clear front photo showing licence number, photo & validity',
+      instructions:
+        'Place original DL on a flat surface in bright light. Ensure DL number, name, and expiry date are legible with all 4 corners inside the frame.',
+      required: true
+    },
+    {
+      key: 'rc',
+      title: 'Vehicle Registration Certificate (RC)',
+      subtitle: 'Original RC card or official DigiLocker RC image',
+      instructions:
+        'Registration number and owner details on the RC must match your registered vehicle. Avoid glare or cropped edges.',
+      required: true
+    },
+    {
+      key: 'insurance',
+      title: 'Vehicle Insurance Certificate',
+      subtitle: 'Active third-party or comprehensive motor policy',
+      instructions:
+        'Policy number, vehicle number, and valid coverage expiry date must be clearly readable.',
+      required: true
+    },
+    {
+      key: 'permit',
+      title: 'Commercial / State Permit',
+      subtitle: permitRequired
+        ? `Required for ${catName} commercial operations`
+        : 'Optional for private two-wheeler sharing',
+      instructions: permitRequired
+        ? 'Capture the active state or commercial carriage permit clearly showing validity dates.'
+        : 'Upload only if your state requires a transport permit for two-wheeler ride sharing.',
+      required: permitRequired
+    }
+  ];
+}
+
+export function validateCaptainDocumentFile(file) {
+  if (!file) {
+    return { valid: false, error: 'No document file selected.' };
+  }
+
+  const mime = String(file.type || '').toLowerCase().trim();
+  const name = String(file.name || '').toLowerCase().trim();
+  const hasAllowedExt = ALLOWED_DOCUMENT_EXTENSIONS.some((ext) => name.endsWith(ext));
+  const hasAllowedMime = mime ? ALLOWED_DOCUMENT_MIME_TYPES.includes(mime) : hasAllowedExt;
+
+  if (!hasAllowedMime && !hasAllowedExt) {
+    return {
+      valid: false,
+      error: 'Unsupported file format. Please choose a clear JPG, JPEG, PNG, or WebP image (no PDFs or videos).'
+    };
+  }
+
+  const size = Number(file.size);
+  if (!Number.isFinite(size) || size < DOCUMENT_MIN_BYTES) {
+    return {
+      valid: false,
+      error: 'Selected file is too small or unreadable (minimum 5 KB). Please select a clear photo of your document.'
+    };
+  }
+
+  if (size > DOCUMENT_MAX_BYTES) {
+    return {
+      valid: false,
+      error: 'Selected image exceeds the 10 MB limit. Please choose a smaller photo under 10 MB.'
+    };
+  }
+
+  return { valid: true, error: '' };
+}
+
+export function validateCaptainDocumentDimensions({ width, height } = {}) {
+  const w = Number(width);
+  const h = Number(height);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return { valid: false, error: 'Unable to read image dimensions. File may be corrupted.' };
+  }
+
+  const longEdge = Math.max(w, h);
+  const shortEdge = Math.min(w, h);
+  if (longEdge < DOCUMENT_MIN_LONG_EDGE || shortEdge < DOCUMENT_MIN_SHORT_EDGE) {
+    return {
+      valid: false,
+      error: `Image resolution (${w}x${h}) is too low to read document text. Capture a clearer photo (at least ${DOCUMENT_MIN_LONG_EDGE}x${DOCUMENT_MIN_SHORT_EDGE}px).`
+    };
+  }
+
+  return { valid: true, error: '' };
+}
+
+export function isCaptainApproved(profile) {
+  if (!profile) return false;
+  const normalizedStatus = String(profile.captainVerificationStatus || profile.verificationStatus || '').toUpperCase();
+  return Boolean(profile.verified === true && normalizedStatus === CAPTAIN_VERIFICATION_STATES.APPROVED);
+}
+
+export function getCaptainAccessState(profile, overrideStatus = null) {
+  const rawStatus =
+    overrideStatus ||
+    profile?.captainVerificationStatus ||
+    profile?.verificationStatus ||
+    CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE;
+  const normalizedStatus = String(rawStatus).toUpperCase();
+  const isApproved = Boolean(profile?.verified === true && normalizedStatus === CAPTAIN_VERIFICATION_STATES.APPROVED);
+
+  return {
+    verificationStatus: normalizedStatus,
+    isApproved,
+    canAccessLimitedDashboard: true,
+    canGoOnline: isApproved,
+    canPublishRides: isApproved,
+    canAcceptBookings: isApproved,
+    canAccessPayments: isApproved,
+    isVerificationLocked: !isApproved
+  };
+}
+
 export function resolveCaptainNextScreen({ profile, vehicles = [], verificationStatus }) {
-  if (verificationStatus === CAPTAIN_VERIFICATION_STATES.APPROVED) {
+  const normalizedStatus = String(verificationStatus || '').toUpperCase();
+  const hasExplicitUnverified =
+    profile && Object.prototype.hasOwnProperty.call(profile, 'verified') && profile.verified !== true;
+
+  if (normalizedStatus === CAPTAIN_VERIFICATION_STATES.APPROVED && !hasExplicitUnverified) {
     return 22;
   }
 
   if (
-    verificationStatus === CAPTAIN_VERIFICATION_STATES.DOCUMENTS_SUBMITTED ||
-    verificationStatus === CAPTAIN_VERIFICATION_STATES.VERIFICATION_PENDING ||
-    verificationStatus === CAPTAIN_VERIFICATION_STATES.REJECTED ||
-    verificationStatus === CAPTAIN_VERIFICATION_STATES.INFO_REQUIRED
+    normalizedStatus === CAPTAIN_VERIFICATION_STATES.DOCUMENTS_SUBMITTED ||
+    normalizedStatus === CAPTAIN_VERIFICATION_STATES.VERIFICATION_PENDING ||
+    normalizedStatus === CAPTAIN_VERIFICATION_STATES.REJECTED ||
+    normalizedStatus === CAPTAIN_VERIFICATION_STATES.INFO_REQUIRED ||
+    (normalizedStatus === CAPTAIN_VERIFICATION_STATES.APPROVED && hasExplicitUnverified)
   ) {
     return 37;
   }

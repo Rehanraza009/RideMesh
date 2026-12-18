@@ -26,30 +26,75 @@ import {
   TrendingUp,
   Users,
   DollarSign,
-  Calendar
+  Calendar,
+  Lock
 } from 'lucide-react';
+import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
 
 export const Screen25_SustainabilityDashboard = () => {
-  const { sustainabilityData, activeMode, goToScreen } = useRideMesh();
+  const { sustainabilityData, activeMode, goToScreen, user } = useRideMesh();
   const [period, setPeriod] = useState('weekly');
+  const [isApprovedCaptain, setIsApprovedCaptain] = useState(() => isCaptainApproved(user));
 
   const isDriver = activeMode === 'driver';
 
-  const driverEarnings = {
-    total: 2480,
-    completedRides: 16,
-    passengersServed: 42,
-    avgContribution: 155,
-    weeklyChart: [
-      { day: 'Mon', val: 340 },
-      { day: 'Tue', val: 420 },
-      { day: 'Wed', val: 510 },
-      { day: 'Thu', val: 380 },
-      { day: 'Fri', val: 590 },
-      { day: 'Sat', val: 240 },
-      { day: 'Sun', val: 0 }
-    ]
-  };
+  React.useEffect(() => {
+    let active = true;
+    if (!isDriver || !user?.uid) return undefined;
+    getCaptainAccountState(user.uid)
+      .then((state) => {
+        if (active && state?.accessState) {
+          setIsApprovedCaptain(Boolean(state.accessState.isApproved));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isDriver, user?.uid]);
+
+  const showLiveMetrics = Boolean(user?.isDemo || isApprovedCaptain);
+  const driverEarnings = showLiveMetrics
+    ? {
+        total: user?.isDemo ? 2480 : Number(user?.totalEarnings || 0),
+        completedRides: user?.isDemo ? 16 : Number(user?.totalRides || 0),
+        passengersServed: user?.isDemo ? 42 : Number(user?.passengersServed || 0),
+        avgContribution: user?.isDemo ? 155 : 0,
+        weeklyChart: user?.isDemo
+          ? [
+              { day: 'Mon', val: 340 },
+              { day: 'Tue', val: 420 },
+              { day: 'Wed', val: 510 },
+              { day: 'Thu', val: 380 },
+              { day: 'Fri', val: 590 },
+              { day: 'Sat', val: 240 },
+              { day: 'Sun', val: 0 }
+            ]
+          : [
+              { day: 'Mon', val: 0 },
+              { day: 'Tue', val: 0 },
+              { day: 'Wed', val: 0 },
+              { day: 'Thu', val: 0 },
+              { day: 'Fri', val: 0 },
+              { day: 'Sat', val: 0 },
+              { day: 'Sun', val: 0 }
+            ]
+      }
+    : {
+        total: 0,
+        completedRides: 0,
+        passengersServed: 0,
+        avgContribution: 0,
+        weeklyChart: [
+          { day: 'Mon', val: 0 },
+          { day: 'Tue', val: 0 },
+          { day: 'Wed', val: 0 },
+          { day: 'Thu', val: 0 },
+          { day: 'Fri', val: 0 },
+          { day: 'Sat', val: 0 },
+          { day: 'Sun', val: 0 }
+        ]
+      };
 
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--rm-bg)', justifyContent: 'space-between' }}>
@@ -80,6 +125,45 @@ export const Screen25_SustainabilityDashboard = () => {
         {/* ======================================================== */}
         {isDriver ? (
           <div style={{ padding: '0 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {!showLiveMetrics && (
+              <div
+                role="alert"
+                style={{
+                  background: '#FEF4DE',
+                  border: '1.5px solid #F6D58E',
+                  color: '#92400E',
+                  borderRadius: 16,
+                  padding: '12px 14px',
+                  fontSize: '0.78rem',
+                  fontWeight: '700',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Lock size={15} /> Payment &amp; settlement operations are disabled until Captain verification is completed.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => goToScreen(37)}
+                  style={{
+                    flexShrink: 0,
+                    background: '#235347',
+                    color: '#DAF1DE',
+                    border: 'none',
+                    borderRadius: 8,
+                    padding: '5px 10px',
+                    fontSize: '0.72rem',
+                    fontWeight: '800',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Status
+                </button>
+              </div>
+            )}
             {/* Total Earnings Highlight Card */}
             <div
               className="rm-card rm-card-highlight"

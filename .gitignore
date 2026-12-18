@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env
+android/app/google-services.json
 android/.gradle/
 android/build/
 android/app/build/

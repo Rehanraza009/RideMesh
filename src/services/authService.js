@@ -1,85 +1,104 @@
 // ==============================================================================
 // AUTH SERVICE (REUSABLE AUTH & SESSION MANAGEMENT)
+// Strictly uses real Firebase Auth when configured / in production builds.
 // ==============================================================================
 import {
   firebaseSignIn,
   firebaseSignUp,
   firebaseSignOut,
   firebaseResetPassword,
+  firebaseSendVerificationEmail,
+  firebaseRefreshCurrentUser,
   firebaseSubscribeAuth,
   firebaseGoogleSignIn,
   firebaseAppleSignIn
 } from '../firebase/auth';
+import { isFirebaseConfigured } from '../firebase/config';
 import { userService } from './userService';
+import { CAPTAIN_VERIFICATION_STATES } from './captainRules';
+
+export const isDemoModeAvailable = Boolean(import.meta.env.DEV && !isFirebaseConfigured);
 
 export const authService = {
-  // Register with email and password
+  // Register with email and password and create initial UID profile in Firestore
   async register(email, password, fullName, phone = '', role = 'passenger') {
+    const normalizedRole = role === 'driver' ? 'driver' : 'passenger';
     try {
       const user = await firebaseSignUp(email, password, fullName);
-      // Create user profile in Firestore
-      await userService.createOrUpdateProfile(user.uid, {
+      const nowIso = new Date().toISOString();
+      const profilePayload = {
         uid: user.uid,
         email: user.email,
         fullName: fullName || user.displayName || 'RideMesh User',
         phoneNumber: phone || '',
-        photoURL: user.photoURL || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-        role: role, // 'PASSENGER', 'DRIVER', or 'BOTH'
-        rating: 5.0,
+        photoURL: user.photoURL || '',
+        role: normalizedRole,
+        activeMode: normalizedRole,
+        emailVerified: Boolean(user.emailVerified),
+        phoneVerified: false,
+        verified: false,
+        captainVerificationStatus: normalizedRole === 'driver' ? CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE : null,
         totalRides: 0,
-        verified: true,
         preferences: {
           acRequired: true,
           musicAllowed: true,
           noSmoking: true,
           femaleDriverPreferred: false
         },
-        emergencyContacts: [
-          { name: 'Family', phone: '+91 98111 22334', relation: 'Family' }
-        ]
-      });
-      return { success: true, user };
+        emergencyContacts: [],
+        createdAt: nowIso
+      };
+
+      const savedProfile = await userService.createOrUpdateProfile(user.uid, profilePayload, false);
+      return { success: true, user, profile: savedProfile };
     } catch (error) {
       return { success: false, error: this._formatError(error) };
     }
   },
 
-  // Log in with email and password
+  // Log in with email and password via Firebase Auth
   async login(email, password) {
     const cleanEmail = (email || '').trim().toLowerCase();
 
-    // Check for development/demo accounts
-    if (cleanEmail === 'passenger@ridemesh.demo') {
-      if (password === 'RideMesh@123') {
-        return this.loginWithDemoAccount('passenger');
-      } else {
-        return { success: false, error: 'Incorrect password. Demo password is RideMesh@123' };
+    if (isDemoModeAvailable) {
+      if (cleanEmail === 'passenger@ridemesh.demo') {
+        if (password === 'RideMesh@123') return this.loginWithDemoAccount('passenger');
+        return { success: false, error: 'Incorrect password.' };
       }
-    }
-
-    if (cleanEmail === 'driver@ridemesh.demo') {
-      if (password === 'RideMesh@123') {
-        return this.loginWithDemoAccount('driver');
-      } else {
-        return { success: false, error: 'Incorrect password. Demo password is RideMesh@123' };
+      if (cleanEmail === 'driver@ridemesh.demo') {
+        if (password === 'RideMesh@123') return this.loginWithDemoAccount('driver');
+        return { success: false, error: 'Incorrect password.' };
       }
     }
 
     try {
       const user = await firebaseSignIn(email, password);
-      // Ensure profile exists
       let profile = await userService.getProfile(user.uid);
       if (!profile) {
+        const savedRole = localStorage.getItem('ridemesh_role');
+        const resolvedRole = savedRole === 'driver' ? 'driver' : 'passenger';
+        profile = await userService.createOrUpdateProfile(
+          user.uid,
+          {
+            uid: user.uid,
+            email: user.email,
+            fullName: user.displayName || 'RideMesh User',
+            phoneNumber: user.phoneNumber || '',
+            photoURL: user.photoURL || '',
+            role: resolvedRole,
+            activeMode: resolvedRole,
+            emailVerified: Boolean(user.emailVerified),
+            phoneVerified: false,
+            verified: false,
+            captainVerificationStatus: resolvedRole === 'driver' ? CAPTAIN_VERIFICATION_STATES.REGISTRATION_INCOMPLETE : null,
+            totalRides: 0,
+            createdAt: new Date().toISOString()
+          },
+          false
+        );
+      } else if (Boolean(user.emailVerified) !== Boolean(profile.emailVerified)) {
         profile = await userService.createOrUpdateProfile(user.uid, {
-          uid: user.uid,
-          email: user.email,
-          fullName: user.displayName || 'Mohd Rehan',
-          phoneNumber: '+91 98765 43210',
-          photoURL: user.photoURL || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-          role: 'passenger',
-          rating: 4.8,
-          totalRides: 24,
-          verified: true
+          emailVerified: Boolean(user.emailVerified)
         });
       }
       return { success: true, user, profile };
@@ -88,35 +107,39 @@ export const authService = {
     }
   },
 
-  // Log in with Google
   async loginWithGoogle() {
     try {
       const user = await firebaseGoogleSignIn();
-      const profile = await userService.getProfile(user.uid);
+      let profile = await userService.getProfile(user.uid);
       if (!profile) {
-        await userService.createOrUpdateProfile(user.uid, {
-          uid: user.uid,
-          email: user.email,
-          fullName: user.displayName,
-          photoURL: user.photoURL,
-          role: 'passenger',
-          rating: 5.0,
-          totalRides: 0,
-          verified: true
-        });
+        profile = await userService.createOrUpdateProfile(
+          user.uid,
+          {
+            uid: user.uid,
+            email: user.email,
+            fullName: user.displayName || 'RideMesh User',
+            photoURL: user.photoURL || '',
+            role: 'passenger',
+            activeMode: 'passenger',
+            emailVerified: Boolean(user.emailVerified),
+            phoneVerified: false,
+            verified: false,
+            totalRides: 0,
+            createdAt: new Date().toISOString()
+          },
+          false
+        );
       }
-      return { success: true, user };
+      return { success: true, user, profile };
     } catch (error) {
       return { success: false, error: this._formatError(error) };
     }
   },
 
-  // Log in with Apple
   async loginWithApple() {
     return this.loginWithGoogle();
   },
 
-  // Send password reset
   async forgotPassword(email) {
     try {
       await firebaseResetPassword(email);
@@ -126,31 +149,60 @@ export const authService = {
     }
   },
 
-  // Sign out
+  async sendVerificationEmail() {
+    try {
+      const res = await firebaseSendVerificationEmail();
+      return { success: true, message: `Verification email sent to ${res.email}.` };
+    } catch (error) {
+      return { success: false, error: this._formatError(error) };
+    }
+  },
+
+  async refreshVerificationStatus() {
+    try {
+      const currentUser = await firebaseRefreshCurrentUser();
+      if (!currentUser) return { success: false, emailVerified: false };
+      if (currentUser.emailVerified) {
+        await userService.createOrUpdateProfile(currentUser.uid, { emailVerified: true }).catch(() => {});
+      }
+      return { success: true, emailVerified: Boolean(currentUser.emailVerified), user: currentUser };
+    } catch (error) {
+      return { success: false, error: this._formatError(error), emailVerified: false };
+    }
+  },
+
   async logout() {
     await firebaseSignOut();
     return { success: true };
   },
 
-  // Subscribe to auth state changes
   onAuthStateChange(callback) {
     return firebaseSubscribeAuth(async (user) => {
       if (user) {
-        const profile = await userService.getProfile(user.uid);
-        callback({ user, profile });
+        try {
+          const profile = await userService.getProfile(user.uid);
+          callback({ user, profile });
+        } catch {
+          callback({ user, profile: null });
+        }
       } else {
         callback(null);
       }
     });
   },
 
-  // Log in with Demo Account (for instant zero-friction presentation & testing)
+  // Blocked in live Firebase / production builds
   async loginWithDemoAccount(emailOrKey) {
-    const key = (emailOrKey || '').toLowerCase();
-    let account = DEMO_ACCOUNTS.find(a => a.email.toLowerCase() === key || a.id === key);
-    if (!account) {
-      account = DEMO_ACCOUNTS[0]; // Fallback to Passenger
+    if (!isDemoModeAvailable) {
+      return {
+        success: false,
+        error: 'Demo quick login is disabled while connected to live Firebase. Please sign in with your real account.'
+      };
     }
+
+    const key = (emailOrKey || '').toLowerCase();
+    let account = DEMO_ACCOUNTS.find((a) => a.email.toLowerCase() === key || a.id === key);
+    if (!account) account = DEMO_ACCOUNTS[0];
 
     const uid = `demo_${account.id}`;
     let savedProfile = null;
@@ -189,7 +241,6 @@ export const authService = {
     return { success: true, user: mockUser, profile: mockProfile };
   },
 
-  // User-friendly error message formatter (never show raw stack traces)
   _formatError(error) {
     if (!error) return 'An unexpected error occurred. Please try again.';
     const code = error.code || '';
@@ -200,7 +251,13 @@ export const authService = {
       return 'An account with this email address already exists. Please login.';
     }
     if (code.includes('network-request-failed')) {
-      return "Network error. Please check your internet connection and retry.";
+      return 'Network error. Please check your internet connection and retry.';
+    }
+    if (code.includes('too-many-requests')) {
+      return 'Too many attempts. Please wait a few moments before trying again.';
+    }
+    if (code.includes('user-disabled')) {
+      return 'This account has been disabled. Please contact RideMesh support.';
     }
     if (code.includes('weak-password')) {
       return 'Password should be at least 6 characters long.';
@@ -208,40 +265,42 @@ export const authService = {
     if (code.includes('invalid-email')) {
       return 'Please enter a valid email address.';
     }
+    if (code.includes('permission-denied')) {
+      return 'Access denied by Firestore security rules. Please verify your account permissions.';
+    }
     return error.message || 'Authentication failed. Please try again.';
   }
 };
 
-export const DEMO_ACCOUNTS = [
-  {
-    id: 'passenger',
-    email: 'passenger@ridemesh.demo',
-    password: 'RideMesh@123',
-    name: 'Mohd Rehan',
-    phone: '+91 98765 43210',
-    role: 'passenger',
-    defaultMode: 'passenger',
-    roleLabel: 'Passenger Demo',
-    desc: 'Find and book rides',
-    avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-    rating: 4.9,
-    totalRides: 28,
-    vehicle: null
-  },
-  {
-    id: 'driver',
-    email: 'driver@ridemesh.demo',
-    password: 'RideMesh@123',
-    name: 'Rahul Sharma',
-    phone: '+91 98111 22334',
-    role: 'driver',
-    defaultMode: 'driver',
-    roleLabel: 'Driver Demo',
-    desc: 'Offer rides and earn',
-    avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-    rating: 4.8,
-    totalRides: 142,
-    vehicle: 'Hyundai i20 (UP16AB1234)'
-  }
-];
-
+export const DEMO_ACCOUNTS = isDemoModeAvailable
+  ? [
+      {
+        id: 'passenger',
+        email: 'passenger@ridemesh.demo',
+        name: 'Mohd Rehan',
+        phone: '+91 98765 43210',
+        role: 'passenger',
+        defaultMode: 'passenger',
+        roleLabel: 'Passenger Demo',
+        desc: 'Find and book rides',
+        avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+        rating: 4.9,
+        totalRides: 28,
+        vehicle: null
+      },
+      {
+        id: 'driver',
+        email: 'driver@ridemesh.demo',
+        name: 'Rahul Sharma',
+        phone: '+91 98111 22334',
+        role: 'driver',
+        defaultMode: 'driver',
+        roleLabel: 'Driver Demo',
+        desc: 'Offer rides and earn',
+        avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
+        rating: 4.8,
+        totalRides: 142,
+        vehicle: 'Hyundai i20 (UP16AB1234)'
+      }
+    ]
+  : [];
