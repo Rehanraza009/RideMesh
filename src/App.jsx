@@ -312,7 +312,13 @@ const MobileAppViewport = () => {
   return (
     <div className="rm-app-container">
       <main className="rm-app-viewport" id="rm-main-viewport">
-        <ActiveScreen />
+        <div
+          key={currentScreen}
+          className="w-100 h-100 rm-page-enter"
+          style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+        >
+          <ActiveScreen />
+        </div>
       </main>
 
       <NotificationCenter

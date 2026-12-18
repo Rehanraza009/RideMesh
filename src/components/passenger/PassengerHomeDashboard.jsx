@@ -39,7 +39,9 @@ import {
   CheckCircle2,
   UserPlus,
   History,
-  X
+  X,
+  Sun,
+  Moon
 } from 'lucide-react';
 
 const VEHICLE_ICON_ASSETS = {
@@ -129,6 +131,8 @@ export const PassengerHomeDashboard = ({
   rideHistory = { upcoming: [], completed: [], cancelled: [] },
   easyMode = false,
   ttsEnabled = true,
+  theme = 'light',
+  onToggleTheme,
   onToggleEasyMode,
   onToggleTts,
   onOpenSearch,
@@ -329,26 +333,41 @@ export const PassengerHomeDashboard = ({
           </div>
         </div>
 
-        <div className="d-flex align-items-center gap-2 flex-shrink-0">
+        <div className="d-flex align-items-center gap-1 flex-shrink-0">
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="btn btn-sm d-flex align-items-center justify-content-center rounded-3 border rm-theme-toggle-btn"
+              style={{ width: 36, height: 36, backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
+              aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              <span key={theme} className="d-inline-flex align-items-center justify-content-center rm-theme-icon-swap">
+                {theme === 'dark' ? <Moon size={17} /> : <Sun size={17} />}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenLanguagePicker}
             className="btn btn-sm d-flex align-items-center justify-content-center rounded-3 border"
-            style={{ width: 38, height: 38, backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
+            style={{ width: 36, height: 36, backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
             aria-label={t('auth.chooseLanguage')}
             title={t('auth.chooseLanguage')}
           >
-            <Globe size={18} />
+            <Globe size={17} />
           </button>
 
           <button
             type="button"
             onClick={onOpenNotifications}
             className="btn btn-sm d-flex align-items-center justify-content-center rounded-3 border position-relative"
-            style={{ width: 38, height: 38, backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
+            style={{ width: 36, height: 36, backgroundColor: 'var(--rm-surface-tint)', borderColor: 'var(--rm-border)', color: 'var(--rm-text-primary)' }}
             aria-label="Notifications"
           >
-            <Bell size={18} />
+            <Bell size={17} />
             <span
               className="position-absolute rounded-circle"
               style={{ width: 7, height: 7, backgroundColor: 'var(--rm-primary)', top: 7, right: 7 }}
@@ -359,7 +378,7 @@ export const PassengerHomeDashboard = ({
             type="button"
             onClick={onOpenProfile}
             className="p-0 rounded-3 overflow-hidden border"
-            style={{ width: 38, height: 38, borderColor: 'var(--rm-primary)', borderWidth: 1.5 }}
+            style={{ width: 36, height: 36, borderColor: 'var(--rm-primary)', borderWidth: 1.5 }}
             aria-label={t('nav.account')}
           >
             <img

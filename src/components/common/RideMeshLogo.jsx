@@ -36,6 +36,7 @@ export const RideMeshLogo = ({
             height: '100%',
             width: '100%',
             objectFit: 'contain',
+            borderRadius: 10,
             display: 'block'
           }}
         />
@@ -53,6 +54,7 @@ export const RideMeshLogo = ({
             height: h,
             width: h,
             objectFit: 'contain',
+            borderRadius: 10,
             display: 'block',
             flexShrink: 0
           }}
@@ -100,6 +102,7 @@ export const RideMeshLogo = ({
           height: fullSize,
           width: fullSize,
           objectFit: 'contain',
+          borderRadius: 24,
           display: 'block'
         }}
       />

@@ -159,6 +159,11 @@ export const RideMeshProvider = ({ children }) => {
             email: parsed.user.email || 'rehan.demo@gmail.com',
             phone: parsed.profile?.phoneNumber || '+91 98765 43210',
             phoneNumber: parsed.profile?.phoneNumber || '+91 98765 43210',
+            phoneVerified: parsed.profile?.phoneVerified ?? false,
+            dateOfBirth: parsed.profile?.dateOfBirth || '',
+            gender: parsed.profile?.gender || '',
+            address: parsed.profile?.address || '',
+            pendingEmailVerification: parsed.profile?.pendingEmailVerification || '',
             avatar: resolvedPhoto,
             rating: parsed.profile?.rating || 4.9,
             rides: parsed.profile?.totalRides || 28,
@@ -188,6 +193,11 @@ export const RideMeshProvider = ({ children }) => {
           email: authData.user.email || 'rehan@ridemesh.ai',
           phone: profile.phoneNumber || '+91 98765 43210',
           phoneNumber: profile.phoneNumber || '+91 98765 43210',
+          phoneVerified: profile.phoneVerified ?? false,
+          dateOfBirth: profile.dateOfBirth || '',
+          gender: profile.gender || '',
+          address: profile.address || '',
+          pendingEmailVerification: profile.pendingEmailVerification || '',
           avatar: resolvedPhoto,
           rating: profile.rating || 4.8,
           rides: profile.totalRides || 24,
@@ -255,6 +265,11 @@ export const RideMeshProvider = ({ children }) => {
       email: authUser.email || '',
       phone: profile?.phoneNumber || authUser.phoneNumber || '',
       phoneNumber: profile?.phoneNumber || authUser.phoneNumber || '',
+      phoneVerified: profile?.phoneVerified ?? false,
+      dateOfBirth: profile?.dateOfBirth || '',
+      gender: profile?.gender || '',
+      address: profile?.address || '',
+      pendingEmailVerification: profile?.pendingEmailVerification || '',
       avatar: profile?.photoURL !== undefined ? profile.photoURL : (authUser.photoURL || ''),
       emailVerified: Boolean(authUser.emailVerified ?? profile?.verified ?? false),
       rating: profile?.rating ?? null,
@@ -287,6 +302,26 @@ export const RideMeshProvider = ({ children }) => {
         if (parsed) {
           parsed.user = { ...(parsed.user || {}), photoURL: nextUrl };
           parsed.profile = { ...(parsed.profile || {}), photoURL: nextUrl };
+          localStorage.setItem('ridemesh_user_session', JSON.stringify(parsed));
+        }
+      }
+    } catch {
+      // ignore storage quota error
+    }
+  }, []);
+
+  // Sync updated personal info across Profile, Home Header & persistent session storage
+  const updateUserPersonalInfo = useCallback((profilePatch = {}) => {
+    setUser(prev => (prev ? { ...prev, ...profilePatch } : prev));
+    try {
+      const raw = localStorage.getItem('ridemesh_user_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed) {
+          if (profilePatch.fullName) {
+            parsed.user = { ...(parsed.user || {}), displayName: profilePatch.fullName };
+          }
+          parsed.profile = { ...(parsed.profile || {}), ...profilePatch };
           localStorage.setItem('ridemesh_user_session', JSON.stringify(parsed));
         }
       }
@@ -887,6 +922,7 @@ export const RideMeshProvider = ({ children }) => {
         user,
         setUser,
         updateUserAvatar,
+        updateUserPersonalInfo,
         setAuthSession,
         logout,
         authInitialized,

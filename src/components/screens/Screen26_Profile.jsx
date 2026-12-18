@@ -17,6 +17,7 @@ import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { RideMeshLogo } from '../common/RideMeshLogo';
+import { EditPersonalInfoView } from '../profile/EditPersonalInfoView';
 import { SUPPORTED_LANGUAGES } from '../../i18n/translations';
 import {
   getFirebaseStorageStatus,
@@ -55,7 +56,8 @@ import {
   Image as ImageIcon,
   Trash2,
   X,
-  Loader2
+  Loader2,
+  Edit3
 } from 'lucide-react';
 
 export const Screen26_Profile = () => {
@@ -63,6 +65,7 @@ export const Screen26_Profile = () => {
   const {
     user,
     updateUserAvatar,
+    updateUserPersonalInfo,
     role,
     activeMode,
     logout,
@@ -76,6 +79,9 @@ export const Screen26_Profile = () => {
   const currentLang = SUPPORTED_LANGUAGES.find(l => l.code === language) || SUPPORTED_LANGUAGES[0];
 
   const isDriver = role === 'driver' || activeMode === 'driver';
+
+  // Edit Personal Info screen state
+  const [isEditingPersonalInfo, setIsEditingPersonalInfo] = useState(false);
 
   // Profile photo picker/preview/upload states
   const fileInputRef = useRef(null);
@@ -212,8 +218,8 @@ export const Screen26_Profile = () => {
       id: 'personal',
       label: 'Personal Information',
       icon: <User size={18} color="#2563EB" />,
-      detail: driverEmail,
-      action: () => alert(`Driver: ${driverName}\nEmail: ${driverEmail}\nPhone: ${driverPhone}`)
+      detail: `${driverEmail} • ${driverPhone}`,
+      action: () => setIsEditingPersonalInfo(true)
     },
     {
       id: 'vehicle',
@@ -293,8 +299,8 @@ export const Screen26_Profile = () => {
       id: 'personal',
       label: 'Personal Information',
       icon: <User size={18} color="#2864F0" />,
-      detail: passengerEmail,
-      action: () => alert(`Passenger: ${passengerName}\nEmail: ${passengerEmail}\nPhone: ${passengerPhone}`)
+      detail: `${passengerEmail} • ${passengerPhone}`,
+      action: () => setIsEditingPersonalInfo(true)
     },
     {
       id: 'saved_places',
@@ -379,6 +385,7 @@ export const Screen26_Profile = () => {
 
   return (
     <div
+      className="rm-page-enter"
       style={{
         width: '100%',
         height: '100%',
@@ -514,6 +521,23 @@ export const Screen26_Profile = () => {
             </span>
           </div>
 
+          {/* Edit Personal Information Trigger */}
+          <button
+            type="button"
+            onClick={() => setIsEditingPersonalInfo(true)}
+            className="btn btn-sm d-inline-flex align-items-center gap-2 rounded-pill px-3 py-1 mt-3 rm-interactive-card"
+            style={{
+              background: 'var(--rm-surface-tint, #EDF8EF)',
+              color: 'var(--rm-primary, #235347)',
+              border: '1px solid var(--rm-border, #C8E2CF)',
+              fontSize: '0.78rem',
+              fontWeight: 700
+            }}
+          >
+            <Edit3 size={14} />
+            <span>Edit Personal Information</span>
+          </button>
+
           {/* Driver-Specific Vehicle Bar (Only shown for Driver) */}
           {isDriver && (
             <div
@@ -546,24 +570,25 @@ export const Screen26_Profile = () => {
         <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div
             style={{
-              background: '#FFFFFF',
+              background: 'var(--rm-surface-card, #FFFFFF)',
               borderRadius: 18,
-              border: '1.5px solid #E2E8F0',
+              border: '1.5px solid var(--rm-border, #E2E8F0)',
               overflow: 'hidden',
-              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.03)'
+              boxShadow: 'var(--rm-shadow-sm)'
             }}
           >
             {sectionsToRender.map((item, index) => (
               <div
                 key={item.id}
                 onClick={item.action}
+                className="rm-menu-row"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '13px 14px',
                   cursor: 'pointer',
-                  borderBottom: index < sectionsToRender.length - 1 ? '1px solid #F1F5F9' : 'none'
+                  borderBottom: index < sectionsToRender.length - 1 ? '1px solid var(--rm-border-subtle, #F1F5F9)' : 'none'
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -572,8 +597,8 @@ export const Screen26_Profile = () => {
                       width: 34,
                       height: 34,
                       borderRadius: 10,
-                      background: '#F8FAFC',
-                      border: '1px solid #E2E8F0',
+                      background: 'var(--rm-surface-tint, #F8FAFC)',
+                      border: '1px solid var(--rm-border, #E2E8F0)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center'
@@ -582,16 +607,16 @@ export const Screen26_Profile = () => {
                     {item.icon}
                   </div>
                   <div>
-                    <div style={{ fontSize: '0.88rem', fontWeight: '800', color: '#0F172A' }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: '800', color: 'var(--rm-text-primary, #0F172A)' }}>
                       {item.label}
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: 1 }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-muted, #64748B)', marginTop: 1 }}>
                       {item.detail}
                     </div>
                   </div>
                 </div>
 
-                <ChevronRight size={16} color="#94A3B8" />
+                <ChevronRight size={16} color="var(--rm-text-muted, #94A3B8)" />
               </div>
             ))}
           </div>
@@ -620,13 +645,26 @@ export const Screen26_Profile = () => {
             <span>Logout Account</span>
           </button>
 
-          {!isDriver && (
-            <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 6, opacity: 0.9 }}>
-              <RideMeshLogo variant="horizontal" size="sm" />
-            </div>
-          )}
+          <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 6, opacity: 0.9 }}>
+            <RideMeshLogo variant="horizontal" size="sm" />
+          </div>
         </div>
       </div>
+
+      {/* Edit Personal Information View */}
+      {isEditingPersonalInfo && (
+        <EditPersonalInfoView
+          user={user}
+          isDriver={isDriver}
+          defaultAvatar={isDriver ? driverAvatar : passengerAvatar}
+          onSaveSuccess={(patch) => {
+            updateUserPersonalInfo(patch);
+            setPhotoSuccess('Personal information saved.');
+          }}
+          onUpdateAvatar={updateUserAvatar}
+          onCancel={() => setIsEditingPersonalInfo(false)}
+        />
+      )}
 
       {/* Hidden Web Gallery File Picker Fallback */}
       <input

@@ -54,6 +54,8 @@ export const Screen8_HomePassenger = () => {
     toggleEasyMode,
     ttsEnabled,
     toggleTtsEnabled,
+    theme,
+    toggleTheme,
     rideHistory,
     searchParams,
     setSearchParams,
@@ -557,6 +559,8 @@ export const Screen8_HomePassenger = () => {
           rideHistory={rideHistory}
           easyMode={easyMode}
           ttsEnabled={ttsEnabled}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           onToggleEasyMode={toggleEasyMode}
           onToggleTts={toggleTtsEnabled}
           onOpenSearch={(focus) => openLocationSearch(focus, 'home')}

@@ -227,28 +227,57 @@ html, body {
   background-color: var(--rm-primary-light);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .btn-rm-primary:hover:not(:disabled) {
     background-color: var(--rm-primary-hover);
     border-color: var(--rm-primary-hover);
     color: #FFFFFF;
+    transform: translateY(-1px);
   }
-  .btn-rm-outline:hover:not(:disabled) {
+  .btn-rm-outline:hover:not(:disabled),
+  .rm-btn-outline-primary:hover:not(:disabled) {
     background-color: var(--rm-primary-light);
     border-color: var(--rm-primary);
+    transform: translateY(-1px);
   }
   .rm-interactive-card:hover {
-    transform: translateY(-1px);
+    transform: translateY(-1.5px);
     box-shadow: var(--rm-shadow-md);
+    border-color: var(--rm-primary-border);
+  }
+  .rm-menu-row:hover {
+    background-color: var(--rm-surface-tint);
+  }
+  .rm-theme-toggle-btn:hover {
+    border-color: var(--rm-primary) !important;
+    transform: translateY(-1px);
+  }
+  .rm-chip:hover {
+    border-color: var(--rm-primary-border);
+    background: var(--rm-primary-light);
+  }
+  .rm-nav-item:hover {
+    color: var(--rm-primary);
   }
 }
 
-.rm-interactive-card {
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+.rm-interactive-card,
+.rm-menu-row,
+.rm-theme-toggle-btn,
+.rm-btn {
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, opacity 0.18s ease;
 }
 
-.rm-interactive-card:active {
-  transform: scale(0.985);
+.rm-interactive-card:active,
+.rm-menu-row:active {
+  transform: scale(0.986);
+}
+
+.rm-btn:active:not(:disabled),
+.rm-theme-toggle-btn:active,
+.rm-nav-item:active {
+  transform: scale(0.95);
 }
 
 .rm-input-control {
@@ -595,8 +624,13 @@ html, body {
 }
 
 @keyframes rmFadeIn {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes rmThemeIconSwap {
+  from { opacity: 0; transform: rotate(-35deg) scale(0.75); }
+  to { opacity: 1; transform: rotate(0deg) scale(1); }
 }
 
 @keyframes rmSpin {
@@ -614,12 +648,16 @@ html, body {
 }
 
 .rm-logo-reveal {
-  animation: rmLogoReveal 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rmLogoReveal 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.rm-theme-icon-swap {
+  animation: rmThemeIconSwap 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .rm-fade-in,
 .rm-page-enter {
-  animation: rmFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rmFadeIn 0.19s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .rm-skeleton {

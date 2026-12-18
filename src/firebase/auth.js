@@ -7,6 +7,7 @@ import {
   signOut,
   sendPasswordResetEmail,
   updateProfile,
+  verifyBeforeUpdateEmail,
   onAuthStateChanged,
   GoogleAuthProvider,
   signInWithPopup
@@ -68,6 +69,67 @@ export const firebaseResetPassword = async (email) => {
     return sendPasswordResetEmail(auth, email);
   }
   return true;
+};
+
+export const firebaseUpdateAuthProfile = async ({ displayName, photoURL }) => {
+  if (isFirebaseConfigured && auth?.currentUser) {
+    const patch = {};
+    if (typeof displayName === 'string') patch.displayName = displayName;
+    if (typeof photoURL === 'string') patch.photoURL = photoURL;
+    if (Object.keys(patch).length > 0) {
+      await updateProfile(auth.currentUser, patch);
+    }
+    return { success: true };
+  }
+
+  try {
+    const stored = localStorage.getItem(OFFLINE_AUTH_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      if (typeof displayName === 'string') parsed.displayName = displayName;
+      if (typeof photoURL === 'string') parsed.photoURL = photoURL;
+      localStorage.setItem(OFFLINE_AUTH_KEY, JSON.stringify(parsed));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { success: true };
+};
+
+export const firebaseRequestEmailChange = async (newEmail) => {
+  const cleanEmail = (newEmail || '').trim();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { success: false, error: 'Please enter a valid email address.' };
+  }
+
+  if (isFirebaseConfigured && auth?.currentUser) {
+    try {
+      await verifyBeforeUpdateEmail(auth.currentUser, cleanEmail);
+      return {
+        success: true,
+        verificationSent: true,
+        message: `Verification link sent to ${cleanEmail}. Confirm it in your inbox to complete the email change.`
+      };
+    } catch (error) {
+      if (error?.code === 'auth/requires-recent-login') {
+        return {
+          success: false,
+          requiresReauth: true,
+          error: 'For security, please log out and sign back in before changing your email address.'
+        };
+      }
+      return {
+        success: false,
+        error: error?.message || 'Unable to send email verification link right now.'
+      };
+    }
+  }
+
+  return {
+    success: false,
+    requiresFirebaseAuth: true,
+    error: 'Email updates require live Firebase authentication verification and cannot be verified in offline/demo mode.'
+  };
 };
 
 export const firebaseSubscribeAuth = (callback) => {

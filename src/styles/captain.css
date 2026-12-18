@@ -57,9 +57,16 @@
   cursor: pointer;
 }
 
-.rm-cap-card-interactive:hover {
-  border-color: var(--rm-primary, #235347);
-  box-shadow: var(--rm-shadow-md, 0 6px 18px -4px rgba(5, 31, 32, 0.12));
+@media (hover: hover) and (pointer: fine) {
+  .rm-cap-card-interactive:hover {
+    border-color: var(--rm-primary, #235347);
+    box-shadow: var(--rm-shadow-md, 0 6px 18px -4px rgba(5, 31, 32, 0.12));
+    transform: translateY(-1.5px);
+  }
+}
+
+.rm-cap-card-interactive {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .rm-cap-card-interactive:active {
@@ -90,14 +97,21 @@
   box-shadow: 0 6px 16px rgba(35, 83, 71, 0.26);
 }
 
-.rm-cap-btn-primary:hover:not(:disabled) {
-  background-color: #163832;
-  border-color: #163832;
-  color: #FFFFFF;
+@media (hover: hover) and (pointer: fine) {
+  .rm-cap-btn-primary:hover:not(:disabled) {
+    background-color: #163832;
+    border-color: #163832;
+    color: #FFFFFF;
+    transform: translateY(-1px);
+  }
+}
+
+.rm-cap-btn-primary {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .rm-cap-btn-primary:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.975);
 }
 
 .rm-cap-btn-primary:disabled {
@@ -122,13 +136,20 @@
   transition: transform 0.15s ease, border-color 0.18s ease, background-color 0.18s ease;
 }
 
-.rm-cap-btn-secondary:hover:not(:disabled) {
-  border-color: var(--rm-primary, #235347);
-  background-color: var(--rm-surface-tint, #EDF8EF);
+@media (hover: hover) and (pointer: fine) {
+  .rm-cap-btn-secondary:hover:not(:disabled) {
+    border-color: var(--rm-primary, #235347);
+    background-color: var(--rm-surface-tint, #EDF8EF);
+    transform: translateY(-1px);
+  }
+}
+
+.rm-cap-btn-secondary {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .rm-cap-btn-secondary:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.975);
 }
 
 .rm-cap-input {
