@@ -213,6 +213,56 @@ export function resolveCoordinates(place, fallbackCoords = null) {
 }
 
 /**
+ * Identify a canonical Delhi NCR corridor hub key for known RideMesh locations.
+ * Returns null for arbitrary street/landmark names outside the preset corridor list.
+ * @param {string} placeName
+ * @returns {string|null}
+ */
+export function getCorridorHubKey(placeName = '') {
+  const query = String(placeName || '').trim().toLowerCase();
+  if (!query) return null;
+  if (query.includes('galgotias')) return 'GALGOTIAS_UNIVERSITY';
+  if (query.includes('pari chowk')) return 'PARI_CHOWK';
+  if (query.includes('knowledge park') || /\bkp\b/.test(query)) return 'KNOWLEDGE_PARK_2';
+  if (query.includes('alpha')) return 'ALPHA_1_COMMERCIAL';
+  if (query.includes('137')) return 'SECTOR_137_METRO';
+  if (query.includes('botanical')) return 'BOTANICAL_GARDEN';
+  if (query.includes('sector 18') || query.includes('dlf') || query.includes('atta')) return 'SECTOR_18_NOIDA';
+  if (query.includes('62') || query.includes('electronic')) return 'NOIDA_SECTOR_62';
+  if (query.includes('indirapuram')) return 'INDIRAPURAM_GHAZIABAD';
+  if (query.includes('connaught') || /\bcp\b/.test(query)) return 'CONNAUGHT_PLACE';
+  if (query.includes('india gate') || query.includes('kartavya')) return 'INDIA_GATE';
+  return null;
+}
+
+/**
+ * Return canonical corridor coordinates only when placeName matches a known corridor hub.
+ * @param {string} placeName
+ * @returns {{lat: number, lng: number, name: string}|null}
+ */
+export function matchVerifiedCorridorCoords(placeName = '') {
+  const key = getCorridorHubKey(placeName);
+  return key ? CORRIDOR_LOCATIONS[key] : null;
+}
+
+/**
+ * Check whether two location labels refer to the same RideMesh corridor hub or normalized name.
+ * @param {string} labelA
+ * @param {string} labelB
+ * @returns {boolean}
+ */
+export function areSameCorridorPlaces(labelA = '', labelB = '') {
+  const a = String(labelA || '').trim().toLowerCase();
+  const b = String(labelB || '').trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const hubA = getCorridorHubKey(a);
+  const hubB = getCorridorHubKey(b);
+  if (hubA && hubB && hubA === hubB) return true;
+  return false;
+}
+
+/**
  * Compute full route summary (validity, road distance in km, duration in minutes, corridor label)
  */
 export function calculateRouteSummary(from, to, fromCoords = null, toCoords = null) {

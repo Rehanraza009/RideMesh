@@ -30,6 +30,7 @@ import {
   RideConfirmationPanel
 } from '../passenger/MatchingAndSmartShareView';
 import { rideService } from '../../services/rideService';
+import { normalizeVehicleCategory, formatLocalTime12h } from '../../services/matchingEngine';
 import { calculateRouteSummary } from '../../services/geoUtils';
 import { startVoiceRecognition, speakText, stopSpeaking } from '../../services/voiceService';
 import {
@@ -145,7 +146,7 @@ export const Screen8_HomePassenger = () => {
     setSearchParams(prev => ({
       ...prev,
       from: val,
-      ...(coords ? { fromCoords: coords } : {})
+      fromCoords: coords && typeof coords.lat === 'number' ? coords : null
     }));
   }, [setSearchParams]);
 
@@ -154,7 +155,7 @@ export const Screen8_HomePassenger = () => {
     setSearchParams(prev => ({
       ...prev,
       to: val,
-      ...(coords ? { toCoords: coords } : {})
+      toCoords: coords && typeof coords.lat === 'number' ? coords : null
     }));
   }, [setSearchParams]);
 
@@ -188,20 +189,8 @@ export const Screen8_HomePassenger = () => {
   // Filtered matches for the chosen vehicle category
   const categoryMatches = useMemo(() => {
     if (!matchedRides || matchedRides.length === 0) return [];
-    const target = activeCategory.toLowerCase();
-    return matchedRides.filter((r) => {
-      const cat = (
-        r.vehicleCategory ||
-        (r.vehicle?.toLowerCase().includes('bike')
-          ? 'bike'
-          : r.vehicle?.toLowerCase().includes('auto')
-            ? 'auto'
-            : r.vehicle?.toLowerCase().includes('ertiga') || r.vehicle?.toLowerCase().includes('xl')
-              ? 'cab_xl'
-              : 'cab')
-      ).toLowerCase();
-      return cat === target;
-    });
+    const target = normalizeVehicleCategory(activeCategory);
+    return matchedRides.filter((r) => normalizeVehicleCategory(r) === target);
   }, [matchedRides, activeCategory]);
 
   // Shared carpool matches for SmartShare screen
@@ -241,7 +230,7 @@ export const Screen8_HomePassenger = () => {
   }, []);
 
   // STAGE 1 FIX: Single synchronous route validation & direct navigation to Vehicle Selection
-  const handleConfirmRouteToPlan = useCallback((fromVal, toVal, toCoords = null, fromCoords = null) => {
+  const handleConfirmRouteToPlan = useCallback((fromVal, toVal, toCoords = undefined, fromCoords = undefined) => {
     const cleanFrom = (fromVal || '').trim();
     const cleanTo = (toVal || '').trim();
     if (!cleanFrom || !cleanTo || cleanFrom.toLowerCase() === cleanTo.toLowerCase()) {
@@ -251,8 +240,8 @@ export const Screen8_HomePassenger = () => {
       return;
     }
 
-    const nextFromCoords = fromCoords || searchParams?.fromCoords || null;
-    const nextToCoords = toCoords || searchParams?.toCoords || null;
+    const nextFromCoords = fromCoords !== undefined ? fromCoords : (searchParams?.fromCoords || null);
+    const nextToCoords = toCoords !== undefined ? toCoords : (searchParams?.toCoords || null);
     const syncSummary = calculateRouteSummary(cleanFrom, cleanTo, nextFromCoords, nextToCoords);
 
     setFromLocationState(cleanFrom);
@@ -262,8 +251,8 @@ export const Screen8_HomePassenger = () => {
       ...prev,
       from: cleanFrom,
       to: cleanTo,
-      ...(nextFromCoords ? { fromCoords: nextFromCoords } : {}),
-      ...(nextToCoords ? { toCoords: nextToCoords } : {})
+      fromCoords: nextFromCoords,
+      toCoords: nextToCoords
     }));
 
     if (!syncSummary.isValid) {
@@ -309,30 +298,42 @@ export const Screen8_HomePassenger = () => {
 
   // Run RideMesh AI Matching Engine for selected vehicle category (Section 8)
   const handleFindBestRide = useCallback(async () => {
-    setHomeStep('matches');
-    await performRideSearch({
+    const liveTimeLabel = rideTimingMode === 'now' ? formatLocalTime12h() : scheduledTime;
+    const searchQuery = {
       from: fromLocation,
       to: toLocation,
       fromCoords: routeMetrics.fromCoords,
       toCoords: routeMetrics.toCoords,
-      date: scheduledDate,
-      time: rideTimingMode === 'now' ? '08:30 AM' : scheduledTime,
+      date: rideTimingMode === 'now' ? 'Today' : scheduledDate,
+      timingMode: rideTimingMode,
+      time: liveTimeLabel,
+      ...(rideTimingMode === 'now' ? { searchTimestampMs: Date.now() } : {}),
       passengers: passengerCount,
       preference: 'best',
       vehicleCategory: 'all'
-    });
-  }, [performRideSearch, fromLocation, toLocation, routeMetrics, scheduledDate, rideTimingMode, scheduledTime, passengerCount]);
+    };
+    setSearchParams(prev => ({
+      ...prev,
+      ...searchQuery,
+      vehicleCategory: activeCategory
+    }));
+    setHomeStep('matches');
+    await performRideSearch(searchQuery);
+  }, [performRideSearch, setSearchParams, activeCategory, fromLocation, toLocation, routeMetrics, scheduledDate, rideTimingMode, scheduledTime, passengerCount]);
 
   // Open Dedicated SmartShare Experience (Section 9)
   const handleOpenSmartShare = useCallback(async () => {
+    const liveTimeLabel = rideTimingMode === 'now' ? formatLocalTime12h() : scheduledTime;
     setHomeStep('smartshare');
     await performRideSearch({
       from: fromLocation,
       to: toLocation,
       fromCoords: routeMetrics.fromCoords,
       toCoords: routeMetrics.toCoords,
-      date: scheduledDate,
-      time: rideTimingMode === 'now' ? '08:30 AM' : scheduledTime,
+      date: rideTimingMode === 'now' ? 'Today' : scheduledDate,
+      timingMode: rideTimingMode,
+      time: liveTimeLabel,
+      ...(rideTimingMode === 'now' ? { searchTimestampMs: Date.now() } : {}),
       passengers: passengerCount,
       preference: 'best',
       vehicleCategory: 'all'
@@ -380,6 +381,7 @@ export const Screen8_HomePassenger = () => {
         to: toLocation,
         distanceKm: routeMetrics.distanceKm,
         durationMin: selectedCategoryObj?.durationMins || routeMetrics.durationMin,
+        seatsRequested: activeCategory === 'bike' ? 1 : passengerCount,
         paymentMethod,
         rideFor,
         ...(rideFor === 'someone_else'

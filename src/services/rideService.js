@@ -21,6 +21,7 @@ import {
   calculateRouteSummary
 } from './geoUtils';
 import { calculateRideFare } from './costCalculator';
+import { normalizeVehicleCategory, formatLocalTime12h } from './matchingEngine';
 
 export const RIDE_STATUS = {
   SCHEDULED: 'SCHEDULED',
@@ -33,15 +34,7 @@ export const RIDE_STATUS = {
   CANCELLED: 'CANCELLED'
 };
 
-const normalizeRideCategory = (r = {}) => {
-  const explicit = String(r.vehicleCategory || '').toLowerCase();
-  if (['bike', 'auto', 'cab', 'cab_xl'].includes(explicit)) return explicit;
-  const v = String(r.vehicle || '').toLowerCase();
-  if (v.includes('splendor') || v.includes('bike') || v.includes('pulsar')) return 'bike';
-  if (v.includes('auto')) return 'auto';
-  if (v.includes('ertiga') || v.includes('innova') || v.includes('xl') || v.includes('suv')) return 'cab_xl';
-  return 'cab';
-};
+const normalizeRideCategory = (r = {}) => normalizeVehicleCategory(r);
 
 /**
  * Verified Indian Mobility Candidate Dataset
@@ -411,8 +404,9 @@ export const rideService = {
     const timingMode = rideData.timingMode === 'now' ? 'now' : 'schedule';
     const dateVal = rideData.date || (timingMode === 'now' ? 'Today' : new Date().toISOString().slice(0, 10));
     const departureTimeVal = rideData.departureTime || (timingMode === 'now'
-      ? new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      ? formatLocalTime12h(new Date())
       : '08:30 AM');
+    const departureTimestampMs = timingMode === 'now' ? Date.now() : null;
 
     const payload = {
       driverId: rideData.driverId,
@@ -434,6 +428,7 @@ export const rideService = {
       date: dateVal,
       departureTime: departureTimeVal,
       time: departureTimeVal,
+      departureTimestampMs,
       totalSeats: requestedSeats,
       availableSeats: requestedSeats,
       occupiedSeats: 0,
@@ -498,15 +493,19 @@ export const rideService = {
         const nowIso = new Date().toISOString();
         const nextPrice = Number(updates.pricePerPassenger || current.pricePerPassenger || 60);
 
+        const nextTimingMode = updates.timingMode || current.timingMode || 'schedule';
+        const nextDepartureTime = updates.departureTime || (nextTimingMode === 'now' ? formatLocalTime12h(new Date()) : current.departureTime);
+
         tx.update(ref, {
           from: fromName,
           to: toName,
           fromCoords,
           toCoords,
           date: updates.date || current.date,
-          departureTime: updates.departureTime || current.departureTime,
-          time: updates.departureTime || current.departureTime,
-          timingMode: updates.timingMode || current.timingMode || 'schedule',
+          departureTime: nextDepartureTime,
+          time: nextDepartureTime,
+          timingMode: nextTimingMode,
+          departureTimestampMs: nextTimingMode === 'now' ? Date.now() : null,
           availableSeats: requestedAvail,
           seatsLeft: requestedAvail,
           totalSeats: occupied + requestedAvail,

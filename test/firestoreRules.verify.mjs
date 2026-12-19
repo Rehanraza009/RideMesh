@@ -22,7 +22,8 @@ import {
   runTransaction,
   serverTimestamp
 } from 'firebase/firestore';
-import { runRideMatching } from '../src/services/matchingEngine.js';
+import { runRideMatching, formatLocalTime12h } from '../src/services/matchingEngine.js';
+import { resolveCoordinates } from '../src/services/geoUtils.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'ridemesh-8acbe';
 
@@ -762,6 +763,330 @@ async function runVerification() {
       } finally {
         await deleteApp(p2Client.app).catch(() => {});
       }
+    });
+
+    // 13. Live Bike "now" ride publish + offline Captain + separate Passenger discovery & booking
+    await check('Approved Captain instant Bike ride (Galgotias -> Pari Chowk) is discovered and booked by separate Passenger', async () => {
+      const nowMs = Date.now();
+      const bikeRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Vikram Singh',
+        vehicle: 'Honda Splendor',
+        vehicleCategory: 'bike',
+        plate: 'UP16CD4321',
+        from: 'Galgotias University',
+        to: 'Pari Chowk',
+        fromCoords: resolveCoordinates('Galgotias University'),
+        toCoords: resolveCoordinates('Pari Chowk'),
+        timingMode: 'now',
+        date: 'Today',
+        departureTime: formatLocalTime12h(new Date(nowMs)),
+        departureTimestampMs: nowMs,
+        availableSeats: 1,
+        totalSeats: 1,
+        occupiedSeats: 0,
+        pricePerPassenger: 32,
+        cost: 32,
+        status: 'SCHEDULED'
+      });
+
+      // Even if Captain switches offline after publishing, published SCHEDULED ride stays discoverable
+      await setDoc(doc(cClient.db, 'users', captainUid), { isOnline: false }, { merge: true });
+
+      const paxSnaps = await getDocs(
+        query(collection(pClient.db, 'rides'), where('status', 'in', ['SCHEDULED', 'CONFIRMED']))
+      );
+      const openPool = paxSnaps.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => (r.availableSeats || 0) > 0);
+
+      const bikeMatch = await runRideMatching(
+        {
+          from: 'Galgotias University',
+          to: 'Pari Chowk',
+          fromCoords: resolveCoordinates('Galgotias University'),
+          toCoords: resolveCoordinates('Pari Chowk'),
+          timingMode: 'now',
+          time: formatLocalTime12h(new Date(nowMs)),
+          searchTimestampMs: nowMs,
+          passengers: 1,
+          vehicleCategory: 'bike'
+        },
+        openPool
+      );
+      const foundBike = bikeMatch.feasibleMatches.find((m) => m.id === bikeRideRef.id);
+      assert.ok(foundBike, 'Separate Passenger must discover Captain Bike ride published with timingMode=now');
+      assert.equal(foundBike.cost, 32);
+      assert.ok(foundBike.matchScore >= 45);
+
+      const bookingId = `${bikeRideRef.id}_${passengerUid}`;
+      await setDoc(doc(pClient.db, 'rideRequests', bookingId), {
+        rideId: bikeRideRef.id,
+        passengerId: passengerUid,
+        driverId: captainUid,
+        seatsRequested: 1,
+        estimatedCost: 32,
+        vehicle: 'Honda Splendor',
+        vehicleCategory: 'bike',
+        status: 'PENDING'
+      });
+      const bookedSnap = await getDoc(doc(cClient.db, 'rideRequests', bookingId));
+      assert.equal(bookedSnap.data().status, 'PENDING');
+      assert.equal(bookedSnap.data().estimatedCost, 32);
+    });
+
+    // 14. Exact Botanical Garden -> Noida Sector 62 Bike (10.36 km, ₹33) fresh booking, rebooking & duplicate prevention
+    let bgRideId = '';
+    let bgReqId = '';
+    await check('Botanical Garden -> Noida Sector 62 Bike (₹33) fresh booking, rebooking after cancel/decline & duplicate prevention succeed', async () => {
+      const nowMs = Date.now();
+      const bgRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Vikram Singh',
+        vehicle: 'Honda Splendor',
+        vehicleCategory: 'bike',
+        plate: 'UP16CD4321',
+        from: 'Botanical Garden',
+        to: 'Noida Sector 62',
+        fromCoords: resolveCoordinates('Botanical Garden'),
+        toCoords: resolveCoordinates('Noida Sector 62'),
+        timingMode: 'now',
+        date: 'Today',
+        departureTime: formatLocalTime12h(new Date(nowMs)),
+        departureTimestampMs: nowMs,
+        availableSeats: 1,
+        totalSeats: 1,
+        occupiedSeats: 0,
+        seatsLeft: 1,
+        pricePerPassenger: 33,
+        cost: 33,
+        distanceKm: 10.36,
+        durationMins: 10,
+        status: 'SCHEDULED',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        serverCreatedAt: serverTimestamp(),
+        serverUpdatedAt: serverTimestamp()
+      });
+      bgRideId = bgRideRef.id;
+      bgReqId = `${bgRideId}_${passengerUid}`;
+
+      // Pre-read missing deterministic booking returns exists() === false cleanly without permission error
+      const preSnap = await getDoc(doc(pClient.db, 'rideRequests', bgReqId));
+      assert.equal(preSnap.exists(), false);
+
+      // Fresh booking (exact Confirm Booking payload with merge: false + serverTimestamp)
+      await setDoc(
+        doc(pClient.db, 'rideRequests', bgReqId),
+        {
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          passengerName: 'Aarav Passenger',
+          passengerAvatar: '',
+          driverId: captainUid,
+          driverName: 'Vikram Singh',
+          from: 'Botanical Garden',
+          pickupPoint: 'Botanical Garden',
+          destination: 'Noida Sector 62',
+          vehicle: 'Honda Splendor',
+          vehicleCategory: 'bike',
+          plate: 'UP16CD4321',
+          seatsRequested: 1,
+          matchScore: 95,
+          routeMatch: 98,
+          timeMatch: 96,
+          detour: 0,
+          estimatedCost: 33,
+          distanceKm: 10.36,
+          durationMin: 8,
+          date: 'Today',
+          time: formatLocalTime12h(new Date(nowMs)),
+          status: 'PENDING',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp()
+        },
+        { merge: false }
+      );
+
+      // Duplicate PENDING booking or random-ID creation denied
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), {
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          driverId: captainUid,
+          seatsRequested: 1,
+          estimatedCost: 33,
+          status: 'PENDING'
+        }, { merge: true }),
+        'duplicate PENDING overwrite denied'
+      );
+
+      // Passenger cancels PENDING (with cancelledAt & cancelReason) and rebooks same ride cleanly
+      await setDoc(doc(pClient.db, 'rideRequests', bgReqId), {
+        status: 'CANCELLED',
+        cancelledAt: new Date().toISOString(),
+        cancelReason: 'Changed plan'
+      }, { merge: true });
+
+      // Attempting merge rebook that retains stale cancelledAt/cancelReason is denied by rules
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), {
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          driverId: captainUid,
+          seatsRequested: 1,
+          estimatedCost: 33,
+          status: 'PENDING',
+          updatedAt: new Date().toISOString()
+        }, { merge: true }),
+        'rebooking retaining stale cancelledAt/cancelReason denied'
+      );
+
+      // Attempting to inject stale acceptedAt/completedAt on fresh/rebooked PENDING request is denied
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), {
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          driverId: captainUid,
+          seatsRequested: 1,
+          estimatedCost: 33,
+          status: 'PENDING',
+          acceptedAt: new Date().toISOString(),
+          completedAt: new Date().toISOString()
+        }, { merge: false }),
+        'rebooking injecting stale acceptedAt/completedAt denied'
+      );
+
+      // Concurrent duplicate rebooking transactions: strictly one succeeds; stale fields are wiped
+      const rebookTx = (label) =>
+        runTransaction(pClient.db, async (tx) => {
+          const rRef = doc(pClient.db, 'rideRequests', bgReqId);
+          const rSnap = await tx.get(rRef);
+          if (rSnap.exists() && !['CANCELLED', 'DECLINED'].includes(rSnap.data().status)) {
+            throw new Error(`DUPLICATE_ACTIVE_BLOCKED:${label}`);
+          }
+          tx.set(rRef, {
+            rideId: bgRideId,
+            passengerId: passengerUid,
+            driverId: captainUid,
+            seatsRequested: 1,
+            estimatedCost: 33,
+            status: 'PENDING',
+            createdAt: rSnap.data()?.createdAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            serverUpdatedAt: serverTimestamp()
+          });
+        });
+      const rebookRace = await Promise.allSettled([rebookTx('t1'), rebookTx('t2')]);
+      assert.equal(rebookRace.filter((r) => r.status === 'fulfilled').length, 1, 'Only one concurrent rebook may win');
+      assert.equal(rebookRace.filter((r) => r.status === 'rejected').length, 1, 'Second concurrent rebook cannot overwrite active PENDING');
+
+      const rebookedSnap = await getDoc(doc(pClient.db, 'rideRequests', bgReqId));
+      assert.equal(rebookedSnap.data().status, 'PENDING');
+      assert.equal('cancelledAt' in rebookedSnap.data(), false);
+      assert.equal('cancelReason' in rebookedSnap.data(), false);
+      assert.equal('acceptedAt' in rebookedSnap.data(), false);
+      assert.equal('completedAt' in rebookedSnap.data(), false);
+
+      // Captain declines PENDING (with declinedAt), then Passenger rebooks cleanly without merge
+      await setDoc(doc(cClient.db, 'rideRequests', bgReqId), {
+        status: 'DECLINED',
+        declinedAt: new Date().toISOString()
+      }, { merge: true });
+      await setDoc(doc(pClient.db, 'rideRequests', bgReqId), {
+        rideId: bgRideId,
+        passengerId: passengerUid,
+        driverId: captainUid,
+        seatsRequested: 1,
+        estimatedCost: 33,
+        status: 'PENDING',
+        updatedAt: new Date().toISOString(),
+        serverUpdatedAt: serverTimestamp()
+      }, { merge: false });
+      const rebookedAfterDecline = await getDoc(doc(pClient.db, 'rideRequests', bgReqId));
+      assert.equal('declinedAt' in rebookedAfterDecline.data(), false);
+
+      // Premature completion BEFORE Captain accepts (while PENDING) denied for BOTH Passenger and Captain
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), { status: 'COMPLETED' }, { merge: true }),
+        'passenger premature completion while PENDING denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'rideRequests', bgReqId), { status: 'COMPLETED' }, { merge: true }),
+        'captain completing unaccepted PENDING request denied'
+      );
+
+      // Captain accepts with atomic seat allocation (1 -> 0)
+      await runTransaction(cClient.db, async (tx) => {
+        const rRef = doc(cClient.db, 'rideRequests', bgReqId);
+        const rideRef = doc(cClient.db, 'rides', bgRideId);
+        const rideSnap = await tx.get(rideRef);
+        const avail = Number(rideSnap.data().availableSeats || 0);
+        assert.equal(avail, 1);
+        tx.update(rideRef, {
+          availableSeats: 0,
+          seatsLeft: 0,
+          occupiedSeats: 1,
+          lastBookingRequestId: bgReqId,
+          status: 'CONFIRMED'
+        });
+        tx.update(rRef, { status: 'ACCEPTED', acceptedAt: new Date().toISOString() });
+      });
+
+      // Duplicate booking overwrite attempt while ACCEPTED must fail
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), {
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          driverId: captainUid,
+          seatsRequested: 1,
+          estimatedCost: 33,
+          status: 'PENDING'
+        }, { merge: false }),
+        'overwrite active ACCEPTED booking with PENDING denied'
+      );
+
+      const confirmedRide = await getDoc(doc(pClient.db, 'rides', bgRideId));
+      assert.equal(confirmedRide.data().availableSeats, 0);
+      assert.equal(confirmedRide.data().occupiedSeats, 1);
+    });
+
+    // 15. Premature ride completion prevention (Passenger blocked before Captain starts & finishes ride)
+    await check('Premature ride completion prevention blocks Passenger at ACCEPTED/IN_PROGRESS until Captain completes', async () => {
+      // While ACCEPTED (before Captain starts/finishes), Passenger cannot mark IN_PROGRESS or COMPLETED
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), { status: 'IN_PROGRESS' }, { merge: true }),
+        'passenger starting ride prematurely denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), { status: 'COMPLETED' }, { merge: true }),
+        'passenger completing ACCEPTED ride prematurely denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rides', bgRideId), { status: 'COMPLETED' }, { merge: true }),
+        'passenger completing rides doc prematurely denied'
+      );
+
+      // Captain starts ride (IN_PROGRESS); Passenger STILL cannot complete it prematurely
+      await setDoc(doc(cClient.db, 'rideRequests', bgReqId), { status: 'IN_PROGRESS' }, { merge: true });
+      await setDoc(doc(cClient.db, 'rides', bgRideId), { status: 'IN_PROGRESS' }, { merge: true });
+
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), { status: 'COMPLETED' }, { merge: true }),
+        'passenger completing IN_PROGRESS ride before Captain ends it denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rides', bgRideId), { status: 'COMPLETED' }, { merge: true }),
+        'passenger completing IN_PROGRESS rides doc denied'
+      );
+
+      // Only authorized Captain completes ride; Passenger cannot re-open or rebook a COMPLETED ride
+      await setDoc(doc(cClient.db, 'rideRequests', bgReqId), { status: 'COMPLETED' }, { merge: true });
+      await setDoc(doc(cClient.db, 'rides', bgRideId), { status: 'COMPLETED' }, { merge: true });
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), { status: 'PENDING' }, { merge: true }),
+        'passenger rebooking COMPLETED ride denied'
+      );
     });
 
     console.log(`\nALL ${passed} FIRESTORE SECURITY RULE & AUTH EMULATOR CHECKS PASSED!`);

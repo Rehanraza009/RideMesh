@@ -13,7 +13,9 @@ import {
   haversineDistanceKm,
   estimateRoadDistanceKm,
   estimateDrivingMinutes,
-  resolveCoordinates
+  resolveCoordinates,
+  areSameCorridorPlaces,
+  matchVerifiedCorridorCoords
 } from './geoUtils.js';
 import { calculateRideFare } from './costCalculator.js';
 
@@ -42,32 +44,115 @@ export const MATCHING_CONFIG = {
 };
 
 /**
- * Parse time string (e.g. '08:30 AM', '9:15', '14:20') to minutes from midnight.
+ * Format local clock time deterministically as "HH:MM AM/PM" regardless of OS locale quirks.
+ * @param {Date} [date=new Date()]
+ * @returns {string}
+ */
+export function formatLocalTime12h(date = new Date()) {
+  const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  let hours = d.getHours();
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  const period = hours >= 12 ? 'PM' : 'AM';
+  hours = hours % 12 || 12;
+  return `${String(hours).padStart(2, '0')}:${mins} ${period}`;
+}
+
+/**
+ * Parse time string (e.g. '08:30 AM', '1:35 p.m.', '14:20') to minutes from midnight.
  * @param {string} timeStr
  * @returns {number} Minutes from midnight (0 to 1439)
  */
 export function parseTimeToMinutes(timeStr) {
   if (!timeStr || typeof timeStr !== 'string') return 510; // Default 08:30 AM (510 min)
 
-  const clean = timeStr.trim().toUpperCase();
+  const clean = timeStr.trim().toUpperCase().replace(/\./g, '');
   const isPM = clean.includes('PM');
   const isAM = clean.includes('AM');
   const numbersPart = clean.replace(/[^\d:]/g, '');
   const [hourStr, minStr] = numbersPart.split(':');
 
   let hours = parseInt(hourStr || '8', 10);
-  const minutes = parseInt(minStr || '0', 10);
+  const minutes = Math.min(59, Math.max(0, parseInt(minStr || '0', 10) || 0));
+  if (Number.isNaN(hours)) return 510;
 
   if (isPM && hours < 12) hours += 12;
   if (isAM && hours === 12) hours = 0;
 
-  return (hours * 60) + minutes;
+  return ((hours % 24) * 60) + minutes;
+}
+
+/**
+ * Compute departure time difference in minutes between a Captain ride and Passenger query.
+ * Prefers exact epoch timestamps when both sides represent live/instant departures so
+ * timezones and midnight boundaries are handled accurately.
+ * @param {Object} driver
+ * @param {Object} passenger
+ * @returns {number}
+ */
+export function computeDepartureTimeDifferenceMin(driver = {}, passenger = {}) {
+  const dTs = typeof driver.departureTimestampMs === 'number' && Number.isFinite(driver.departureTimestampMs)
+    ? driver.departureTimestampMs
+    : (driver.timingMode === 'now' && driver.createdAt ? Date.parse(driver.createdAt) : NaN);
+  const pTs = typeof passenger.searchTimestampMs === 'number' && Number.isFinite(passenger.searchTimestampMs)
+    ? passenger.searchTimestampMs
+    : NaN;
+
+  if (Number.isFinite(dTs) && Number.isFinite(pTs)) {
+    return Math.round(Math.abs(dTs - pTs) / 60000);
+  }
+
+  const driverTimeMin = parseTimeToMinutes(driver.departureTime || driver.time);
+  const passengerTimeMin = parseTimeToMinutes(passenger.departureTime || passenger.time);
+  const rawDiff = Math.abs(driverTimeMin - passengerTimeMin);
+  return Math.min(rawDiff, 1440 - rawDiff);
+}
+
+/**
+ * Normalize vehicle category across Captain registration, Firestore rides, and Passenger selection.
+ * @param {Object|string} input
+ * @param {string} [fallbackVehicle='']
+ * @returns {'bike'|'auto'|'cab'|'cab_xl'}
+ */
+export function normalizeVehicleCategory(input = {}, fallbackVehicle = '') {
+  const explicitRaw = typeof input === 'string'
+    ? input
+    : (input?.vehicleCategory || input?.vehicleType || input?.category || '');
+  const explicit = String(explicitRaw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+
+  if (explicit === 'bike' || explicit === 'two_wheeler' || explicit === '2_wheeler' || explicit === 'motorcycle' || explicit === 'scooter') {
+    return 'bike';
+  }
+  if (explicit === 'auto' || explicit === 'auto_rickshaw' || explicit === 'three_wheeler') {
+    return 'auto';
+  }
+  if (explicit === 'cab_xl' || explicit === 'car_xl' || explicit === 'xl' || explicit === 'suv') {
+    return 'cab_xl';
+  }
+  if (explicit === 'cab' || explicit === 'cab_go' || explicit === 'car_go' || explicit === 'car' || explicit === 'sedan') {
+    return 'cab';
+  }
+
+  const vehicleText = typeof input === 'string' ? fallbackVehicle : (input?.vehicle || fallbackVehicle || '');
+  return inferVehicleCategory(vehicleText);
 }
 
 export function inferVehicleCategory(vehicleName = '') {
   if (!vehicleName) return 'cab';
   const v = String(vehicleName).toLowerCase();
-  if (v.includes('bike') || v.includes('splendor') || v.includes('pulsar') || v.includes('activa') || v.includes('motorcycle') || v.includes('scooter') || v.includes('bullet') || v.includes('royal enfield') || v.includes('two-wheeler')) {
+  if (
+    v.includes('bike') ||
+    v.includes('splendor') ||
+    v.includes('pulsar') ||
+    v.includes('activa') ||
+    v.includes('apache') ||
+    v.includes('shine') ||
+    v.includes('motorcycle') ||
+    v.includes('scooter') ||
+    v.includes('bullet') ||
+    v.includes('royal enfield') ||
+    v.includes('two-wheeler') ||
+    v.includes('2-wheeler')
+  ) {
     return 'bike';
   }
   if (v.includes('auto') || v.includes('rickshaw') || v.includes('bajaj re') || v.includes('tvs king') || v.includes('e-rickshaw') || v.includes('three-wheeler')) {
@@ -110,9 +195,7 @@ export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG
   }
 
   // 3. Time Window constraint
-  const driverTimeMin = parseTimeToMinutes(driver.departureTime || driver.time);
-  const passengerTimeMin = parseTimeToMinutes(passenger.departureTime || passenger.time);
-  const timeDifferenceMin = Math.abs(driverTimeMin - passengerTimeMin);
+  const timeDifferenceMin = computeDepartureTimeDifferenceMin(driver, passenger);
 
   if (timeDifferenceMin > config.maxTimeWindowMinutes) {
     return {
@@ -122,14 +205,37 @@ export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG
     };
   }
 
-  // 4. Spatial Corridor Proximity
-  const passOrigin = passenger.fromCoords?.lat ? passenger.fromCoords : resolveCoordinates(passenger.from || passenger.pickup);
-  const passDest = passenger.toCoords?.lat ? passenger.toCoords : resolveCoordinates(passenger.to || passenger.destination);
-  const driverOrigin = driver.fromCoords?.lat ? driver.fromCoords : resolveCoordinates(driver.from || driver.origin);
-  const driverDest = driver.toCoords?.lat ? driver.toCoords : resolveCoordinates(driver.to || driver.destination);
+  // 4. Spatial Corridor Proximity (reconcile OSM drift when both endpoints name the same corridor hub)
+  const passOriginLabel = passenger.from || passenger.pickup || '';
+  const passDestLabel = passenger.to || passenger.destination || '';
+  const driverOriginLabel = driver.from || driver.origin || '';
+  const driverDestLabel = driver.to || driver.destination || '';
 
-  const originDistKm = haversineDistanceKm(passOrigin, driverOrigin);
-  const destDistKm = haversineDistanceKm(passDest, driverDest);
+  const passOrigin = passenger.fromCoords?.lat ? passenger.fromCoords : resolveCoordinates(passOriginLabel);
+  const passDest = passenger.toCoords?.lat ? passenger.toCoords : resolveCoordinates(passDestLabel);
+  const driverOrigin = driver.fromCoords?.lat ? driver.fromCoords : resolveCoordinates(driverOriginLabel);
+  const driverDest = driver.toCoords?.lat ? driver.toCoords : resolveCoordinates(driverDestLabel);
+
+  const rawOriginDistKm = haversineDistanceKm(passOrigin, driverOrigin);
+  const rawDestDistKm = haversineDistanceKm(passDest, driverDest);
+  const originDistKm = areSameCorridorPlaces(passOriginLabel, driverOriginLabel)
+    ? Math.min(
+        rawOriginDistKm,
+        haversineDistanceKm(
+          matchVerifiedCorridorCoords(passOriginLabel) || passOrigin,
+          matchVerifiedCorridorCoords(driverOriginLabel) || driverOrigin
+        )
+      )
+    : rawOriginDistKm;
+  const destDistKm = areSameCorridorPlaces(passDestLabel, driverDestLabel)
+    ? Math.min(
+        rawDestDistKm,
+        haversineDistanceKm(
+          matchVerifiedCorridorCoords(passDestLabel) || passDest,
+          matchVerifiedCorridorCoords(driverDestLabel) || driverDest
+        )
+      )
+    : rawDestDistKm;
 
   if (originDistKm > config.maxOriginProximityKm) {
     return {
@@ -159,9 +265,10 @@ export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG
   }
 
   // 6. Vehicle Category constraint (if explicitly selected by passenger)
-  const reqCategory = (passenger.vehicleCategory || passenger.vehicleType || passenger.selectedVehicle || '').toLowerCase();
-  if (reqCategory && reqCategory !== 'all') {
-    const driverCategory = (driver.vehicleCategory || inferVehicleCategory(driver.vehicle || '')).toLowerCase();
+  const rawReqCategory = String(passenger.vehicleCategory || passenger.vehicleType || passenger.selectedVehicle || '').trim().toLowerCase();
+  if (rawReqCategory && rawReqCategory !== 'all') {
+    const reqCategory = normalizeVehicleCategory(rawReqCategory);
+    const driverCategory = normalizeVehicleCategory(driver);
     if (driverCategory && driverCategory !== reqCategory) {
       return {
         isFeasible: false,
@@ -184,25 +291,46 @@ export function checkHardConstraints(driver, passenger, config = MATCHING_CONFIG
  * @returns {Object} Feature dictionary with raw and normalized metrics
  */
 export function calculateMatchingFeatures(driver, passenger, config = MATCHING_CONFIG) {
-  const passOrigin = passenger.fromCoords?.lat ? passenger.fromCoords : resolveCoordinates(passenger.from || passenger.pickup);
-  const passDest = passenger.toCoords?.lat ? passenger.toCoords : resolveCoordinates(passenger.to || passenger.destination);
-  const driverOrigin = driver.fromCoords?.lat ? driver.fromCoords : resolveCoordinates(driver.from || driver.origin);
-  const driverDest = driver.toCoords?.lat ? driver.toCoords : resolveCoordinates(driver.to || driver.destination);
+  const passOriginLabel = passenger.from || passenger.pickup || '';
+  const passDestLabel = passenger.to || passenger.destination || '';
+  const driverOriginLabel = driver.from || driver.origin || '';
+  const driverDestLabel = driver.to || driver.destination || '';
+
+  const passOrigin = passenger.fromCoords?.lat ? passenger.fromCoords : resolveCoordinates(passOriginLabel);
+  const passDest = passenger.toCoords?.lat ? passenger.toCoords : resolveCoordinates(passDestLabel);
+  const driverOrigin = driver.fromCoords?.lat ? driver.fromCoords : resolveCoordinates(driverOriginLabel);
+  const driverDest = driver.toCoords?.lat ? driver.toCoords : resolveCoordinates(driverDestLabel);
 
   // 1. Spatial Route Corridor Overlap
   const directTripKm = estimateRoadDistanceKm(passOrigin, passDest);
   const driverTripKm = estimateRoadDistanceKm(driverOrigin, driverDest);
-  const originOffsetKm = haversineDistanceKm(passOrigin, driverOrigin);
-  const destOffsetKm = haversineDistanceKm(passDest, driverDest);
+  const rawOriginOffsetKm = haversineDistanceKm(passOrigin, driverOrigin);
+  const rawDestOffsetKm = haversineDistanceKm(passDest, driverDest);
+  const originOffsetKm = areSameCorridorPlaces(passOriginLabel, driverOriginLabel)
+    ? Math.min(
+        rawOriginOffsetKm,
+        haversineDistanceKm(
+          matchVerifiedCorridorCoords(passOriginLabel) || passOrigin,
+          matchVerifiedCorridorCoords(driverOriginLabel) || driverOrigin
+        )
+      )
+    : rawOriginOffsetKm;
+  const destOffsetKm = areSameCorridorPlaces(passDestLabel, driverDestLabel)
+    ? Math.min(
+        rawDestOffsetKm,
+        haversineDistanceKm(
+          matchVerifiedCorridorCoords(passDestLabel) || passDest,
+          matchVerifiedCorridorCoords(driverDestLabel) || driverDest
+        )
+      )
+    : rawDestOffsetKm;
 
   // Route similarity score: 1.0 when origins & destinations align closely
   const avgOffsetKm = (originOffsetKm + destOffsetKm) / 2;
   const routeCompatibility = Math.max(0.1, Math.min(1.0, 1 - (avgOffsetKm / (config.maxOriginProximityKm + 2))));
 
   // 2. Time Window Alignment
-  const driverTimeMin = parseTimeToMinutes(driver.departureTime || driver.time);
-  const passengerTimeMin = parseTimeToMinutes(passenger.departureTime || passenger.time);
-  const timeDiffMin = Math.abs(driverTimeMin - passengerTimeMin);
+  const timeDiffMin = computeDepartureTimeDifferenceMin(driver, passenger);
   const timeCompatibility = Math.max(0.0, Math.min(1.0, 1 - (timeDiffMin / config.maxTimeWindowMinutes)));
 
   // 3. Pickup Feasibility
@@ -369,7 +497,7 @@ export async function runRideMatching(passengerRequest, driverOffers = [], optio
     // Human explanation
     const explanation = generateMatchExplanation(driver, features, scoring.score);
 
-    const driverCategory = driver.vehicleCategory || inferVehicleCategory(driver.vehicle || '');
+    const driverCategory = normalizeVehicleCategory(driver);
 
     feasibleMatches.push({
       id: driver.id || driver.driverId,
@@ -427,6 +555,24 @@ export async function runRideMatching(passengerRequest, driverOffers = [], optio
 
   const endTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const computationTimeMs = Number((endTime - startTime).toFixed(2));
+
+  // Development-only diagnostic logging showing exact candidate evaluations and rejection reasons
+  if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) {
+    console.info('[RideMesh Matching Diagnostics]', {
+      query: {
+        from: passengerRequest?.from,
+        to: passengerRequest?.to,
+        timingMode: passengerRequest?.timingMode || 'schedule',
+        time: passengerRequest?.departureTime || passengerRequest?.time,
+        vehicleCategory: passengerRequest?.vehicleCategory || 'all',
+        passengers: passengerRequest?.passengers || 1
+      },
+      evaluatedCount: driverOffers.length,
+      feasibleCount: feasibleMatches.length,
+      rejectedCount: rejectedCandidates.length,
+      rejectedCandidates
+    });
+  }
 
   return {
     feasibleMatches,

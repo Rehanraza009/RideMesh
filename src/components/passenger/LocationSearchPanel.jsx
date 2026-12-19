@@ -8,6 +8,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { VERIFIED_PLACES } from '../../config/maps';
+import { matchVerifiedCorridorCoords } from '../../services/geoUtils';
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -74,13 +75,14 @@ export const LocationSearchPanel = ({
         const mapped = Array.isArray(data)
           ? data.map((item) => {
               const shortTitle = item.display_name ? item.display_name.split(',')[0].trim() : trimmed;
+              const canonical = matchVerifiedCorridorCoords(shortTitle) || matchVerifiedCorridorCoords(trimmed);
               return {
                 id: `osm_${item.place_id}`,
                 name: shortTitle,
                 address: item.display_name || '',
-                lat: parseFloat(item.lat),
-                lng: parseFloat(item.lon),
-                source: 'osm'
+                lat: canonical ? canonical.lat : parseFloat(item.lat),
+                lng: canonical ? canonical.lng : parseFloat(item.lon),
+                source: canonical ? 'corridor' : 'osm'
               };
             })
           : [];
@@ -150,7 +152,12 @@ export const LocationSearchPanel = ({
         setValidationMsg('Pickup and destination cannot be the same.');
         return;
       }
-      onConfirmRoute(nextFrom, nextTo, activeField === 'to' ? coords : null, activeField === 'from' ? coords : null);
+      onConfirmRoute(
+        nextFrom,
+        nextTo,
+        activeField === 'to' ? coords : undefined,
+        activeField === 'from' ? coords : undefined
+      );
       return;
     }
 

@@ -212,6 +212,7 @@ export const RideMeshProvider = ({ children }) => {
           verified: Boolean(profile.verified),
           captainVerificationStatus: profile.captainVerificationStatus || null,
           vehicle: profile.vehicle || null,
+          vehicleCategory: profile.vehicleCategory || null,
           createdAt: profile.createdAt || authData.user.metadata?.creationTime || '',
           updatedAt: profile.updatedAt || ''
         });
@@ -304,7 +305,8 @@ export const RideMeshProvider = ({ children }) => {
       rides: profile?.totalRides ?? 0,
       totalRides: profile?.totalRides ?? 0,
       verified: profile?.verified ?? false,
-      vehicle: profile?.vehicle || null
+      vehicle: profile?.vehicle || null,
+      vehicleCategory: profile?.vehicleCategory || null
     });
 
     setRoleState(normalizedRole);
@@ -506,6 +508,14 @@ export const RideMeshProvider = ({ children }) => {
         config: filters
       });
 
+      if (import.meta.env.DEV) {
+        console.info('[RideMesh] Firestore ride pool & matching summary:', {
+          fetchedOpenRides: availableDrivers.length,
+          feasibleMatches: matchOutput.feasibleMatches.length,
+          rejectedCount: matchOutput.rejectedCandidates.length
+        });
+      }
+
       setMatchedRides(matchOutput.feasibleMatches);
       setMatchingMetadata({
         computationTimeMs: matchOutput.computationTimeMs,
@@ -589,7 +599,7 @@ export const RideMeshProvider = ({ children }) => {
         vehicle: targetRide.vehicle || targetRide.vehicleCategory || 'Cab',
         vehicleCategory: targetRide.vehicleCategory || selectedVehicleCategory,
         plate: targetRide.plate || '',
-        seatsRequested: Number(searchParams.passengers || 1),
+        seatsRequested: Math.max(1, Number(targetRide.seatsRequested || searchParams.passengers || 1)),
         distanceKm: bookingDistanceKm,
         durationMin: bookingDurationMin
       });
@@ -1057,12 +1067,12 @@ export const RideMeshProvider = ({ children }) => {
     name: user?.name || 'Captain',
     todayRide: confirmedRide
       ? {
-          from: confirmedRide.from,
-          to: confirmedRide.to,
-          time: confirmedRide.departureTime || confirmedRide.time || '',
-          seatsFilled: `${confirmedRide.occupiedSeats || 0} / ${confirmedRide.totalSeats || confirmedRide.availableSeats || 0} seats filled`,
-          estimatedContribution: (confirmedRide.pricePerPassenger || 0) * Math.max(0, confirmedRide.occupiedSeats || 0)
-        }
+        from: confirmedRide.from,
+        to: confirmedRide.to,
+        time: confirmedRide.departureTime || confirmedRide.time || '',
+        seatsFilled: `${confirmedRide.occupiedSeats || 0} / ${confirmedRide.totalSeats || confirmedRide.availableSeats || 0} seats filled`,
+        estimatedContribution: (confirmedRide.pricePerPassenger || 0) * Math.max(0, confirmedRide.occupiedSeats || 0)
+      }
       : null,
     todayEarnings: 0,
     totalPassengers: driverRequests.filter((r) => ['ACCEPTED', 'COMPLETED'].includes(r.status)).length,

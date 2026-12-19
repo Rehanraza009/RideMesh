@@ -6,8 +6,12 @@ import {
   calculateMatchingFeatures,
   computeCompatibilityScore,
   runRideMatching,
+  normalizeVehicleCategory,
+  parseTimeToMinutes,
+  formatLocalTime12h,
   MATCHING_CONFIG
 } from '../src/services/matchingEngine.js';
+import { calculateRouteSummary, resolveCoordinates } from '../src/services/geoUtils.js';
 
 import {
   optimizePickupPoints,
@@ -265,5 +269,77 @@ describe('Research Evaluation Module & Benchmark Reproducibility', () => {
     assert.ok(csv.startsWith('Run_ID,Scenario,Strategy,Request_ID'));
     const lines = csv.trim().split('\n');
     assert.ok(lines.length > 1, 'CSV should have header plus data lines');
+  });
+});
+
+describe('Stage B Instant Bike Matching & Coordinate Consistency', () => {
+  test('Matches Captain Bike ride published with timingMode=now across real-time search and midnight wrap', async () => {
+    const nowMs = Date.now();
+    const bikeRide = {
+      id: 'bike_now_1',
+      driverId: 'cap_bike_1',
+      driverName: 'Arjun Captain',
+      vehicle: 'Honda Splendor',
+      vehicleCategory: 'bike',
+      from: 'Galgotias University',
+      to: 'Pari Chowk',
+      fromCoords: resolveCoordinates('Galgotias University'),
+      toCoords: resolveCoordinates('Pari Chowk'),
+      timingMode: 'now',
+      departureTime: formatLocalTime12h(new Date(nowMs - 3 * 60000)),
+      departureTimestampMs: nowMs - 3 * 60000,
+      availableSeats: 1,
+      pricePerPassenger: 32,
+      status: 'SCHEDULED'
+    };
+
+    const passSearch = {
+      from: 'Galgotias University',
+      to: 'Pari Chowk',
+      fromCoords: { lat: 28.3671232, lng: 77.5404599 }, // Real OSM Nominatim offset
+      toCoords: { lat: 28.4631285, lng: 77.5080985 },   // Real OSM Nominatim offset
+      timingMode: 'now',
+      time: formatLocalTime12h(new Date(nowMs)),
+      searchTimestampMs: nowMs,
+      passengers: 1,
+      vehicleCategory: 'bike'
+    };
+
+    const result = await runRideMatching(passSearch, [bikeRide]);
+    assert.equal(result.feasibleMatches.length, 1);
+    assert.equal(result.feasibleMatches[0].id, 'bike_now_1');
+    assert.equal(result.feasibleMatches[0].vehicleCategory, 'bike');
+    assert.ok(result.feasibleMatches[0].matchScore >= 70);
+
+    // Midnight boundary & dotted AM/PM locale string parsing
+    assert.equal(parseTimeToMinutes('1:35 p.m.'), 815);
+    assert.equal(parseTimeToMinutes('12:05 a.m.'), 5);
+    const midnightCheck = checkHardConstraints(
+      { ...bikeRide, departureTimestampMs: null, createdAt: null, timingMode: 'schedule', departureTime: '11:55 PM' },
+      { from: 'Galgotias University', to: 'Pari Chowk', time: '12:05 AM', passengers: 1, vehicleCategory: 'bike' }
+    );
+    assert.equal(midnightCheck.isFeasible, true);
+
+    // Expired "now" ride published 2 hours ago is properly rejected
+    const staleRide = {
+      ...bikeRide,
+      id: 'bike_stale_1',
+      departureTimestampMs: nowMs - 120 * 60000,
+      departureTime: formatLocalTime12h(new Date(nowMs - 120 * 60000))
+    };
+    const staleRes = await runRideMatching(passSearch, [staleRide]);
+    assert.equal(staleRes.feasibleMatches.length, 0);
+    assert.equal(staleRes.rejectedCandidates[0].rejectionCode, 'TIME_WINDOW_EXCEEDED');
+  });
+
+  test('Normalizes vehicle categories and produces consistent corridor distance summaries', () => {
+    assert.equal(normalizeVehicleCategory({ vehicle: 'Honda Splendor' }), 'bike');
+    assert.equal(normalizeVehicleCategory('Two-Wheeler'), 'bike');
+    assert.equal(normalizeVehicleCategory('Cab XL'), 'cab_xl');
+    assert.equal(normalizeVehicleCategory('Cab Go'), 'cab');
+
+    const capSummary = calculateRouteSummary('Galgotias University', 'Pari Chowk');
+    const passSummary = calculateRouteSummary('Galgotias University Campus', 'Pari Chowk Metro Station');
+    assert.equal(capSummary.distanceKm, passSummary.distanceKm);
   });
 });

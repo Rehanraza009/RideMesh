@@ -10,6 +10,7 @@ import {
   firestoreListenQuery,
   firestoreRunTransaction,
   firestoreDocRef,
+  firestoreServerTimestamp,
   COLLECTIONS
 } from '../firebase/firestore';
 import { auth, isFirebaseConfigured } from '../firebase/config';
@@ -42,66 +43,113 @@ export const rideRequestService = {
     if (!passengerId) {
       throw new Error('Please sign in to send a booking request.');
     }
-    if (!requestData?.rideId) {
+    const rideId = String(requestData?.rideId || '').trim();
+    if (!rideId) {
       throw new Error('Valid ride ID is required to send a booking request.');
     }
     const seatsRequested = Math.max(1, Number(requestData.seatsRequested || requestData.seats || 1));
 
-    // Verify ride exists and check duplicate active requests
-    const ride = await firestoreGetDoc(COLLECTIONS.RIDES, requestData.rideId);
-    if (!ride) {
-      throw new Error('Selected ride listing is no longer available.');
-    }
-    if (ride.driverId === passengerId) {
-      throw new Error('You cannot book your own published ride.');
-    }
-    if (ride.status !== 'SCHEDULED' && ride.status !== 'CONFIRMED') {
-      throw new Error('This ride is no longer accepting booking requests.');
-    }
-    if (Number(ride.availableSeats ?? 0) < seatsRequested) {
-      throw new Error('Not enough seats left on this ride.');
-    }
-
-    const deterministicId = `${requestData.rideId}_${passengerId}`;
-    const existingSnap = await firestoreGetDoc(COLLECTIONS.RIDE_REQUESTS, deterministicId).catch(() => null);
-    if (existingSnap && ACTIVE_REQUEST_STATUSES.includes(existingSnap.status)) {
-      throw new Error('You already have an active booking request for this ride.');
-    }
-
-    const expectedTotalCost = Number(ride.pricePerPassenger || 0) * seatsRequested;
-    const payload = {
-      rideId: requestData.rideId,
-      passengerId,
-      passengerName: requestData.passengerName || auth?.currentUser?.displayName || 'RideMesh Passenger',
-      passengerAvatar: requestData.passengerAvatar || '',
-      driverId: ride.driverId || requestData.driverId,
-      driverName: ride.driverName || requestData.driverName || 'Assigned Captain',
-      from: requestData.from || ride.from || '',
-      pickupPoint: requestData.pickupPoint || ride.from || '',
-      destination: requestData.destination || ride.to || '',
-      vehicle: ride.vehicle || requestData.vehicle || '',
-      vehicleCategory: ride.vehicleCategory || requestData.vehicleCategory || 'cab',
-      plate: ride.plate || requestData.plate || '',
-      seatsRequested,
-      matchScore: Number(requestData.matchScore || 0),
-      routeMatch: Number(requestData.routeMatch || 0),
-      timeMatch: Number(requestData.timeMatch || 0),
-      detour: Number(requestData.detour || 0),
-      estimatedCost: expectedTotalCost,
-      distanceKm: Number(requestData.distanceKm || ride.distanceKm || 0),
-      durationMin: Number(requestData.durationMin || ride.durationMins || 0),
-      date: ride.date || requestData.date || 'Today',
-      time: ride.departureTime || ride.time || requestData.time || '',
-      status: REQUEST_STATUS.PENDING
+    const deterministicId = `${rideId}_${passengerId}`;
+    const buildPayload = (rideDoc, createdAtOverride = null) => {
+      const unitFare = Number(rideDoc.pricePerPassenger ?? rideDoc.cost ?? 0);
+      const nowIso = new Date().toISOString();
+      return {
+        rideId,
+        passengerId,
+        passengerName: requestData.passengerName || auth?.currentUser?.displayName || 'RideMesh Passenger',
+        passengerAvatar: requestData.passengerAvatar || '',
+        driverId: rideDoc.driverId,
+        driverName: rideDoc.driverName || requestData.driverName || 'Assigned Captain',
+        from: requestData.from || rideDoc.from || '',
+        pickupPoint: requestData.pickupPoint || rideDoc.from || '',
+        destination: requestData.destination || rideDoc.to || '',
+        vehicle: rideDoc.vehicle || requestData.vehicle || '',
+        vehicleCategory: rideDoc.vehicleCategory || requestData.vehicleCategory || 'cab',
+        plate: rideDoc.plate || requestData.plate || '',
+        seatsRequested,
+        matchScore: Number(requestData.matchScore || 0),
+        routeMatch: Number(requestData.routeMatch || 0),
+        timeMatch: Number(requestData.timeMatch || 0),
+        detour: Number(requestData.detour || 0),
+        estimatedCost: unitFare * seatsRequested,
+        distanceKm: Number(requestData.distanceKm || rideDoc.distanceKm || 0),
+        durationMin: Number(requestData.durationMin || rideDoc.durationMins || 0),
+        date: rideDoc.date || requestData.date || 'Today',
+        time: rideDoc.departureTime || rideDoc.time || requestData.time || '',
+        status: REQUEST_STATUS.PENDING,
+        createdAt: createdAtOverride || nowIso,
+        updatedAt: nowIso
+      };
     };
 
-    const request = await firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, deterministicId, payload, false);
+    let request = null;
+    if (isFirebaseConfigured) {
+      request = await firestoreRunTransaction(async (tx) => {
+        const rideRef = firestoreDocRef(COLLECTIONS.RIDES, rideId);
+        const reqRef = firestoreDocRef(COLLECTIONS.RIDE_REQUESTS, deterministicId);
+        const rideSnap = await tx.get(rideRef);
+        if (!rideSnap.exists()) {
+          throw new Error('Selected ride listing is no longer available.');
+        }
+        const ride = rideSnap.data();
+        if (!ride.driverId) {
+          throw new Error('Ride listing is missing verified Captain ownership.');
+        }
+        if (ride.driverId === passengerId) {
+          throw new Error('You cannot book your own published ride.');
+        }
+        if (ride.status !== 'SCHEDULED' && ride.status !== 'CONFIRMED') {
+          throw new Error('This ride is no longer accepting booking requests.');
+        }
+        if (Number(ride.availableSeats ?? ride.seatsLeft ?? 0) < seatsRequested) {
+          throw new Error('Not enough seats left on this ride.');
+        }
+
+        const existingSnap = await tx.get(reqRef);
+        const existingData = existingSnap.exists() ? existingSnap.data() : null;
+        if (existingData && ACTIVE_REQUEST_STATUSES.includes(existingData.status)) {
+          throw new Error('You already have an active booking request for this ride.');
+        }
+        if (existingData && existingData.status === REQUEST_STATUS.COMPLETED) {
+          throw new Error('This ride booking is already completed.');
+        }
+
+        const payload = buildPayload(ride, existingData?.createdAt || null);
+        // Full document replacement (no merge) strips any stale acceptedAt/cancelledAt/completedAt/cancelReason fields on rebook
+        tx.set(reqRef, {
+          ...payload,
+          serverCreatedAt: existingData?.serverCreatedAt || firestoreServerTimestamp(),
+          serverUpdatedAt: firestoreServerTimestamp()
+        });
+        return { id: deterministicId, ...payload };
+      });
+    } else {
+      const ride = await firestoreGetDoc(COLLECTIONS.RIDES, rideId);
+      if (!ride) throw new Error('Selected ride listing is no longer available.');
+      if (!ride.driverId) throw new Error('Ride listing is missing verified Captain ownership.');
+      if (ride.driverId === passengerId) throw new Error('You cannot book your own published ride.');
+      if (ride.status !== 'SCHEDULED' && ride.status !== 'CONFIRMED') {
+        throw new Error('This ride is no longer accepting booking requests.');
+      }
+      if (Number(ride.availableSeats ?? ride.seatsLeft ?? 0) < seatsRequested) {
+        throw new Error('Not enough seats left on this ride.');
+      }
+      const existingSnap = await firestoreGetDoc(COLLECTIONS.RIDE_REQUESTS, deterministicId).catch(() => null);
+      if (existingSnap && ACTIVE_REQUEST_STATUSES.includes(existingSnap.status)) {
+        throw new Error('You already have an active booking request for this ride.');
+      }
+      if (existingSnap && existingSnap.status === REQUEST_STATUS.COMPLETED) {
+        throw new Error('This ride booking is already completed.');
+      }
+      const payload = buildPayload(ride, existingSnap?.createdAt || null);
+      request = await firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, deterministicId, payload, false);
+    }
 
     notificationService
       .createNotification({
-        recipientId: payload.driverId,
+        recipientId: request.driverId,
         title: 'New Ride Request',
-        message: `${payload.passengerName} requested ${seatsRequested} seat(s).`,
+        message: `${request.passengerName} requested ${seatsRequested} seat(s).`,
         type: 'ride',
         relatedId: request.id
       })

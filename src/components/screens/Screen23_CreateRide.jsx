@@ -26,6 +26,7 @@ import {
   MapPin
 } from 'lucide-react';
 import { rideService } from '../../services/rideService';
+import { formatLocalTime12h } from '../../services/matchingEngine';
 import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
 import { calculateRouteSummary, resolveCoordinates } from '../../services/geoUtils';
 
@@ -116,7 +117,7 @@ export const Screen23_CreateRide = () => {
     setErrorMsg('');
 
     const effectiveTime = timingMode === 'now'
-      ? new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      ? formatLocalTime12h(new Date())
       : timeStr;
     const effectiveDate = timingMode === 'now' ? 'Today' : dateStr;
 
@@ -630,6 +631,10 @@ export const Screen23_CreateRide = () => {
               mode="route-preview"
               origin={fromLocation}
               destination={toLocation}
+              fromCoords={routeSummary.fromCoords}
+              toCoords={routeSummary.toCoords}
+              distanceKm={routeSummary.distanceKm}
+              durationMin={routeSummary.durationMin}
               height="100%"
             />
             <div

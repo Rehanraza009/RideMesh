@@ -232,6 +232,8 @@ export const firestoreDocRef = (colName, docId) => {
   return doc(db, colName, docId);
 };
 
+export const firestoreServerTimestamp = () => serverTimestamp();
+
 export const firestoreRunTransaction = async (updateFn) => {
   if (ensureLiveFirestoreOrDevFallback()) {
     return runTransaction(db, updateFn);

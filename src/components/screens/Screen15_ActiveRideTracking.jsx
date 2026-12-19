@@ -100,6 +100,17 @@ export const Screen15_ActiveRideTracking = () => {
   const [isNavigating, setIsNavigating] = useState(false);
   const [liveStatusLabel, setLiveStatusLabel] = useState('');
   const [isCancelledByRemote, setIsCancelledByRemote] = useState(false);
+  // Authoritative Firestore lifecycle statuses (Passenger completion UI depends exclusively on Captain-authorized COMPLETED status)
+  const [authoritativeBookingStatus, setAuthoritativeBookingStatus] = useState(null);
+  const [authoritativeRideStatus, setAuthoritativeRideStatus] = useState(null);
+  const isAuthoritativelyCompleted =
+    authoritativeBookingStatus === REQUEST_STATUS.COMPLETED ||
+    authoritativeRideStatus === RIDE_STATUS.COMPLETED;
+  const isAuthoritativelyStarted =
+    authoritativeBookingStatus === REQUEST_STATUS.IN_PROGRESS ||
+    authoritativeRideStatus === RIDE_STATUS.IN_PROGRESS ||
+    isAuthoritativelyCompleted;
+
   // 6-Stage Ride Status Progression:
   // 1: Finding Ride, 2: Captain Assigned, 3: Captain Arriving,
   // 4: Captain Reached Pickup, 5: Ride Started, 6: Ride Completed
@@ -111,11 +122,14 @@ export const Screen15_ActiveRideTracking = () => {
   // Passenger real-time status subscription from backend/Firestore (NO fake simulation)
   useEffect(() => {
     if (isDriver) return;
+    setAuthoritativeBookingStatus(null);
+    setAuthoritativeRideStatus(null);
     const unsubs = [];
 
     if (activeRide?.id) {
       const unsubReq = rideRequestService.subscribeRequest(activeRide.id, (docData) => {
         if (!docData) return;
+        setAuthoritativeBookingStatus(docData.status || null);
         const nextStage = mapRequestOrRideStatusToStage(docData.status);
         if (nextStage === 0) {
           setIsCancelledByRemote(true);
@@ -137,6 +151,7 @@ export const Screen15_ActiveRideTracking = () => {
     if (rideDocId) {
       const unsubRide = rideService.subscribeRide(rideDocId, (rideDoc) => {
         if (!rideDoc) return;
+        setAuthoritativeRideStatus(rideDoc.status || null);
         const mappedStage = mapRequestOrRideStatusToStage(rideDoc.status);
         if (mappedStage === 0) {
           setIsCancelledByRemote(true);
@@ -228,6 +243,10 @@ export const Screen15_ActiveRideTracking = () => {
   };
 
   const handleConfirmEndRide = async () => {
+    if (!isDriver && !isAuthoritativelyCompleted) {
+      setShowEndRideModal(false);
+      return;
+    }
     setShowEndRideModal(false);
     if (!isDriver && completeActiveBooking) {
       completeActiveBooking();
@@ -960,17 +979,22 @@ export const Screen15_ActiveRideTracking = () => {
               </button>
             ) : (
               <button
-                onClick={() => setShowEndRideModal(true)}
+                type="button"
+                disabled={!isAuthoritativelyCompleted}
+                onClick={() => {
+                  if (isAuthoritativelyCompleted) setShowEndRideModal(true);
+                }}
                 style={{
                   flex: 1,
                   height: 38,
                   borderRadius: 12,
-                  background: '#ECFDF5',
-                  border: '1px solid #A7F3D0',
-                  color: '#059669',
+                  background: isAuthoritativelyCompleted ? '#ECFDF5' : 'var(--rm-surface-subtle, #F1F5F9)',
+                  border: isAuthoritativelyCompleted ? '1px solid #A7F3D0' : '1px solid var(--rm-border, #CBD5E1)',
+                  color: isAuthoritativelyCompleted ? '#059669' : 'var(--rm-text-muted, #64748B)',
                   fontSize: '0.76rem',
                   fontWeight: '800',
-                  cursor: 'pointer',
+                  cursor: isAuthoritativelyCompleted ? 'pointer' : 'not-allowed',
+                  opacity: isAuthoritativelyCompleted ? 1 : 0.78,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -978,7 +1002,13 @@ export const Screen15_ActiveRideTracking = () => {
                 }}
               >
                 <CheckCircle2 size={15} />
-                <span>Mark Ride Completed</span>
+                <span>
+                  {isAuthoritativelyCompleted
+                    ? 'Mark Ride Completed'
+                    : isAuthoritativelyStarted
+                      ? 'Ride Started • Captain Ends Trip'
+                      : 'Waiting for Captain to Start Ride'}
+                </span>
               </button>
             )}
           </div>
