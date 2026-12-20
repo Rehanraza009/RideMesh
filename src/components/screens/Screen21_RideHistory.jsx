@@ -19,12 +19,15 @@ import {
   MessageSquare,
   Share2,
   ShieldAlert,
-  RotateCcw
+  RotateCcw,
+  Wallet
 } from 'lucide-react';
+import { CaptainPaymentConfirmationList } from '../captain/CaptainPaymentConfirmationList';
+import { isCaptainApproved } from '../../services/captainService';
 
 export const Screen21_RideHistory = () => {
   const { t } = useTranslation();
-  const { rideHistory, activeRide, goToScreen, activeMode } = useRideMesh();
+  const { rideHistory, activeRide, goToScreen, activeMode, openPaymentForBooking, setActivePaymentBookingId, user, driverRequests } = useRideMesh();
   const [activeTab, setActiveTab] = useState(activeRide ? 'active' : 'upcoming'); // 'upcoming' | 'active' | 'completed' | 'cancelled'
 
   const upcomingRides = rideHistory?.upcoming || [];
@@ -280,6 +283,16 @@ export const Screen21_RideHistory = () => {
           {/* 3. COMPLETED TAB */}
           {activeTab === 'completed' && (
             <div>
+              {activeMode === 'driver' && user?.uid && (
+                <div style={{ marginBottom: 14 }}>
+                  <CaptainPaymentConfirmationList
+                    captainUid={user.uid}
+                    isApproved={isCaptainApproved(user)}
+                    driverRequests={driverRequests}
+                    showAlreadyPaid={true}
+                  />
+                </div>
+              )}
               <div style={{ fontSize: '0.74rem', fontWeight: '800', color: 'var(--rm-text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 Completed Trips
               </div>
@@ -324,9 +337,22 @@ export const Screen21_RideHistory = () => {
                         <Star size={13} color="#F59E0B" />
                         <span>Rate Captain</span>
                       </button>
+                      {activeMode !== 'driver' && (
+                        <button
+                          className="rm-btn rm-btn-primary rm-btn-sm"
+                          onClick={() => openPaymentForBooking(ride.id)}
+                          style={{ flex: 1, padding: '5px 10px', fontSize: '0.76rem' }}
+                        >
+                          <Wallet size={13} />
+                          <span>Payment</span>
+                        </button>
+                      )}
                       <button
                         className="rm-btn rm-btn-secondary rm-btn-sm"
-                        onClick={() => goToScreen(19)}
+                        onClick={() => {
+                          if (setActivePaymentBookingId) setActivePaymentBookingId(ride.id);
+                          goToScreen(19);
+                        }}
                         style={{ flex: 1, padding: '5px 10px', fontSize: '0.76rem' }}
                       >
                         <span>Receipt</span>

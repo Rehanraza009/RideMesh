@@ -32,6 +32,7 @@ export const COLLECTIONS = {
   VEHICLES: 'vehicles',
   RIDES: 'rides',
   RIDE_REQUESTS: 'rideRequests',
+  PAYMENTS: 'payments',
   CHATS: 'chats',
   NOTIFICATIONS: 'notifications',
   RATINGS: 'ratings',
@@ -109,15 +110,39 @@ export const firestoreAddDoc = async (colName, data) => {
   return { id: generatedId, ...payload };
 };
 
+function normalizeCondition(cond) {
+  if (Array.isArray(cond) && cond.length >= 3) {
+    return { field: String(cond[0]), op: String(cond[1]), value: cond[2] };
+  }
+  if (cond && typeof cond === 'object' && typeof cond.field === 'string' && cond.op) {
+    return cond;
+  }
+  return null;
+}
+
+function normalizeSortField(sortField) {
+  if (!sortField) return null;
+  if (typeof sortField === 'string') {
+    return { field: sortField, dir: 'desc' };
+  }
+  if (typeof sortField === 'object' && typeof sortField.field === 'string') {
+    return { field: sortField.field, dir: sortField.dir || 'desc' };
+  }
+  return null;
+}
+
 export const firestoreQueryDocs = async (colName, conditions = [], sortField = null, limitCount = 50) => {
+  const normalizedConditions = (conditions || []).map(normalizeCondition).filter(Boolean);
+  const normalizedSort = normalizeSortField(sortField);
+
   if (ensureLiveFirestoreOrDevFallback()) {
     const colRef = collection(db, colName);
     let q = query(colRef);
-    conditions.forEach((cond) => {
+    normalizedConditions.forEach((cond) => {
       q = query(q, where(cond.field, cond.op, cond.value));
     });
-    if (sortField) {
-      q = query(q, orderBy(sortField.field, sortField.dir || 'desc'));
+    if (normalizedSort) {
+      q = query(q, orderBy(normalizedSort.field, normalizedSort.dir));
     }
     if (limitCount) {
       q = query(q, limit(limitCount));
@@ -133,7 +158,7 @@ export const firestoreQueryDocs = async (colName, conditions = [], sortField = n
       try {
         const item = JSON.parse(localStorage.getItem(k));
         let match = true;
-        for (const cond of conditions) {
+        for (const cond of normalizedConditions) {
           if (cond.op === '==' && item[cond.field] !== cond.value) match = false;
         }
         if (match) results.push(item);
@@ -145,22 +170,29 @@ export const firestoreQueryDocs = async (colName, conditions = [], sortField = n
   return results.slice(0, limitCount);
 };
 
-export const firestoreListenDoc = (colName, docId, callback) => {
+export const firestoreListenDoc = (colName, docId, callback, onError = null) => {
   if (isFirebaseConfigured && db) {
-    const docRef = doc(db, colName, docId);
-    return onSnapshot(
-      docRef,
-      (snap) => {
-        if (snap.exists()) {
-          callback({ id: snap.id, ...snap.data() });
-        } else {
-          callback(null);
+    try {
+      const docRef = doc(db, colName, docId);
+      return onSnapshot(
+        docRef,
+        (snap) => {
+          if (snap.exists()) {
+            callback({ id: snap.id, ...snap.data() });
+          } else {
+            callback(null);
+          }
+        },
+        (err) => {
+          console.warn('[RideMesh Firestore Listener]:', err.message);
+          if (typeof onError === 'function') onError(err);
         }
-      },
-      (err) => {
-        console.warn('[RideMesh Firestore Listener]:', err.message);
-      }
-    );
+      );
+    } catch (err) {
+      console.warn('[RideMesh Firestore Listener]:', err.message);
+      if (typeof onError === 'function') onError(err);
+      return () => {};
+    }
   }
 
   if (!import.meta.env.DEV) {
@@ -185,29 +217,38 @@ export const firestoreListenQuery = (
   sortField = null,
   limitCount = 50
 ) => {
+  const normalizedConditions = (conditions || []).map(normalizeCondition).filter(Boolean);
+  const normalizedSort = normalizeSortField(sortField);
+
   if (isFirebaseConfigured && db) {
-    const colRef = collection(db, colName);
-    let q = query(colRef);
-    conditions.forEach((cond) => {
-      q = query(q, where(cond.field, cond.op, cond.value));
-    });
-    if (sortField) {
-      q = query(q, orderBy(sortField.field, sortField.dir || 'desc'));
-    }
-    if (limitCount) {
-      q = query(q, limit(limitCount));
-    }
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-        callback(docs);
-      },
-      (err) => {
-        console.warn('[RideMesh Firestore Query Listener]:', err.message);
-        if (typeof onError === 'function') onError(err);
+    try {
+      const colRef = collection(db, colName);
+      let q = query(colRef);
+      normalizedConditions.forEach((cond) => {
+        q = query(q, where(cond.field, cond.op, cond.value));
+      });
+      if (normalizedSort) {
+        q = query(q, orderBy(normalizedSort.field, normalizedSort.dir));
       }
-    );
+      if (limitCount) {
+        q = query(q, limit(limitCount));
+      }
+      return onSnapshot(
+        q,
+        (snapshot) => {
+          const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+          callback(docs);
+        },
+        (err) => {
+          console.warn('[RideMesh Firestore Query Listener]:', err.message);
+          if (typeof onError === 'function') onError(err);
+        }
+      );
+    } catch (err) {
+      console.warn('[RideMesh Firestore Query Setup]:', err.message);
+      if (typeof onError === 'function') onError(err);
+      return () => {};
+    }
   }
 
   if (!import.meta.env.DEV) {

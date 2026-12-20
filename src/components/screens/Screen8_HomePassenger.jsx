@@ -31,7 +31,7 @@ import {
 } from '../passenger/MatchingAndSmartShareView';
 import { rideService } from '../../services/rideService';
 import { normalizeVehicleCategory, formatLocalTime12h } from '../../services/matchingEngine';
-import { calculateRouteSummary } from '../../services/geoUtils';
+import { calculateRouteSummary, resolveCoordinates } from '../../services/geoUtils';
 import { startVoiceRecognition, speakText, stopSpeaking } from '../../services/voiceService';
 import {
   Bell,
@@ -99,7 +99,7 @@ export const Screen8_HomePassenger = () => {
 
   // Vehicle & Payment Selection
   const [activeCategory, setActiveCategory] = useState(selectedVehicleCategory || 'cab');
-  const [paymentMethod, setPaymentMethod] = useState('UPI');
+  const [paymentMethod, setPaymentMethod] = useState('Direct UPI');
   const [isCalculatingFares, setIsCalculatingFares] = useState(false);
   const [fareError, setFareError] = useState('');
 
@@ -143,12 +143,24 @@ export const Screen8_HomePassenger = () => {
 
   const setFromLocation = useCallback((val, coords = null) => {
     setFromLocationState(val);
+    const resolvedCoords = coords && typeof coords.lat === 'number' ? coords : null;
     setSearchParams(prev => ({
       ...prev,
       from: val,
-      fromCoords: coords && typeof coords.lat === 'number' ? coords : null
+      fromCoords: resolvedCoords
     }));
-  }, [setSearchParams]);
+    if (String(val || '').trim()) {
+      const cleanVal = String(val).trim();
+      setSelectedPickup({
+        name: cleanVal,
+        passengerWalk: '0 m',
+        driverDetour: '0 km',
+        timeSaved: '0 min',
+        matchScore: 95,
+        coords: resolvedCoords || resolveCoordinates(cleanVal)
+      });
+    }
+  }, [setSearchParams, setSelectedPickup]);
 
   const setToLocation = useCallback((val, coords = null) => {
     setToLocationState(val);
@@ -246,6 +258,14 @@ export const Screen8_HomePassenger = () => {
 
     setFromLocationState(cleanFrom);
     setToLocationState(cleanTo);
+    setSelectedPickup({
+      name: cleanFrom,
+      passengerWalk: '0 m',
+      driverDetour: '0 km',
+      timeSaved: '0 min',
+      matchScore: 95,
+      coords: nextFromCoords || resolveCoordinates(cleanFrom)
+    });
     addRecentPlace({ name: cleanTo, ...(nextToCoords || {}) });
     setSearchParams(prev => ({
       ...prev,
@@ -377,8 +397,16 @@ export const Screen8_HomePassenger = () => {
 
       const res = await confirmRideBooking({
         ...targetRide,
+        captainFrom: targetRide.from,
+        captainTo: targetRide.to,
+        passengerFrom: fromLocation,
+        passengerTo: toLocation,
         from: fromLocation,
         to: toLocation,
+        fromCoords: routeMetrics.fromCoords,
+        toCoords: routeMetrics.toCoords,
+        pickupPointName: selectedPickup?.name || fromLocation,
+        pickupCoords: selectedPickup?.coords || routeMetrics.fromCoords,
         distanceKm: routeMetrics.distanceKm,
         durationMin: selectedCategoryObj?.durationMins || routeMetrics.durationMin,
         seatsRequested: activeCategory === 'bike' ? 1 : passengerCount,
@@ -414,7 +442,7 @@ export const Screen8_HomePassenger = () => {
   ]);
 
   const cyclePaymentMethod = useCallback(() => {
-    setPaymentMethod(prev => (prev === 'UPI' ? 'Cash' : prev === 'Cash' ? 'Card' : 'UPI'));
+    setPaymentMethod(prev => (prev === 'Direct UPI' ? 'Cash' : 'Direct UPI'));
   }, []);
 
   // Voice Search Trigger (Stage 4 - localized SpeechRecognition with safe fallbacks)

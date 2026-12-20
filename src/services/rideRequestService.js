@@ -16,6 +16,13 @@ import {
 import { auth, isFirebaseConfigured } from '../firebase/config';
 import { isCaptainApproved } from './captainRules';
 import { notificationService } from './notificationService';
+import { isValidUpiId, STAGE_C1_PAYMENT_METHODS } from './paymentRules';
+
+function normalizeBookingPaymentMethod(method) {
+  const upper = String(method || '').trim().toUpperCase();
+  if (upper === 'CASH') return STAGE_C1_PAYMENT_METHODS.CASH;
+  return STAGE_C1_PAYMENT_METHODS.DIRECT_UPI;
+}
 
 export const REQUEST_STATUS = {
   PENDING: 'PENDING',
@@ -53,6 +60,13 @@ export const rideRequestService = {
     const buildPayload = (rideDoc, createdAtOverride = null) => {
       const unitFare = Number(rideDoc.pricePerPassenger ?? rideDoc.cost ?? 0);
       const nowIso = new Date().toISOString();
+      const passengerFrom = String(requestData.from || requestData.pickupPoint || rideDoc.from || '').trim();
+      const passengerPickupPoint = String(requestData.pickupPoint || passengerFrom || rideDoc.from || '').trim();
+      const passengerDestination = String(requestData.destination || rideDoc.to || '').trim();
+      const normalizeCoords = (c) =>
+        c && typeof c.lat === 'number' && typeof c.lng === 'number'
+          ? { lat: c.lat, lng: c.lng }
+          : null;
       return {
         rideId,
         passengerId,
@@ -60,9 +74,14 @@ export const rideRequestService = {
         passengerAvatar: requestData.passengerAvatar || '',
         driverId: rideDoc.driverId,
         driverName: rideDoc.driverName || requestData.driverName || 'Assigned Captain',
-        from: requestData.from || rideDoc.from || '',
-        pickupPoint: requestData.pickupPoint || rideDoc.from || '',
-        destination: requestData.destination || rideDoc.to || '',
+        from: passengerFrom,
+        pickupPoint: passengerPickupPoint,
+        destination: passengerDestination,
+        fromCoords: normalizeCoords(requestData.fromCoords),
+        toCoords: normalizeCoords(requestData.toCoords),
+        pickupCoords: normalizeCoords(requestData.pickupCoords) || normalizeCoords(requestData.fromCoords),
+        captainFrom: rideDoc.from || '',
+        captainTo: rideDoc.to || '',
         vehicle: rideDoc.vehicle || requestData.vehicle || '',
         vehicleCategory: rideDoc.vehicleCategory || requestData.vehicleCategory || 'cab',
         plate: rideDoc.plate || requestData.plate || '',
@@ -72,6 +91,7 @@ export const rideRequestService = {
         timeMatch: Number(requestData.timeMatch || 0),
         detour: Number(requestData.detour || 0),
         estimatedCost: unitFare * seatsRequested,
+        paymentMethod: normalizeBookingPaymentMethod(requestData.paymentMethod),
         distanceKm: Number(requestData.distanceKm || rideDoc.distanceKm || 0),
         durationMin: Number(requestData.durationMin || rideDoc.durationMins || 0),
         date: rideDoc.date || requestData.date || 'Today',
@@ -171,6 +191,13 @@ export const rideRequestService = {
     }
 
     if (isFirebaseConfigured) {
+      const driverProfile = actorUid
+        ? await firestoreGetDoc(COLLECTIONS.USERS, actorUid).catch(() => null)
+        : null;
+      const captainUpiId =
+        driverProfile?.upiId && isValidUpiId(driverProfile.upiId) ? driverProfile.upiId.trim() : null;
+      const captainUpiName = driverProfile?.upiPayeeName || driverProfile?.fullName || driverProfile?.name || null;
+
       await firestoreRunTransaction(async (tx) => {
         const reqRef = firestoreDocRef(COLLECTIONS.RIDE_REQUESTS, requestId);
         const reqSnap = await tx.get(reqRef);
@@ -216,6 +243,7 @@ export const rideRequestService = {
         });
         tx.update(reqRef, {
           status: REQUEST_STATUS.ACCEPTED,
+          ...(captainUpiId ? { captainUpiId, captainUpiName } : {}),
           acceptedAt: nowIso,
           updatedAt: nowIso
         });
@@ -250,6 +278,13 @@ export const rideRequestService = {
     }
 
     if (isFirebaseConfigured) {
+      const driverProfile = actorUid
+        ? await firestoreGetDoc(COLLECTIONS.USERS, actorUid).catch(() => null)
+        : null;
+      const captainUpiId =
+        driverProfile?.upiId && isValidUpiId(driverProfile.upiId) ? driverProfile.upiId.trim() : null;
+      const captainUpiName = driverProfile?.upiPayeeName || driverProfile?.fullName || driverProfile?.name || null;
+
       await firestoreRunTransaction(async (tx) => {
         const reqRef = firestoreDocRef(COLLECTIONS.RIDE_REQUESTS, requestId);
         const reqSnap = await tx.get(reqRef);
@@ -344,6 +379,9 @@ export const rideRequestService = {
     if (!actorUid || (driverId && actorUid !== driverId)) {
       throw new Error('Unauthorized: Captain session mismatch.');
     }
+    if (!rideId) {
+      throw new Error('Valid ride ID is required to update ride lifecycle.');
+    }
     const driverProfile = await firestoreGetDoc(COLLECTIONS.USERS, actorUid).catch(() => null);
     if ((isFirebaseConfigured || driverProfile) && !isCaptainApproved(driverProfile)) {
       throw new Error('Trip controls require authorized Captain verification.');
@@ -354,26 +392,108 @@ export const rideRequestService = {
       throw new Error(`Unsupported ride status transition: ${nextStatus}`);
     }
 
-    const relatedReqs = await firestoreQueryDocs(COLLECTIONS.RIDE_REQUESTS, [
-      { field: 'rideId', op: '==', value: rideId },
-      { field: 'driverId', op: '==', value: actorUid }
-    ]).catch(() => []);
+    const rideDoc = await firestoreGetDoc(COLLECTIONS.RIDES, rideId);
+    if (!rideDoc) {
+      throw new Error('Ride listing not found.');
+    }
+    if (rideDoc.driverId && rideDoc.driverId !== actorUid) {
+      throw new Error('Unauthorized: you can only update your own rides.');
+    }
 
-    const activePassengerReqs = (relatedReqs || []).filter((r) =>
-      ['ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status)
+    const currentRideStatus = String(rideDoc.status || 'CONFIRMED').toUpperCase();
+    if (currentRideStatus === 'COMPLETED' || currentRideStatus === 'CANCELLED') {
+      if (currentRideStatus === nextStatus) {
+        return { success: true, status: nextStatus, updatedRequests: 0, alreadyAtStatus: true };
+      }
+      throw new Error(`Ride is already ${currentRideStatus.toLowerCase()}.`);
+    }
+
+    if (currentRideStatus === nextStatus) {
+      return { success: true, status: nextStatus, updatedRequests: 0, alreadyAtStatus: true };
+    }
+
+    // Strict lifecycle progression guard:
+    // SCHEDULED/CONFIRMED/ACCEPTED -> ARRIVING -> ARRIVED -> IN_PROGRESS -> COMPLETED
+    const allowedFromByTarget = {
+      ARRIVING: ['SCHEDULED', 'CONFIRMED', 'ACCEPTED'],
+      ARRIVED: ['SCHEDULED', 'CONFIRMED', 'ACCEPTED', 'ARRIVING'],
+      IN_PROGRESS: ['ARRIVED'],
+      COMPLETED: ['IN_PROGRESS'],
+      CANCELLED: ['SCHEDULED', 'CONFIRMED', 'ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS']
+    };
+    const validPredecessors = allowedFromByTarget[nextStatus] || [];
+    if (!validPredecessors.includes(currentRideStatus)) {
+      if (nextStatus === 'IN_PROGRESS') {
+        throw new Error('Confirm "At Pickup" (ARRIVED) before starting the ride.');
+      }
+      if (nextStatus === 'COMPLETED') {
+        throw new Error('Start the ride (IN_PROGRESS) before marking it completed.');
+      }
+      throw new Error(`Cannot change ride from ${currentRideStatus} to ${nextStatus}.`);
+    }
+
+    // Query strictly by single indexed field driverId (avoids requiring composite rideId+driverId index on live Firestore)
+    const driverOwnedReqs = await firestoreQueryDocs(COLLECTIONS.RIDE_REQUESTS, [
+      { field: 'driverId', op: '==', value: actorUid }
+    ]);
+
+    const lifecycleRank = {
+      ACCEPTED: 2,
+      ARRIVING: 3,
+      ARRIVED: 4,
+      IN_PROGRESS: 5,
+      COMPLETED: 6
+    };
+    const targetRank = lifecycleRank[nextStatus] || 99;
+    const activePassengerReqs = (driverOwnedReqs || []).filter(
+      (r) =>
+        r.rideId === rideId &&
+        ['ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status) &&
+        (nextStatus === 'CANCELLED' || (lifecycleRank[r.status] || 0) < targetRank)
     );
 
-    if (rideId) {
-      await firestoreSetDoc(COLLECTIONS.RIDES, rideId, { status: nextStatus });
-    }
+    const captainUpiId =
+      driverProfile?.upiId && isValidUpiId(driverProfile.upiId) ? driverProfile.upiId.trim() : null;
+    const captainUpiName = driverProfile?.upiPayeeName || driverProfile?.fullName || driverProfile?.name || null;
+    const nowIso = new Date().toISOString();
+
+    await firestoreSetDoc(COLLECTIONS.RIDES, rideId, {
+      status: nextStatus,
+      updatedAt: nowIso
+    });
 
     await Promise.all(
       activePassengerReqs.map((r) =>
-        firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, r.id, { status: nextStatus })
+        firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, r.id, {
+          status: nextStatus,
+          updatedAt: nowIso,
+          ...(nextStatus === 'ARRIVING' ? { arrivingAt: nowIso } : {}),
+          ...(nextStatus === 'ARRIVED' ? { arrivedAt: nowIso } : {}),
+          ...(nextStatus === 'IN_PROGRESS' ? { startedAt: nowIso } : {}),
+          ...(nextStatus === 'COMPLETED' ? { completedAt: nowIso } : {}),
+          ...(captainUpiId ? { captainUpiId, captainUpiName } : {})
+        })
       )
     );
 
     return { success: true, status: nextStatus, updatedRequests: activePassengerReqs.length };
+  },
+
+  // Attach verified Captain UPI ID exclusively onto participant-only COMPLETED/active booking doc
+  async syncCaptainUpiToBooking({ bookingId, upiId, upiPayeeName = '' }) {
+    if (!isFirebaseConfigured || !bookingId) return;
+    const actorUid = auth?.currentUser?.uid;
+    if (!actorUid) throw new Error('Authentication required.');
+    const cleanUpi = upiId && isValidUpiId(upiId) ? upiId.trim() : null;
+    const reqDoc = await firestoreGetDoc(COLLECTIONS.RIDE_REQUESTS, bookingId);
+    if (!reqDoc || reqDoc.driverId !== actorUid) {
+      throw new Error('Unauthorized booking UPI update.');
+    }
+    await firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, bookingId, {
+      captainUpiId: cleanUpi,
+      captainUpiName: cleanUpi ? (upiPayeeName || reqDoc.driverName || 'RideMesh Captain') : null,
+      updatedAt: new Date().toISOString()
+    });
   },
 
   // Real-time listener for a single request

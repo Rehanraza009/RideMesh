@@ -94,5 +94,14 @@ export const VERIFIED_PLACES = [
     lng: 77.4985,
     category: 'College',
     popular: true
+  },
+  {
+    id: 'jamia_millia',
+    name: 'Jamia Millia Islamia',
+    address: 'Maulana Mohammad Ali Jauhar Marg, Jamia Nagar, New Delhi 110025',
+    lat: 28.5616,
+    lng: 77.2802,
+    category: 'College',
+    popular: false
   }
 ];

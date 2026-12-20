@@ -24,8 +24,10 @@ import {
   getCaptainAccountState,
   getCaptainAccessState,
   setCaptainOnlineStatus,
+  formatVehicleLabel,
   CAPTAIN_VERIFICATION_STATES
 } from '../../services/captainService';
+import { CaptainPaymentConfirmationList } from '../captain/CaptainPaymentConfirmationList';
 import {
   Bell,
   Wallet,
@@ -104,8 +106,8 @@ export const Screen22_DriverDashboard = () => {
 
   const registeredVehicle = accountState?.vehicles?.[0];
   const vehicleSummary = registeredVehicle
-    ? `${registeredVehicle.brand || ''} ${registeredVehicle.model || ''} (${registeredVehicle.registrationMasked || registeredVehicle.registrationNumber || 'Registered'})`.trim()
-    : (effectiveProfile?.vehicle || 'No vehicle registered yet');
+    ? formatVehicleLabel(registeredVehicle, 'Registered Vehicle')
+    : formatVehicleLabel(effectiveProfile?.vehicle, 'No vehicle registered yet');
 
   const realCompletedRides = driverRides.filter((r) => r.status === 'COMPLETED');
   const realCompletedCount = realCompletedRides.length > 0 ? realCompletedRides.length : Number(effectiveProfile?.totalRides || 0);
@@ -543,6 +545,16 @@ export const Screen22_DriverDashboard = () => {
             </span>
           </button>
         </div>
+
+        {/* Pending Captain Payment Confirmations (Stage C2) */}
+        {isApproved && effectiveProfile?.uid && (
+          <CaptainPaymentConfirmationList
+            captainUid={effectiveProfile.uid}
+            isApproved={isApproved}
+            driverRequests={driverRequests}
+            compact={false}
+          />
+        )}
 
         {/* Confirmed / Active Ride Banner (only when verified Captain has an active ride) */}
         {isApproved && hasActiveRide && confirmedRide && (

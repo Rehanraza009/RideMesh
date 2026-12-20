@@ -119,11 +119,13 @@ export const Screen14_RequestReceived = () => {
       return;
     }
     const targetRideId = acceptedRequests[0]?.rideId || driverRides[0]?.id;
-    if (targetRideId) {
+    const targetRide = driverRides.find((r) => r.id === targetRideId);
+    const currentStatus = String(targetRide?.status || '').toUpperCase();
+    if (targetRideId && (!currentStatus || currentStatus === 'SCHEDULED' || currentStatus === 'CONFIRMED')) {
       await rideRequestService
         .advanceRideLifecycle({
           rideId: targetRideId,
-          nextStatus: REQUEST_STATUS.IN_PROGRESS,
+          nextStatus: REQUEST_STATUS.ARRIVING,
           driverId: user?.uid
         })
         .catch(() => {});

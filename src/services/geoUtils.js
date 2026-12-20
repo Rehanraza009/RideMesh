@@ -165,6 +165,9 @@ export const CORRIDOR_LOCATIONS = {
   SECTOR_137_METRO: { lat: 28.5130, lng: 77.4080, name: 'Sector 137 Metro' },
   BOTANICAL_GARDEN: { lat: 28.5644, lng: 77.3344, name: 'Botanical Garden Metro' },
   SECTOR_18_NOIDA: { lat: 28.5672, lng: 77.3211, name: 'DLF Mall / Noida Sector 18' },
+  JAMIA_MILLIA_ISLAMIA: { lat: 28.5616, lng: 77.2802, name: 'Jamia Millia Islamia' },
+  OKHLA_VIHAR: { lat: 28.5597, lng: 77.2913, name: 'Okhla Vihar Metro' },
+  KALINDI_KUNJ: { lat: 28.5453, lng: 77.3037, name: 'Kalindi Kunj' },
   NOIDA_SECTOR_62: { lat: 28.6280, lng: 77.3649, name: 'Noida Sector 62 (Electronic City)' },
   INDIRAPURAM_GHAZIABAD: { lat: 28.6410, lng: 77.3720, name: 'Indirapuram Habitat Centre' },
   CONNAUGHT_PLACE: { lat: 28.6315, lng: 77.2167, name: 'Connaught Place (Inner Circle)' },
@@ -201,6 +204,9 @@ export function resolveCoordinates(place, fallbackCoords = null) {
   if (query.includes('alpha')) return CORRIDOR_LOCATIONS.ALPHA_1_COMMERCIAL;
   if (query.includes('137')) return CORRIDOR_LOCATIONS.SECTOR_137_METRO;
   if (query.includes('botanical')) return CORRIDOR_LOCATIONS.BOTANICAL_GARDEN;
+  if (query.includes('jamia')) return CORRIDOR_LOCATIONS.JAMIA_MILLIA_ISLAMIA;
+  if (query.includes('okhla')) return CORRIDOR_LOCATIONS.OKHLA_VIHAR;
+  if (query.includes('kalindi')) return CORRIDOR_LOCATIONS.KALINDI_KUNJ;
   if (query.includes('18') || query.includes('dlf') || query.includes('atta')) return CORRIDOR_LOCATIONS.SECTOR_18_NOIDA;
   if (query.includes('62') || query.includes('electronic')) return CORRIDOR_LOCATIONS.NOIDA_SECTOR_62;
   if (query.includes('indirapuram')) return CORRIDOR_LOCATIONS.INDIRAPURAM_GHAZIABAD;
@@ -227,6 +233,9 @@ export function getCorridorHubKey(placeName = '') {
   if (query.includes('alpha')) return 'ALPHA_1_COMMERCIAL';
   if (query.includes('137')) return 'SECTOR_137_METRO';
   if (query.includes('botanical')) return 'BOTANICAL_GARDEN';
+  if (query.includes('jamia')) return 'JAMIA_MILLIA_ISLAMIA';
+  if (query.includes('okhla')) return 'OKHLA_VIHAR';
+  if (query.includes('kalindi')) return 'KALINDI_KUNJ';
   if (query.includes('sector 18') || query.includes('dlf') || query.includes('atta')) return 'SECTOR_18_NOIDA';
   if (query.includes('62') || query.includes('electronic')) return 'NOIDA_SECTOR_62';
   if (query.includes('indirapuram')) return 'INDIRAPURAM_GHAZIABAD';

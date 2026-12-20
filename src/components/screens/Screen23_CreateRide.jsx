@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { rideService } from '../../services/rideService';
 import { formatLocalTime12h } from '../../services/matchingEngine';
-import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
+import { isCaptainApproved, getCaptainAccountState, formatVehicleLabel } from '../../services/captainService';
 import { calculateRouteSummary, resolveCoordinates } from '../../services/geoUtils';
 
 export const Screen23_CreateRide = () => {
@@ -126,7 +126,7 @@ export const Screen23_CreateRide = () => {
       const toCoords = resolveCoordinates(toLocation);
       const vehicleLabel = registeredVehicle
         ? `${registeredVehicle.brand || ''} ${registeredVehicle.model || ''}`.trim()
-        : (user?.vehicle || 'Registered Vehicle');
+        : formatVehicleLabel(user?.vehicle, 'Registered Vehicle');
 
       let savedRide = null;
       if (editableRide?.id) {

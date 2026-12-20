@@ -19,7 +19,8 @@ import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { RideMeshLogo } from '../common/RideMeshLogo';
 import { EditPersonalInfoView } from '../profile/EditPersonalInfoView';
 import { SUPPORTED_LANGUAGES } from '../../i18n/translations';
-import { isCaptainApproved, CAPTAIN_VERIFICATION_STATES } from '../../services/captainService';
+import { isCaptainApproved, formatVehicleLabel, CAPTAIN_VERIFICATION_STATES } from '../../services/captainService';
+import { paymentService, isValidUpiId } from '../../services/paymentService';
 import {
   getFirebaseStorageStatus,
   pickImageFromGallery,
@@ -75,7 +76,8 @@ export const Screen26_Profile = () => {
     savedPlaces,
     rideHistory,
     language,
-    setIsLanguagePickerOpen
+    setIsLanguagePickerOpen,
+    openPaymentForBooking
   } = useRideMesh();
   const currentLang = SUPPORTED_LANGUAGES.find(l => l.code === language) || SUPPORTED_LANGUAGES[0];
 
@@ -83,6 +85,13 @@ export const Screen26_Profile = () => {
 
   // Edit Personal Info screen state
   const [isEditingPersonalInfo, setIsEditingPersonalInfo] = useState(false);
+
+  // Captain Direct UPI ID settings modal state
+  const [isUpiSheetOpen, setIsUpiSheetOpen] = useState(false);
+  const [upiInput, setUpiInput] = useState(user?.upiId || '');
+  const [upiPayeeInput, setUpiPayeeInput] = useState(user?.upiPayeeName || user?.name || '');
+  const [upiBusy, setUpiBusy] = useState(false);
+  const [upiError, setUpiError] = useState('');
 
   // Profile photo picker/preview/upload states
   const fileInputRef = useRef(null);
@@ -208,7 +217,7 @@ export const Screen26_Profile = () => {
   const driverPhone = user?.phone || '';
   const driverRating = user?.rating ?? 'New';
   const driverRides = user?.totalRides || 0;
-  const vehicleName = user?.vehicle || 'No vehicle registered yet';
+  const vehicleName = formatVehicleLabel(user?.vehicle, 'No vehicle registered yet');
 
   // Passenger details
   const passengerName = user?.name || 'RideMesh Commuter';
@@ -251,6 +260,18 @@ export const Screen26_Profile = () => {
       icon: <TrendingUp size={18} color="#D97706" />,
       detail: isApprovedCaptain ? 'View completed earnings & settlements' : 'Unlocks after Captain verification',
       action: () => goToScreen(25)
+    },
+    {
+      id: 'captain_upi',
+      label: 'Direct UPI Payout ID',
+      icon: <Wallet size={18} color="#235347" />,
+      detail: user?.upiId ? `${user.upiId} (Active for Direct UPI)` : 'Not configured — add UPI ID for Direct UPI rides',
+      action: () => {
+        setUpiInput(user?.upiId || '');
+        setUpiPayeeInput(user?.upiPayeeName || user?.name || '');
+        setUpiError('');
+        setIsUpiSheetOpen(true);
+      }
     },
     {
       id: 'rides',
@@ -321,10 +342,10 @@ export const Screen26_Profile = () => {
     },
     {
       id: 'payment',
-      label: 'Payment Methods',
-      icon: <CreditCard size={18} color="#2864F0" />,
-      detail: 'UPI (GPay/PhonePe) & Razorpay',
-      action: () => goToScreen(30)
+      label: 'Ride Settlements & Receipts',
+      icon: <CreditCard size={18} color="#235347" />,
+      detail: 'Cash & Direct UPI payments',
+      action: () => openPaymentForBooking(rideHistory?.completed?.[0]?.id || null)
     },
     {
       id: 'rides',
@@ -683,6 +704,162 @@ export const Screen26_Profile = () => {
           onUpdateAvatar={updateUserAvatar}
           onCancel={() => setIsEditingPersonalInfo(false)}
         />
+      )}
+
+      {/* Captain Direct UPI Settings Modal (Owner-Private) */}
+      {isUpiSheetOpen && isDriver && (
+        <div
+          onClick={() => !upiBusy && setIsUpiSheetOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(5, 31, 32, 0.68)',
+            zIndex: 9998,
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'center'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              background: 'var(--rm-surface, #FFFFFF)',
+              color: 'var(--rm-text-primary, #051F20)',
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderTop: '1px solid var(--rm-border, #C8E2CF)',
+              padding: '18px 18px calc(22px + env(safe-area-inset-bottom, 0px)) 18px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <h3 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 800 }}>
+                Captain Direct UPI ID
+              </h3>
+              <button
+                type="button"
+                disabled={upiBusy}
+                onClick={() => setIsUpiSheetOpen(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--rm-text-muted)', cursor: 'pointer', padding: 4 }}
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <p style={{ fontSize: '0.76rem', color: 'var(--rm-text-secondary, #527366)', marginBottom: 12, lineHeight: 1.4 }}>
+              Your UPI ID is stored privately on your account and shared only with passengers who have an accepted/completed booking with you. Never enter a UPI PIN or password.
+            </p>
+
+            {upiError && (
+              <div
+                role="alert"
+                style={{
+                  background: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  color: '#B91C1C',
+                  borderRadius: 12,
+                  padding: '8px 12px',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  marginBottom: 10
+                }}
+              >
+                {upiError}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, marginBottom: 4 }}>
+                  UPI ID (VPA)
+                </label>
+                <input
+                  type="text"
+                  value={upiInput}
+                  onChange={(e) => {
+                    setUpiInput(e.target.value);
+                    setUpiError('');
+                  }}
+                  placeholder="e.g. captainname@okaxis"
+                  className="form-control"
+                  style={{ borderRadius: 12, fontSize: '0.88rem' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, marginBottom: 4 }}>
+                  Payee Display Name
+                </label>
+                <input
+                  type="text"
+                  value={upiPayeeInput}
+                  onChange={(e) => setUpiPayeeInput(e.target.value)}
+                  placeholder="Name shown in UPI app"
+                  className="form-control"
+                  style={{ borderRadius: 12, fontSize: '0.88rem' }}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              {user?.upiId && (
+                <button
+                  type="button"
+                  disabled={upiBusy}
+                  onClick={async () => {
+                    setUpiBusy(true);
+                    setUpiError('');
+                    try {
+                      await paymentService.updateCaptainUpiSettings({ upiId: '' });
+                      updateUserPersonalInfo({ upiId: null, upiPayeeName: null });
+                      setIsUpiSheetOpen(false);
+                      setPhotoSuccess('Direct UPI ID removed.');
+                    } catch (err) {
+                      setUpiError(err?.message || 'Unable to remove UPI ID.');
+                    } finally {
+                      setUpiBusy(false);
+                    }
+                  }}
+                  className="btn btn-outline-danger fw-bold"
+                  style={{ borderRadius: 12, minHeight: 44 }}
+                >
+                  Remove
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={upiBusy}
+                onClick={async () => {
+                  const trimmed = upiInput.trim();
+                  if (!isValidUpiId(trimmed)) {
+                    setUpiError('Enter a valid UPI ID such as name@okaxis or 9876543210@ybl.');
+                    return;
+                  }
+                  setUpiBusy(true);
+                  setUpiError('');
+                  try {
+                    const saved = await paymentService.updateCaptainUpiSettings({
+                      upiId: trimmed,
+                      upiPayeeName: upiPayeeInput.trim()
+                    });
+                    updateUserPersonalInfo(saved);
+                    setIsUpiSheetOpen(false);
+                    setPhotoSuccess('Direct UPI payout ID saved securely.');
+                  } catch (err) {
+                    setUpiError(err?.message || 'Unable to save UPI ID.');
+                  } finally {
+                    setUpiBusy(false);
+                  }
+                }}
+                className="btn flex-fill fw-bold"
+                style={{ background: '#235347', color: '#DAF1DE', borderRadius: 12, minHeight: 44 }}
+              >
+                {upiBusy ? 'Saving...' : 'Save UPI ID'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Hidden Web Gallery File Picker Fallback */}

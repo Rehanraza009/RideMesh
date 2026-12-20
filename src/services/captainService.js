@@ -30,7 +30,8 @@ import {
   validateCaptainDocumentDimensions,
   isCaptainApproved,
   getCaptainAccessState,
-  resolveCaptainNextScreen
+  resolveCaptainNextScreen,
+  formatVehicleLabel
 } from './captainRules';
 
 export {
@@ -50,7 +51,8 @@ export {
   validateCaptainDocumentDimensions,
   isCaptainApproved,
   getCaptainAccessState,
-  resolveCaptainNextScreen
+  resolveCaptainNextScreen,
+  formatVehicleLabel
 };
 
 const DRAFT_STORAGE_PREFIX = 'ridemesh_captain_draft_';

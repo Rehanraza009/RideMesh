@@ -338,3 +338,20 @@ export function resolveCaptainNextScreen({ profile, vehicles = [], verificationS
 
   return 37;
 }
+
+/**
+ * Normalizes a vehicle string or structured object into a safe display label for React JSX.
+ */
+export function formatVehicleLabel(vehicle, fallback = 'No vehicle registered yet') {
+  if (!vehicle) return fallback;
+  if (typeof vehicle === 'string') return vehicle.trim() || fallback;
+  if (typeof vehicle === 'object') {
+    const brandModel = `${vehicle.brand || ''} ${vehicle.model || ''}`.trim();
+    const plate = vehicle.registrationMasked || vehicle.registrationNumber || vehicle.plate || '';
+    if (brandModel && plate) return `${brandModel} (${plate})`;
+    if (brandModel) return brandModel;
+    if (plate) return String(plate);
+    if (vehicle.category) return String(vehicle.category).toUpperCase();
+  }
+  return fallback;
+}

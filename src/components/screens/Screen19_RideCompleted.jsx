@@ -3,16 +3,26 @@
 // Displays real journey distance, duration, fare, payment method, captain details
 // and CO2 impact with seamless navigation to rating screen (Screen 20).
 // ==============================================================================
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
-import { CheckCircle2, Leaf, Car, Receipt, ArrowRight, Clock, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Leaf, Car, Receipt, ArrowRight, Clock, ShieldCheck, Wallet } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { paymentService, PAYMENT_STATES } from '../../services/paymentService';
+import { rideRequestService } from '../../services/rideRequestService';
 
 export const Screen19_RideCompleted = () => {
   const { t } = useTranslation();
-  const { goToScreen, confirmedRide, selectedDriver, activeRide, completeActiveBooking } = useRideMesh();
+  const {
+    goToScreen,
+    confirmedRide,
+    selectedDriver,
+    activeRide,
+    activePaymentBookingId,
+    openPaymentForBooking,
+    completeActiveBooking
+  } = useRideMesh();
 
   const ride = confirmedRide || activeRide?.driver || selectedDriver || {
     driverName: 'Captain',
@@ -22,13 +32,37 @@ export const Screen19_RideCompleted = () => {
     cost: 0,
     distanceKm: 0,
     durationMin: 0,
-    paymentMethod: 'UPI'
+    paymentMethod: 'DIRECT_UPI'
   };
 
-  const distanceKm = ride.distanceKm || activeRide?.distanceKm || 0;
-  const durationMin = ride.durationMin || activeRide?.durationMin || 0;
-  const totalFare = ride.cost || activeRide?.cost || 0;
+  const bookingId = activePaymentBookingId || confirmedRide?.bookingId || activeRide?.id || null;
+  const [paymentDoc, setPaymentDoc] = useState(null);
+  const [bookingDoc, setBookingDoc] = useState(null);
+
+  useEffect(() => {
+    if (!bookingId) return undefined;
+    const unsubPay = paymentService.subscribeBookingPayment(bookingId, (docData) => {
+      setPaymentDoc(docData || null);
+    });
+    const unsubReq = rideRequestService.subscribeRequest(bookingId, (reqData) => {
+      setBookingDoc(reqData || null);
+    });
+    return () => {
+      if (typeof unsubPay === 'function') unsubPay();
+      if (typeof unsubReq === 'function') unsubReq();
+    };
+  }, [bookingId]);
+
+  const distanceKm = bookingDoc?.distanceKm || ride.distanceKm || activeRide?.distanceKm || 0;
+  const durationMin = bookingDoc?.durationMin || ride.durationMin || activeRide?.durationMin || 0;
+  const receiptFrom = bookingDoc?.pickupPoint || bookingDoc?.from || activeRide?.pickup?.name || activeRide?.from || ride.from || '';
+  const receiptTo = bookingDoc?.destination || activeRide?.to || ride.to || '';
+  const totalFare =
+    Number.isInteger(paymentDoc?.amountInPaise) && paymentDoc.amountInPaise > 0
+      ? paymentDoc.amountInPaise / 100
+      : (bookingDoc?.estimatedCost || ride.cost || activeRide?.cost || 0);
   const co2SavedKg = Number((distanceKm * 0.095).toFixed(1));
+  const isPaid = paymentDoc?.paymentStatus === PAYMENT_STATES.PAID;
 
   useEffect(() => {
     if (completeActiveBooking && (activeRide || confirmedRide)) {
@@ -70,9 +104,14 @@ export const Screen19_RideCompleted = () => {
           <h2 style={{ fontFamily: 'var(--rm-font-display)', fontSize: '1.6rem', fontWeight: '800', color: 'var(--rm-text-primary)', marginBottom: 4 }}>
             {t('status.rideCompleted')}
           </h2>
-          <p style={{ fontSize: '0.88rem', color: 'var(--rm-text-secondary)', marginBottom: 20 }}>
+          <p style={{ fontSize: '0.88rem', color: 'var(--rm-text-secondary)', marginBottom: receiptFrom && receiptTo ? 6 : 20 }}>
             {distanceKm} km • ~{durationMin} min journey
           </p>
+          {receiptFrom && receiptTo && (
+            <p style={{ fontSize: '0.80rem', fontWeight: '700', color: 'var(--rm-text-primary)', marginBottom: 16 }}>
+              {receiptFrom} → {receiptTo}
+            </p>
+          )}
 
           {/* Captain Details Card */}
           <div className="rm-card" style={{ padding: '12px 14px', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}>
@@ -113,8 +152,8 @@ export const Screen19_RideCompleted = () => {
                 </div>
               </div>
             </div>
-            <span style={{ fontSize: '0.72rem', fontWeight: '800', color: 'var(--rm-primary)' }}>
-              {ride.paymentMethod || 'UPI'}
+            <span style={{ fontSize: '0.72rem', fontWeight: '800', color: isPaid ? '#059669' : 'var(--rm-primary)' }}>
+              {paymentDoc?.paymentMethod || ride.paymentMethod || 'DIRECT_UPI'} • {paymentDoc?.paymentStatus || 'PENDING'}
             </span>
           </div>
 
@@ -171,7 +210,18 @@ export const Screen19_RideCompleted = () => {
 
       {/* Bottom CTA Buttons */}
       <div style={{ padding: '20px 20px calc(24px + env(safe-area-inset-bottom, 0px)) 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <button className="rm-btn rm-btn-primary" onClick={() => goToScreen(20)}>
+        {!isPaid && bookingId && (
+          <button
+            type="button"
+            className="rm-btn rm-btn-primary"
+            onClick={() => openPaymentForBooking(bookingId)}
+          >
+            <Wallet size={18} />
+            <span>Complete Ride Payment</span>
+          </button>
+        )}
+
+        <button className={isPaid || !bookingId ? 'rm-btn rm-btn-primary' : 'rm-btn rm-btn-secondary'} onClick={() => goToScreen(20)}>
           <span>Rate & Review Captain</span>
           <ArrowRight size={18} />
         </button>

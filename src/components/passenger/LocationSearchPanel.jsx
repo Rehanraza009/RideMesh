@@ -183,7 +183,17 @@ export const LocationSearchPanel = ({
       return;
     }
     setValidationMsg('');
-    onConfirmRoute(cleanFrom, cleanTo);
+    const findKnownCoords = (label) => {
+      const q = label.toLowerCase();
+      const matched = [...osmResults, ...VERIFIED_PLACES].find(
+        (p) => p?.name?.toLowerCase() === q
+      );
+      if (matched && typeof matched.lat === 'number' && typeof matched.lng === 'number') {
+        return { lat: matched.lat, lng: matched.lng };
+      }
+      return matchVerifiedCorridorCoords(label);
+    };
+    onConfirmRoute(cleanFrom, cleanTo, findKnownCoords(cleanTo) || undefined, findKnownCoords(cleanFrom) || undefined);
   };
 
   return (

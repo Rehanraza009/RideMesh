@@ -16,6 +16,12 @@ const QUICK_REPLIES = [
   "Where are you?"
 ];
 
+const DEFAULT_CHAT_MESSAGES = [
+  { id: '1', senderRole: 'driver', text: "Hi! I'm near the pickup point", timestamp: '09:01 AM' },
+  { id: '2', senderRole: 'passenger', text: 'Okay, coming', timestamp: '09:02 AM' },
+  { id: '3', senderRole: 'driver', text: '👍 See you in 2 mins', timestamp: '09:03 AM' }
+];
+
 export const chatService = {
   getQuickReplies() {
     return QUICK_REPLIES;
@@ -35,31 +41,52 @@ export const chatService = {
       createdAt: new Date().toISOString()
     };
 
-    // Store in chat messages collection
-    const saved = await firestoreAddDoc(`chats_${chatId || 'default'}_messages`, newMsg);
-    return saved;
+    try {
+      const saved = await firestoreAddDoc(`chats_${chatId || 'default'}_messages`, newMsg);
+      return saved || { id: `local_${Date.now()}`, ...newMsg };
+    } catch {
+      return { id: `local_${Date.now()}`, ...newMsg };
+    }
   },
 
   // Real-time messages listener
   subscribeMessages(chatId, callback) {
     const colName = `chats_${chatId || 'default'}_messages`;
-    // Polling / listener for messages
+    let stopped = false;
+    let interval = null;
+
     const fetch = async () => {
-      const msgs = await firestoreQueryDocs(colName, [], { field: 'createdAt', dir: 'asc' }, 50);
-      if (msgs && msgs.length > 0) {
-        callback(msgs);
-      } else {
-        // Initial defaults
-        callback([
-          { id: '1', senderRole: 'driver', text: "Hi! I'm near the pickup point", timestamp: '09:01 AM' },
-          { id: '2', senderRole: 'passenger', text: 'Okay, coming', timestamp: '09:02 AM' },
-          { id: '3', senderRole: 'driver', text: '👍 See you in 2 mins', timestamp: '09:03 AM' }
-        ]);
+      if (stopped) return;
+      try {
+        const msgs = await firestoreQueryDocs(colName, [], { field: 'createdAt', dir: 'asc' }, 50);
+        if (stopped) return;
+        if (msgs && msgs.length > 0) {
+          callback(msgs);
+        } else {
+          callback(DEFAULT_CHAT_MESSAGES);
+        }
+      } catch (err) {
+        if (stopped) return;
+        const msg = String(err?.code || err?.message || '').toLowerCase();
+        if (msg.includes('permission')) {
+          stopped = true;
+          if (interval) {
+            clearInterval(interval);
+            interval = null;
+          }
+        }
+        callback(DEFAULT_CHAT_MESSAGES);
       }
     };
 
     fetch();
-    const interval = setInterval(fetch, 2500);
-    return () => clearInterval(interval);
+    interval = setInterval(fetch, 2500);
+    return () => {
+      stopped = true;
+      if (interval) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
   }
 };

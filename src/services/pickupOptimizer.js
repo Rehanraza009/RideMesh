@@ -102,9 +102,13 @@ export function optimizePickupPoints(
   const maxDetourKm = userPreferences.maxDetourKm || 3.0; // max 3.0 km driver detour
 
   // 1. Evaluate baseline (original requested location)
+  const baselineName =
+    typeof passengerOrigin === 'string'
+      ? passengerOrigin
+      : (passengerOrigin?.name || 'Exact Pickup Point');
   const baselineCandidate = {
     id: 'original_origin',
-    name: typeof passengerOrigin === 'string' ? passengerOrigin : 'Original Origin',
+    name: baselineName,
     category: 'Exact Pickup Point',
     lat: originCoords.lat,
     lng: originCoords.lng,

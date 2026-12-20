@@ -76,6 +76,7 @@ export const RideMeshProvider = ({ children }) => {
 
   // UI Modals & Sheets
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [activePaymentBookingId, setActivePaymentBookingIdState] = useState(null);
   const [isGooglePickerOpen, setIsGooglePickerOpen] = useState(false);
   const [isDestinationSearchOpen, setIsDestinationSearchOpen] = useState(false);
   const [isLocationPickerOpen, setIsLocationPickerOpen] = useState(false);
@@ -174,8 +175,16 @@ export const RideMeshProvider = ({ children }) => {
               verified: Boolean(parsed.profile?.verified),
               captainVerificationStatus: parsed.profile?.captainVerificationStatus || null,
               vehicle: parsed.profile?.vehicle || null,
+              upiId: parsed.profile?.upiId || null,
+              upiPayeeName: parsed.profile?.upiPayeeName || null,
               isDemo: parsed.profile?.isDemo || false
             });
+            if (parsed.user?.uid) {
+              try {
+                const persistedPayId = localStorage.getItem(`ridemesh_active_payment_${parsed.user.uid}`);
+                if (persistedPayId) setActivePaymentBookingIdState(persistedPayId);
+              } catch { }
+            }
             if (parsed.profile?.role) {
               setRoleState(parsed.profile.role);
             }
@@ -213,9 +222,15 @@ export const RideMeshProvider = ({ children }) => {
           captainVerificationStatus: profile.captainVerificationStatus || null,
           vehicle: profile.vehicle || null,
           vehicleCategory: profile.vehicleCategory || null,
+          upiId: profile.upiId || null,
+          upiPayeeName: profile.upiPayeeName || null,
           createdAt: profile.createdAt || authData.user.metadata?.creationTime || '',
           updatedAt: profile.updatedAt || ''
         });
+        try {
+          const persistedPayId = localStorage.getItem(`ridemesh_active_payment_${authData.user.uid}`);
+          if (persistedPayId) setActivePaymentBookingIdState(persistedPayId);
+        } catch { }
 
         setRoleState(resolvedRole);
         localStorage.setItem('ridemesh_role', resolvedRole);
@@ -305,8 +320,11 @@ export const RideMeshProvider = ({ children }) => {
       rides: profile?.totalRides ?? 0,
       totalRides: profile?.totalRides ?? 0,
       verified: profile?.verified ?? false,
+      captainVerificationStatus: profile?.captainVerificationStatus || null,
       vehicle: profile?.vehicle || null,
-      vehicleCategory: profile?.vehicleCategory || null
+      vehicleCategory: profile?.vehicleCategory || null,
+      upiId: profile?.upiId || null,
+      upiPayeeName: profile?.upiPayeeName || null
     });
 
     setRoleState(normalizedRole);
@@ -365,10 +383,14 @@ export const RideMeshProvider = ({ children }) => {
     try {
       await authService.logout();
     } catch { }
+    if (user?.uid) {
+      localStorage.removeItem(`ridemesh_active_payment_${user.uid}`);
+    }
     localStorage.removeItem('ridemesh_user_session');
     localStorage.removeItem('ridemesh_role');
     localStorage.removeItem('ridemesh_active_mode');
     setUser(null);
+    setActivePaymentBookingIdState(null);
     setHasActiveRide(false);
     setConfirmedRide(null);
     setSelectedDriver(null);
@@ -530,13 +552,19 @@ export const RideMeshProvider = ({ children }) => {
         setSelectedDriver(null);
       }
 
-      // Re-evaluate dynamic pickup options based on origin
-      const dynamicPickups = optimizePickupPoints(params?.from || 'Galgotias University');
+      // Re-evaluate dynamic pickup options based on actual Passenger origin + coords
+      const originInput = params?.fromCoords?.lat
+        ? { name: params?.from || 'Exact Pickup', lat: params.fromCoords.lat, lng: params.fromCoords.lng }
+        : (params?.from || 'Galgotias University');
+      const dynamicPickups = optimizePickupPoints(originInput);
       setPickupOptions(dynamicPickups);
       if (dynamicPickups.length > 0) {
         const top = dynamicPickups[0];
         setSelectedPickup({
           name: top.name,
+          lat: top.lat,
+          lng: top.lng,
+          coords: { lat: top.lat, lng: top.lng },
           passengerWalk: `${top.walkMeters} m`,
           driverDetour: `${top.detourKm} km`,
           timeSaved: `${top.driverTimeSavedMin} min`,
@@ -562,8 +590,8 @@ export const RideMeshProvider = ({ children }) => {
       return { success: false, error: 'Please select an available Captain ride before confirming.' };
     }
 
-    const fromLoc = (searchParams.from || targetRide.from || '').trim();
-    const toLoc = (searchParams.to || targetRide.to || '').trim();
+    const fromLoc = (targetRide.passengerFrom || targetRide.from || searchParams.from || '').trim();
+    const toLoc = (targetRide.passengerTo || targetRide.to || searchParams.to || '').trim();
     if (!fromLoc || !toLoc) {
       return { success: false, error: 'Please select both pickup and destination locations.' };
     }
@@ -571,11 +599,18 @@ export const RideMeshProvider = ({ children }) => {
       return { success: false, error: 'Pickup and destination cannot be the same location.' };
     }
 
+    const effectiveFromCoords = targetRide.fromCoords?.lat ? targetRide.fromCoords : (searchParams.fromCoords || null);
+    const effectiveToCoords = targetRide.toCoords?.lat ? targetRide.toCoords : (searchParams.toCoords || null);
+    const effectivePickupName = (targetRide.pickupPointName || selectedPickup?.name || fromLoc).trim();
+    const effectivePickupCoords = targetRide.pickupCoords?.lat
+      ? targetRide.pickupCoords
+      : (selectedPickup?.coords?.lat ? selectedPickup.coords : effectiveFromCoords);
+
     const routeSummary = calculateRouteSummary(
       fromLoc,
       toLoc,
-      searchParams.fromCoords,
-      searchParams.toCoords
+      effectiveFromCoords,
+      effectiveToCoords
     );
     const bookingDistanceKm = targetRide.distanceKm || routeSummary.distanceKm || 0;
     const bookingDurationMin = targetRide.durationMin || routeSummary.durationMin || 0;
@@ -588,9 +623,12 @@ export const RideMeshProvider = ({ children }) => {
         passengerAvatar: user?.avatar || '',
         driverId: targetRide.driverId,
         driverName: targetRide.driverName || targetRide.driver || 'Assigned Captain',
-        pickupPoint: selectedPickup?.name || targetRide.pickup || fromLoc,
+        pickupPoint: effectivePickupName,
         from: fromLoc,
         destination: toLoc,
+        fromCoords: effectiveFromCoords || routeSummary.fromCoords || null,
+        toCoords: effectiveToCoords || routeSummary.toCoords || null,
+        pickupCoords: effectivePickupCoords || routeSummary.fromCoords || null,
         matchScore: targetRide.matchScore || 0,
         routeMatch: targetRide.subScores?.routeMatchPercent ?? targetRide.routeMatch ?? 0,
         timeMatch: targetRide.subScores?.timeMatchPercent ?? targetRide.timeMatch ?? 0,
@@ -600,6 +638,7 @@ export const RideMeshProvider = ({ children }) => {
         vehicleCategory: targetRide.vehicleCategory || selectedVehicleCategory,
         plate: targetRide.plate || '',
         seatsRequested: Math.max(1, Number(targetRide.seatsRequested || searchParams.passengers || 1)),
+        paymentMethod: targetRide.paymentMethod || 'DIRECT_UPI',
         distanceKm: bookingDistanceKm,
         durationMin: bookingDurationMin
       });
@@ -615,9 +654,15 @@ export const RideMeshProvider = ({ children }) => {
       setConfirmedRide({
         ...targetRide,
         bookingId,
+        paymentMethod: req.paymentMethod || targetRide.paymentMethod || 'DIRECT_UPI',
         from: fromLoc,
         to: toLoc,
-        pickup: selectedPickup?.name || targetRide.pickup || fromLoc,
+        fromCoords: req.fromCoords || effectiveFromCoords || routeSummary.fromCoords || null,
+        toCoords: req.toCoords || effectiveToCoords || routeSummary.toCoords || null,
+        pickup: effectivePickupName,
+        pickupCoords: req.pickupCoords || effectivePickupCoords || null,
+        captainFrom: targetRide.captainFrom || req.captainFrom || '',
+        captainTo: targetRide.captainTo || req.captainTo || '',
         distanceKm: bookingDistanceKm,
         durationMin: bookingDurationMin
       });
@@ -626,12 +671,19 @@ export const RideMeshProvider = ({ children }) => {
         id: bookingId,
         rideId: targetRide.id,
         status: RIDE_STATES.REQUESTED,
+        paymentMethod: req.paymentMethod || targetRide.paymentMethod || 'DIRECT_UPI',
         driver: targetRide,
-        pickup: selectedPickup || { name: fromLoc },
+        pickup: {
+          ...(selectedPickup || {}),
+          name: effectivePickupName,
+          coords: req.pickupCoords || effectivePickupCoords || routeSummary.fromCoords || null
+        },
         from: fromLoc,
         to: toLoc,
-        fromCoords: searchParams.fromCoords || null,
-        toCoords: searchParams.toCoords || null,
+        fromCoords: req.fromCoords || effectiveFromCoords || routeSummary.fromCoords || null,
+        toCoords: req.toCoords || effectiveToCoords || routeSummary.toCoords || null,
+        captainFrom: targetRide.captainFrom || req.captainFrom || '',
+        captainTo: targetRide.captainTo || req.captainTo || '',
         etaMins: targetRide.etaMins || 4,
         distanceKm: bookingDistanceKm,
         durationMin: bookingDurationMin,
@@ -649,7 +701,7 @@ export const RideMeshProvider = ({ children }) => {
             rideId: targetRide.id,
             date: targetRide.date || dateLabel,
             route: `${fromLoc} → ${toLoc}`,
-            pickupPoint: selectedPickup?.name || fromLoc,
+            pickupPoint: effectivePickupName,
             time: targetRide.time || nowLabel,
             status: REQUEST_STATUS.PENDING,
             driver: targetRide.driverName || targetRide.driver || 'Assigned Captain',
@@ -840,6 +892,9 @@ export const RideMeshProvider = ({ children }) => {
                 id: activeReq.id,
                 rideId: activeReq.rideId,
                 status: activeReq.status,
+                paymentMethod: activeReq.paymentMethod || 'DIRECT_UPI',
+                captainUpiId: activeReq.captainUpiId || null,
+                captainUpiName: activeReq.captainUpiName || null,
                 driver: {
                   ...(prev?.driver || {}),
                   id: activeReq.rideId,
@@ -847,11 +902,21 @@ export const RideMeshProvider = ({ children }) => {
                   driverName: activeReq.driverName,
                   vehicle: activeReq.vehicle,
                   plate: activeReq.plate,
-                  cost: activeReq.estimatedCost
+                  cost: activeReq.estimatedCost,
+                  captainFrom: activeReq.captainFrom || prev?.driver?.from || '',
+                  captainTo: activeReq.captainTo || prev?.driver?.to || ''
                 },
-                pickup: { ...(prev?.pickup || {}), name: activeReq.pickupPoint || activeReq.from },
+                pickup: {
+                  ...(prev?.pickup || {}),
+                  name: activeReq.pickupPoint || activeReq.from,
+                  coords: activeReq.pickupCoords || activeReq.fromCoords || prev?.pickup?.coords || null
+                },
                 from: activeReq.from || activeReq.pickupPoint || '',
                 to: activeReq.destination || '',
+                fromCoords: activeReq.fromCoords || prev?.fromCoords || null,
+                toCoords: activeReq.toCoords || prev?.toCoords || null,
+                captainFrom: activeReq.captainFrom || prev?.captainFrom || '',
+                captainTo: activeReq.captainTo || prev?.captainTo || '',
                 distanceKm: activeReq.distanceKm || prev?.distanceKm || 0,
                 durationMin: activeReq.durationMin || prev?.durationMin || 0,
                 cost: activeReq.estimatedCost || 0
@@ -879,10 +944,12 @@ export const RideMeshProvider = ({ children }) => {
               .filter((r) => r.status === REQUEST_STATUS.COMPLETED)
               .map((r) => ({
                 id: r.id,
+                rideId: r.rideId,
                 date: r.date || 'Completed',
                 route: `${r.from || r.pickupPoint} → ${r.destination}`,
                 time: r.time || '',
                 cost: r.estimatedCost || 0,
+                paymentMethod: r.paymentMethod || 'DIRECT_UPI',
                 rating: r.passengerRating || null,
                 driver: r.driverName || 'Captain'
               }));
@@ -951,11 +1018,15 @@ export const RideMeshProvider = ({ children }) => {
   const [chatMessages, setChatMessages] = useState([]);
 
   useEffect(() => {
+    if (!authInitialized || !user?.uid) {
+      setChatMessages([]);
+      return undefined;
+    }
     const unsub = chatService.subscribeMessages('default_chat', (msgs) => {
       setChatMessages(msgs);
     });
     return () => unsub();
-  }, []);
+  }, [authInitialized, user?.uid]);
 
   const sendChatMessage = useCallback(async (text) => {
     if (!text.trim()) return;
@@ -1081,11 +1152,38 @@ export const RideMeshProvider = ({ children }) => {
     yearlyEarnings: 0
   };
 
+  const setActivePaymentBookingId = useCallback(
+    (bookingId) => {
+      setActivePaymentBookingIdState(bookingId || null);
+      if (user?.uid) {
+        try {
+          if (bookingId) {
+            localStorage.setItem(`ridemesh_active_payment_${user.uid}`, bookingId);
+          } else {
+            localStorage.removeItem(`ridemesh_active_payment_${user.uid}`);
+          }
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+    },
+    [user?.uid]
+  );
+
   // Navigation Handlers
   const goToScreen = useCallback((screenNumber) => {
     setHistory(prev => [...prev, screenNumber]);
     setCurrentScreen(screenNumber);
   }, []);
+
+  const openPaymentForBooking = useCallback(
+    (bookingId) => {
+      if (bookingId) setActivePaymentBookingId(bookingId);
+      setHistory((prev) => [...prev, 30]);
+      setCurrentScreen(30);
+    },
+    [setActivePaymentBookingId]
+  );
 
   const goBack = useCallback(() => {
     if (isLocationPickerOpen) {
@@ -1177,6 +1275,9 @@ export const RideMeshProvider = ({ children }) => {
         triggerAIFindRides,
         isNotificationOpen,
         setIsNotificationOpen,
+        activePaymentBookingId,
+        setActivePaymentBookingId,
+        openPaymentForBooking,
         searchParams,
         setSearchParams,
         filters,

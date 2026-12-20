@@ -38,6 +38,8 @@ import {
 } from 'lucide-react';
 import { rideService, RIDE_STATUS } from '../../services/rideService';
 import { rideRequestService, REQUEST_STATUS } from '../../services/rideRequestService';
+import { CaptainPaymentConfirmationList } from '../captain/CaptainPaymentConfirmationList';
+import { formatVehicleLabel } from '../../services/captainService';
 
 const mapRequestOrRideStatusToStage = (status) => {
   if (!status) return 1;
@@ -63,10 +65,12 @@ export const Screen15_ActiveRideTracking = () => {
     setHasActiveRide,
     confirmedRide,
     activeRide,
+    driverRides = [],
     driverRequests = [],
     selectedPickup,
     cancelActiveBooking,
     completeActiveBooking,
+    openPaymentForBooking,
     searchParams
   } = useRideMesh();
 
@@ -74,23 +78,27 @@ export const Screen15_ActiveRideTracking = () => {
 
   const bookedCandidate = confirmedRide || activeRide?.driver || selectedDriver;
   const hasRealDriverAssigned = Boolean(bookedCandidate?.driverName || bookedCandidate?.driver);
-  const driver = bookedCandidate || (isDriver
+  const rawDriver = bookedCandidate || (isDriver
     ? {
-        driverName: 'Rahul Sharma',
-        avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-        rating: 4.8,
-        vehicle: 'Hyundai i20',
-        plate: 'UP16AB1234',
-        cost: 60
+        driverName: user?.name || 'Captain',
+        avatar: user?.avatar || '',
+        rating: user?.rating ?? null,
+        vehicle: formatVehicleLabel(user?.vehicle, 'RideMesh Vehicle'),
+        plate: '',
+        cost: 0
       }
     : {
         driverName: '',
         avatar: '',
         rating: null,
-        vehicle: bookedCandidate?.vehicle || 'RideMesh Vehicle',
+        vehicle: formatVehicleLabel(bookedCandidate?.vehicle, 'RideMesh Vehicle'),
         plate: '',
         cost: bookedCandidate?.cost || 0
       });
+  const driver = {
+    ...rawDriver,
+    vehicle: formatVehicleLabel(rawDriver?.vehicle, 'RideMesh Vehicle')
+  };
 
   const [etaMins, setEtaMins] = useState(driver.etaMins || activeRide?.etaMins || 4);
   const [distanceKm, setDistanceKm] = useState(driver.distanceKm || activeRide?.distanceKm || 0);
@@ -98,8 +106,13 @@ export const Screen15_ActiveRideTracking = () => {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showEndRideModal, setShowEndRideModal] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
+  const [completedDriverRideId, setCompletedDriverRideId] = useState(null);
   const [liveStatusLabel, setLiveStatusLabel] = useState('');
   const [isCancelledByRemote, setIsCancelledByRemote] = useState(false);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [lifecycleError, setLifecycleError] = useState('');
+  const [activeBookingDoc, setActiveBookingDoc] = useState(null);
+  const [activeRideDoc, setActiveRideDoc] = useState(null);
   // Authoritative Firestore lifecycle statuses (Passenger completion UI depends exclusively on Captain-authorized COMPLETED status)
   const [authoritativeBookingStatus, setAuthoritativeBookingStatus] = useState(null);
   const [authoritativeRideStatus, setAuthoritativeRideStatus] = useState(null);
@@ -111,24 +124,57 @@ export const Screen15_ActiveRideTracking = () => {
     authoritativeRideStatus === RIDE_STATUS.IN_PROGRESS ||
     isAuthoritativelyCompleted;
 
+  // Live Captain Ride record from Firestore driverRides
+  const activeDriverRideId = confirmedRide?.id || driver?.id || driverRides[0]?.id || '';
+  const liveDriverRide =
+    driverRides.find((r) => r.id === activeDriverRideId) ||
+    confirmedRide ||
+    null;
+  const authoritativeDriverStatus = String(
+    completedDriverRideId ? REQUEST_STATUS.COMPLETED : (liveDriverRide?.status || activeRideDoc?.status || 'CONFIRMED')
+  ).toUpperCase();
+  const isDriverRideStarted = ['IN_PROGRESS', 'STARTED', 'COMPLETED'].includes(authoritativeDriverStatus);
+  const isDriverRideCompleted = authoritativeDriverStatus === 'COMPLETED';
+
   // 6-Stage Ride Status Progression:
   // 1: Finding Ride, 2: Captain Assigned, 3: Captain Arriving,
   // 4: Captain Reached Pickup, 5: Ride Started, 6: Ride Completed
   const [rideStage, setRideStage] = useState(() => {
-    if (isDriver) return 3;
+    if (isDriver) return mapRequestOrRideStatusToStage(liveDriverRide?.status || 'CONFIRMED');
     return hasRealDriverAssigned ? 2 : 1;
   });
+
+  // Keep Captain UI stage strictly synchronized with Firestore ride status
+  useEffect(() => {
+    if (!isDriver) return;
+    const mapped = mapRequestOrRideStatusToStage(authoritativeDriverStatus);
+    if (mapped > 0) setRideStage(mapped);
+  }, [isDriver, authoritativeDriverStatus]);
+
+  // Subscribe to live ride doc on Driver mode as well (covers transition immediately after publish/accept)
+  useEffect(() => {
+    if (!isDriver || !activeDriverRideId) return undefined;
+    const unsub = rideService.subscribeRide(activeDriverRideId, (rideDoc) => {
+      if (rideDoc) setActiveRideDoc(rideDoc);
+    });
+    return () => {
+      try { if (typeof unsub === 'function') unsub(); } catch { }
+    };
+  }, [isDriver, activeDriverRideId]);
 
   // Passenger real-time status subscription from backend/Firestore (NO fake simulation)
   useEffect(() => {
     if (isDriver) return;
     setAuthoritativeBookingStatus(null);
     setAuthoritativeRideStatus(null);
+    setActiveBookingDoc(null);
+    setActiveRideDoc(null);
     const unsubs = [];
 
     if (activeRide?.id) {
       const unsubReq = rideRequestService.subscribeRequest(activeRide.id, (docData) => {
         if (!docData) return;
+        setActiveBookingDoc(docData);
         setAuthoritativeBookingStatus(docData.status || null);
         const nextStage = mapRequestOrRideStatusToStage(docData.status);
         if (nextStage === 0) {
@@ -137,11 +183,19 @@ export const Screen15_ActiveRideTracking = () => {
           return;
         }
         setIsCancelledByRemote(false);
-        setRideStage((prev) => Math.max(prev, nextStage));
+        setRideStage(nextStage);
         if (docData.etaMins != null) setEtaMins(docData.etaMins);
         if (docData.distanceKm != null) setDistanceKm(docData.distanceKm);
         if (docData.status === REQUEST_STATUS.ACCEPTED) {
           setLiveStatusLabel('Captain accepted your booking');
+        } else if (docData.status === REQUEST_STATUS.ARRIVING) {
+          setLiveStatusLabel('Captain is on the way to pickup');
+        } else if (docData.status === REQUEST_STATUS.ARRIVED) {
+          setLiveStatusLabel('Captain arrived at pickup');
+        } else if (docData.status === REQUEST_STATUS.IN_PROGRESS) {
+          setLiveStatusLabel('Ride started • En route');
+        } else if (docData.status === REQUEST_STATUS.COMPLETED) {
+          setLiveStatusLabel('Ride completed');
         }
       });
       if (typeof unsubReq === 'function') unsubs.push(unsubReq);
@@ -151,6 +205,7 @@ export const Screen15_ActiveRideTracking = () => {
     if (rideDocId) {
       const unsubRide = rideService.subscribeRide(rideDocId, (rideDoc) => {
         if (!rideDoc) return;
+        setActiveRideDoc(rideDoc);
         setAuthoritativeRideStatus(rideDoc.status || null);
         const mappedStage = mapRequestOrRideStatusToStage(rideDoc.status);
         if (mappedStage === 0) {
@@ -175,7 +230,6 @@ export const Screen15_ActiveRideTracking = () => {
   }, [isDriver, activeRide?.id, activeRide?.rideId, driver?.id]);
 
   // Real onboard passengers synchronized from Firestore driverRequests (no hardcoded Aman/Sneha pool)
-  const activeDriverRideId = confirmedRide?.id || driver?.id || '';
   const passengersOnboard = isDriver
     ? driverRequests
         .filter(
@@ -188,13 +242,38 @@ export const Screen15_ActiveRideTracking = () => {
           name: r.passengerName || 'Passenger',
           avatar: r.passengerAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
           pickup: r.pickupPoint || r.from || 'Confirmed Pickup',
+          destination: r.destination || liveDriverRide?.to || 'Destination',
+          status: r.status,
           fare: r.estimatedCost || 0,
           seats: r.seatsRequested || 1
         }))
     : [];
 
+  // Passenger vs Captain route locations & coordinates (never replace Passenger pickup with Captain route origin)
+  const trackingFromLocation = isDriver
+    ? (passengersOnboard[0]?.pickup || liveDriverRide?.from || driver.from || '')
+    : (activeBookingDoc?.from || activeRide?.from || activeBookingDoc?.pickupPoint || searchParams?.from || '');
+  const trackingPickupLabel = isDriver
+    ? (passengersOnboard[0]?.pickup || liveDriverRide?.from || 'Pickup')
+    : (activeBookingDoc?.pickupPoint || activeBookingDoc?.from || activeRide?.pickup?.name || activeRide?.from || searchParams?.from || 'Confirmed Pickup');
+  const trackingToLocation = isDriver
+    ? (passengersOnboard[0]?.destination || liveDriverRide?.to || driver.to || '')
+    : (activeBookingDoc?.destination || activeRide?.to || searchParams?.to || activeRideDoc?.to || '');
+  const trackingFromCoords = isDriver
+    ? (liveDriverRide?.fromCoords || null)
+    : (activeBookingDoc?.pickupCoords || activeBookingDoc?.fromCoords || activeRide?.fromCoords || searchParams?.fromCoords || null);
+  const trackingToCoords = isDriver
+    ? (liveDriverRide?.toCoords || null)
+    : (activeBookingDoc?.toCoords || activeRide?.toCoords || searchParams?.toCoords || activeRideDoc?.toCoords || null);
+  const trackingDistanceKm = isDriver
+    ? (liveDriverRide?.distanceKm || driver.distanceKm || distanceKm || 0)
+    : (activeBookingDoc?.distanceKm || activeRide?.distanceKm || distanceKm || 0);
+  const trackingDurationMin = isDriver
+    ? (liveDriverRide?.durationMins || driver.durationMin || 20)
+    : (activeBookingDoc?.durationMin || activeRide?.durationMin || driver.durationMin || 20);
+
   const handleShareTrip = async () => {
-    const shareText = `Tracking live ride on RideMesh: ${driver.from || searchParams?.from || 'Pickup'} -> ${driver.to || searchParams?.to || 'Destination'}.`;
+    const shareText = `Tracking live ride on RideMesh: ${trackingPickupLabel || trackingFromLocation || 'Pickup'} -> ${trackingToLocation || 'Destination'}.`;
     if (navigator.share) {
       try {
         await navigator.share({
@@ -229,7 +308,9 @@ export const Screen15_ActiveRideTracking = () => {
   };
 
   const handleAdvanceDriverStage = async (nextStatus, nextStageNum) => {
-    if (!isDriver || !activeDriverRideId || !user?.uid) return;
+    if (!isDriver || !activeDriverRideId || !user?.uid || lifecycleBusy) return;
+    setLifecycleBusy(true);
+    setLifecycleError('');
     try {
       await rideRequestService.advanceRideLifecycle({
         rideId: activeDriverRideId,
@@ -237,8 +318,10 @@ export const Screen15_ActiveRideTracking = () => {
         driverId: user.uid
       });
       setRideStage(nextStageNum);
-    } catch {
-      // Keep UI state intact if Firestore rejects
+    } catch (err) {
+      setLifecycleError(err?.message || 'Unable to update ride stage right now.');
+    } finally {
+      setLifecycleBusy(false);
     }
   };
 
@@ -247,31 +330,73 @@ export const Screen15_ActiveRideTracking = () => {
       setShowEndRideModal(false);
       return;
     }
-    setShowEndRideModal(false);
-    if (!isDriver && completeActiveBooking) {
-      completeActiveBooking();
-    } else {
-      if (activeDriverRideId && user?.uid) {
-        await rideRequestService
-          .advanceRideLifecycle({
-            rideId: activeDriverRideId,
-            nextStatus: REQUEST_STATUS.COMPLETED,
-            driverId: user.uid
-          })
-          .catch(() => {});
-      }
-      setHasActiveRide(false);
+    if (isDriver && !isDriverRideStarted) {
+      setLifecycleError('Start the ride (IN_PROGRESS) before ending the trip.');
+      setShowEndRideModal(false);
+      return;
     }
-    goToScreen(19); // Screen 19: Ride Completed -> Rating
+    setShowEndRideModal(false);
+    if (!isDriver) {
+      const targetBookingId = activeRide?.id || confirmedRide?.bookingId || null;
+      if (completeActiveBooking) {
+        completeActiveBooking();
+      }
+      if (targetBookingId && openPaymentForBooking) {
+        openPaymentForBooking(targetBookingId);
+      } else {
+        goToScreen(19);
+      }
+      return;
+    }
+
+    if (activeDriverRideId && user?.uid) {
+      setLifecycleBusy(true);
+      setLifecycleError('');
+      try {
+        await rideRequestService.advanceRideLifecycle({
+          rideId: activeDriverRideId,
+          nextStatus: REQUEST_STATUS.COMPLETED,
+          driverId: user.uid
+        });
+        setCompletedDriverRideId(activeDriverRideId);
+        setHasActiveRide(false);
+      } catch (err) {
+        setLifecycleError(err?.message || 'Unable to complete ride right now.');
+      } finally {
+        setLifecycleBusy(false);
+      }
+    }
   };
 
   const handleOpenNavigation = () => {
     setIsNavigating(true);
-    const navOrigin = encodeURIComponent(confirmedRide?.from || driver.from || 'Greater Noida');
-    const navDest = encodeURIComponent(confirmedRide?.to || driver.to || 'Noida Sector 62');
+    const navOrigin = encodeURIComponent(trackingFromLocation || 'Pickup');
+    const navDest = encodeURIComponent(trackingToLocation || 'Destination');
     const url = `https://www.google.com/maps/dir/?api=1&origin=${navOrigin}&destination=${navDest}`;
     window.open(url, '_blank');
   };
+
+  const driverHeaderTitle = isDriver
+    ? (isDriverRideCompleted
+        ? t('status.rideCompleted')
+        : isDriverRideStarted
+          ? t('status.rideStarted')
+          : 'Active Ride')
+    : t('status.liveTracking');
+
+  const driverStatusSubtitle = isDriver
+    ? (authoritativeDriverStatus === 'COMPLETED'
+        ? 'Ride Completed'
+        : authoritativeDriverStatus === 'IN_PROGRESS'
+          ? 'Ride In Progress • Navigating Corridor'
+          : authoritativeDriverStatus === 'ARRIVED'
+            ? 'At Pickup Point'
+            : authoritativeDriverStatus === 'ARRIVING'
+              ? 'Arriving at Pickup'
+              : 'Booking Confirmed • Head to Pickup')
+    : (isCancelledByRemote
+        ? 'Booking Cancelled'
+        : (liveStatusLabel || (hasRealDriverAssigned ? 'Live Booking Status' : 'Matching Request')));
 
   return (
     <div
@@ -285,13 +410,11 @@ export const Screen15_ActiveRideTracking = () => {
         overflow: 'hidden'
       }}
     >
-      <AndroidStatusBar />
-
-      {/* Floating Top App Bar */}
+      {/* Floating Top App Bar (No duplicate simulated AndroidStatusBar; respects native safe-area inset) */}
       <div
         style={{
           position: 'absolute',
-          top: 38,
+          top: 'calc(12px + env(safe-area-inset-top, 0px))',
           left: 16,
           right: 16,
           zIndex: 35,
@@ -328,12 +451,12 @@ export const Screen15_ActiveRideTracking = () => {
 
           <div>
             <span style={{ fontSize: '0.94rem', fontWeight: '900', color: '#0F172A' }}>
-              {isDriver ? t('status.rideStarted') : t('status.liveTracking')}
+              {driverHeaderTitle}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981' }} className="rm-pulse-anim" />
               <span style={{ fontSize: '0.68rem', color: '#16A34A', fontWeight: '700' }}>
-                {isDriver ? 'Navigating Corridor' : (isCancelledByRemote ? 'Booking Cancelled' : (liveStatusLabel || (hasRealDriverAssigned ? 'Live Booking Status' : 'Matching Request')))}
+                {driverStatusSubtitle}
               </span>
             </div>
           </div>
@@ -383,65 +506,76 @@ export const Screen15_ActiveRideTracking = () => {
       </div>
 
       {/* Dominant Live Map Area */}
-      <div style={{ flex: 1, width: '100%', position: 'relative' }}>
+      <div style={{ flex: 1, minHeight: 0, width: '100%', position: 'relative' }}>
         <GoogleMapView
           mode="tracking"
           carProgress={carProgress}
           routeActive={true}
-          fromLocation={driver.from || searchParams?.from}
-          toLocation={driver.to || searchParams?.to}
-          distanceKm={driver.distanceKm || 18.4}
-          durationMin={driver.durationMin || 26}
+          controlsTopOffset={82}
+          fromLocation={trackingFromLocation}
+          toLocation={trackingToLocation}
+          fromCoords={trackingFromCoords}
+          toCoords={trackingToCoords}
+          distanceKm={trackingDistanceKm || undefined}
+          durationMin={trackingDurationMin || undefined}
           height="100%"
         />
 
-        {/* Driver Map Badges: Pickup & Drop Markers (Exact match to reference poster Screen 10) */}
+        {/* Driver Map Badges: Dynamic Pickup & Drop Markers positioned clear of zoom controls and bottom sheet */}
         {isDriver && (
           <>
             {/* Pickup Badge */}
             <div
               style={{
                 position: 'absolute',
-                top: 104,
-                left: 20,
+                top: 118,
+                left: 12,
+                maxWidth: 'calc(100% - 76px)',
                 background: '#2563EB',
                 color: '#FFFFFF',
-                borderRadius: 14,
-                padding: '6px 12px',
-                fontSize: '0.74rem',
+                borderRadius: 12,
+                padding: '5px 10px',
+                fontSize: '0.72rem',
                 fontWeight: '800',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
                 boxShadow: '0 4px 12px rgba(37, 99, 235, 0.35)',
-                zIndex: 25
+                zIndex: 25,
+                pointerEvents: 'none'
               }}
             >
-              <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#FFFFFF' }} />
-              <span>Pickup: Galgotias University</span>
+              <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#FFFFFF', flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Pickup: {trackingPickupLabel}
+              </span>
             </div>
 
             {/* Drop Badge */}
             <div
               style={{
                 position: 'absolute',
-                bottom: 230,
-                right: 20,
+                bottom: 12,
+                left: 12,
+                maxWidth: 'calc(100% - 24px)',
                 background: '#DC2626',
                 color: '#FFFFFF',
-                borderRadius: 14,
-                padding: '6px 12px',
-                fontSize: '0.74rem',
+                borderRadius: 12,
+                padding: '5px 10px',
+                fontSize: '0.72rem',
                 fontWeight: '800',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
                 boxShadow: '0 4px 12px rgba(220, 38, 38, 0.35)',
-                zIndex: 25
+                zIndex: 25,
+                pointerEvents: 'none'
               }}
             >
-              <MapPin size={13} />
-              <span>Drop: Noida Sector 62</span>
+              <MapPin size={13} style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Drop: {trackingToLocation || 'Destination'}
+              </span>
             </div>
           </>
         )}
@@ -457,9 +591,13 @@ export const Screen15_ActiveRideTracking = () => {
             borderTopLeftRadius: 26,
             borderTopRightRadius: 26,
             boxShadow: '0 -10px 30px rgba(0, 0, 0, 0.14)',
-            padding: '16px 20px 22px 20px',
+            padding: '16px 20px calc(20px + env(safe-area-inset-bottom, 0px)) 20px',
             zIndex: 30,
-            borderTop: '1px solid #E2E8F0'
+            borderTop: '1px solid #E2E8F0',
+            maxHeight: '55%',
+            overflowY: 'auto',
+            flexShrink: 0,
+            touchAction: 'pan-y'
           }}
         >
           {/* Handle */}
@@ -541,83 +679,169 @@ export const Screen15_ActiveRideTracking = () => {
             ))}
           </div>
 
-          {/* Live Trip Stage Controls for Captain */}
+          {lifecycleError && (
+            <div
+              role="alert"
+              style={{
+                background: '#FEF2F2',
+                border: '1px solid #FECACA',
+                color: '#B91C1C',
+                borderRadius: 12,
+                padding: '8px 12px',
+                fontSize: '0.76rem',
+                fontWeight: '700',
+                marginBottom: 10
+              }}
+            >
+              {lifecycleError}
+            </div>
+          )}
+
+          {/* Live Trip Stage Controls for Captain (Strict sequential lifecycle) */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 10 }}>
             {[
-              { label: 'Arriving', status: REQUEST_STATUS.ARRIVING, stage: 3 },
-              { label: 'At Pickup', status: REQUEST_STATUS.ARRIVED, stage: 4 },
-              { label: 'Start Ride', status: REQUEST_STATUS.IN_PROGRESS, stage: 5 }
-            ].map((stepBtn) => (
-              <button
-                key={stepBtn.status}
-                type="button"
-                onClick={() => handleAdvanceDriverStage(stepBtn.status, stepBtn.stage)}
+              {
+                label: 'Arriving',
+                status: REQUEST_STATUS.ARRIVING,
+                stage: 3,
+                enabled: ['SCHEDULED', 'CONFIRMED', 'ACCEPTED'].includes(authoritativeDriverStatus)
+              },
+              {
+                label: 'At Pickup',
+                status: REQUEST_STATUS.ARRIVED,
+                stage: 4,
+                enabled: ['SCHEDULED', 'CONFIRMED', 'ACCEPTED', 'ARRIVING'].includes(authoritativeDriverStatus)
+              },
+              {
+                label: isDriverRideStarted ? 'Ride Started' : 'Start Ride',
+                status: REQUEST_STATUS.IN_PROGRESS,
+                stage: 5,
+                enabled: authoritativeDriverStatus === REQUEST_STATUS.ARRIVED
+              }
+            ].map((stepBtn) => {
+              const isCompletedOrCurrent = rideStage >= stepBtn.stage;
+              const isDisabled = lifecycleBusy || !stepBtn.enabled || isDriverRideCompleted;
+              return (
+                <button
+                  key={stepBtn.status}
+                  type="button"
+                  disabled={isDisabled}
+                  onClick={() => handleAdvanceDriverStage(stepBtn.status, stepBtn.stage)}
+                  style={{
+                    height: 38,
+                    borderRadius: 12,
+                    border: rideStage === stepBtn.stage ? '1.5px solid #235347' : '1px solid #CBD5E1',
+                    background: isCompletedOrCurrent ? '#DAF1DE' : '#F8FAFC',
+                    color: isCompletedOrCurrent ? '#0B2B26' : (isDisabled ? '#94A3B8' : '#334155'),
+                    fontSize: '0.74rem',
+                    fontWeight: '800',
+                    cursor: isDisabled ? 'not-allowed' : 'pointer',
+                    opacity: isDisabled && !isCompletedOrCurrent ? 0.65 : 1
+                  }}
+                >
+                  {lifecycleBusy && stepBtn.enabled ? 'Updating...' : stepBtn.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Post-Completion Captain Settlement View OR Active Trip Controls */}
+          {completedDriverRideId ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
                 style={{
-                  height: 36,
-                  borderRadius: 12,
-                  border: rideStage === stepBtn.stage ? '1.5px solid #235347' : '1px solid #CBD5E1',
-                  background: rideStage >= stepBtn.stage ? '#DAF1DE' : '#F8FAFC',
-                  color: rideStage >= stepBtn.stage ? '#0B2B26' : '#475569',
-                  fontSize: '0.76rem',
-                  fontWeight: '800',
-                  cursor: 'pointer'
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  color: '#047857',
+                  fontSize: '0.82rem',
+                  fontWeight: 800,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8
                 }}
               >
-                {stepBtn.label}
+                <CheckCircle2 size={18} />
+                <span>Ride marked COMPLETED. Confirm payment receipt from your passenger(s) below.</span>
+              </div>
+
+              <CaptainPaymentConfirmationList
+                captainUid={user?.uid}
+                isApproved={true}
+                driverRequests={driverRequests}
+                rideIdFilter={completedDriverRideId}
+                showAlreadyPaid={true}
+                compact={true}
+              />
+
+              <button
+                type="button"
+                className="rm-btn rm-btn-primary"
+                onClick={() => {
+                  setCompletedDriverRideId(null);
+                  goToScreen(22);
+                }}
+                style={{ height: 46, borderRadius: 22, fontWeight: 800 }}
+              >
+                Back to Captain Dashboard
               </button>
-            ))}
-          </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {/* Navigate Button (Solid Blue) */}
+              <button
+                onClick={handleOpenNavigation}
+                style={{
+                  width: '100%',
+                  height: 50,
+                  borderRadius: 25,
+                  background: '#2563EB',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  fontSize: '1rem',
+                  fontWeight: '800',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 18px rgba(37, 99, 235, 0.35)'
+                }}
+              >
+                <Navigation size={18} />
+                <span>Navigate</span>
+              </button>
 
-          {/* Action Buttons: Navigate (Solid Blue) and End Ride (Solid Red) */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {/* Navigate Button (Solid Blue) */}
-            <button
-              onClick={handleOpenNavigation}
-              style={{
-                width: '100%',
-                height: 50,
-                borderRadius: 25,
-                background: '#2563EB',
-                color: '#FFFFFF',
-                border: 'none',
-                fontSize: '1rem',
-                fontWeight: '800',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                cursor: 'pointer',
-                boxShadow: '0 6px 18px rgba(37, 99, 235, 0.35)'
-              }}
-            >
-              <Navigation size={18} />
-              <span>Navigate</span>
-            </button>
-
-            {/* End Ride Button (Solid Red) */}
-            <button
-              onClick={() => setShowEndRideModal(true)}
-              style={{
-                width: '100%',
-                height: 48,
-                borderRadius: 24,
-                background: '#DC2626',
-                color: '#FFFFFF',
-                border: 'none',
-                fontSize: '0.98rem',
-                fontWeight: '800',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                cursor: 'pointer',
-                boxShadow: '0 6px 18px rgba(220, 38, 38, 0.3)'
-              }}
-            >
-              <Flag size={18} />
-              <span>End Ride</span>
-            </button>
-          </div>
+              {/* End Ride Button (Enabled strictly after Captain starts ride -> IN_PROGRESS) */}
+              <button
+                type="button"
+                disabled={!isDriverRideStarted || isDriverRideCompleted || lifecycleBusy}
+                onClick={() => {
+                  if (isDriverRideStarted && !isDriverRideCompleted) setShowEndRideModal(true);
+                }}
+                style={{
+                  width: '100%',
+                  height: 48,
+                  borderRadius: 24,
+                  background: isDriverRideStarted && !isDriverRideCompleted ? '#DC2626' : '#CBD5E1',
+                  color: isDriverRideStarted && !isDriverRideCompleted ? '#FFFFFF' : '#475569',
+                  border: 'none',
+                  fontSize: '0.96rem',
+                  fontWeight: '800',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  cursor: isDriverRideStarted && !isDriverRideCompleted && !lifecycleBusy ? 'pointer' : 'not-allowed',
+                  boxShadow: isDriverRideStarted && !isDriverRideCompleted ? '0 6px 18px rgba(220, 38, 38, 0.3)' : 'none'
+                }}
+              >
+                <Flag size={18} />
+                <span>{isDriverRideStarted ? 'End Ride' : 'Tap Start Ride First'}</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         /* ==================================================================== */
@@ -634,7 +858,11 @@ export const Screen15_ActiveRideTracking = () => {
             borderTop: '1px solid var(--rm-border, #E2E8F0)',
             display: 'flex',
             flexDirection: 'column',
-            gap: 10
+            gap: 10,
+            maxHeight: '54%',
+            overflowY: 'auto',
+            flexShrink: 0,
+            touchAction: 'pan-y'
           }}
         >
           {/* Drag Handle */}
@@ -759,7 +987,7 @@ export const Screen15_ActiveRideTracking = () => {
                 </span>
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-secondary, #64748B)', fontWeight: '600', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                Pickup: {activeRide?.pickup?.name || selectedPickup?.name || driver.pickup || searchParams?.from || 'Confirmed Pickup'} → {driver.to || searchParams?.to || 'Destination'}
+                Pickup: {trackingPickupLabel} → {trackingToLocation || 'Destination'}
               </div>
             </div>
 
@@ -1004,7 +1232,7 @@ export const Screen15_ActiveRideTracking = () => {
                 <CheckCircle2 size={15} />
                 <span>
                   {isAuthoritativelyCompleted
-                    ? 'Mark Ride Completed'
+                    ? 'Settle Payment & Complete'
                     : isAuthoritativelyStarted
                       ? 'Ride Started • Captain Ends Trip'
                       : 'Waiting for Captain to Start Ride'}
@@ -1133,8 +1361,8 @@ export const Screen15_ActiveRideTracking = () => {
             </h3>
             <p style={{ fontSize: '0.84rem', color: '#64748B', lineHeight: 1.45, marginBottom: 20 }}>
               {isDriver
-                ? 'End ride for all passengers and finalize trip earnings of ₹120.'
-                : 'Confirm trip completion to see your environmental carbon savings and review your driver.'}
+                ? 'End ride for all passengers and proceed to confirm Cash or Direct UPI payment receipt.'
+                : 'Proceed to settle your ride fare via Cash or Direct UPI and view your completion receipt.'}
             </p>
 
             <div style={{ display: 'flex', gap: 10 }}>

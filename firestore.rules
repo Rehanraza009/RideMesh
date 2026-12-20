@@ -48,7 +48,10 @@ service cloud.firestore {
         && !('address' in data)
         && !('captainDocuments' in data)
         && !('rcNumber' in data)
-        && !('insuranceNumber' in data);
+        && !('insuranceNumber' in data)
+        && !('upiId' in data)
+        && !('captainUpiId' in data)
+        && !('upiPayeeName' in data);
     }
 
     function isValidRideStatusTransition(oldStatus, newStatus) {
@@ -148,6 +151,15 @@ service cloud.firestore {
         && request.resource.data.get('captainDocumentsReviewed', resource.data.get('captainDocumentsReviewed', false)) == resource.data.get('captainDocumentsReviewed', false)
         && request.resource.data.get('rating', null) == resource.data.get('rating', null)
         && request.resource.data.get('totalRides', 0) == resource.data.get('totalRides', 0)
+        && (
+          request.resource.data.get('upiId', null) == null
+          || request.resource.data.get('upiId', '') == ''
+          || (
+            request.resource.data.role == 'driver'
+            && request.resource.data.upiId is string
+            && request.resource.data.upiId.matches('^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9][a-zA-Z0-9.-]{1,31}$')
+          )
+        )
         && isSafeOwnerStatusTransition(
           resource.data.role == request.resource.data.role
             ? resource.data.get('captainVerificationStatus', null)
@@ -256,8 +268,10 @@ service cloud.firestore {
         && reqData.status == 'PENDING'
         && !reqData.keys().hasAny([
           'acceptedAt', 'cancelledAt', 'completedAt',
-          'declinedAt', 'cancelReason', 'startedAt', 'arrivedAt', 'arrivingAt'
+          'declinedAt', 'cancelReason', 'startedAt', 'arrivedAt', 'arrivingAt',
+          'captainUpiId', 'captainUpiName'
         ])
+        && (!('paymentMethod' in reqData) || reqData.paymentMethod in ['CASH', 'DIRECT_UPI'])
         && reqData.get('seatsRequested', 1) >= 1
         && reqData.get('seatsRequested', 1) <= 7
         && exists(/databases/$(database)/documents/rides/$(rideId))
@@ -326,6 +340,8 @@ service cloud.firestore {
       allow update: if isAuthenticated()
         && resource.data.passengerId == request.auth.uid
         && hasImmutableRequestIdentity()
+        && request.resource.data.get('captainUpiId', null) == resource.data.get('captainUpiId', null)
+        && request.resource.data.get('captainUpiName', null) == resource.data.get('captainUpiName', null)
         && request.resource.data.status == 'CANCELLED'
         && (
           resource.data.status == 'PENDING'
@@ -335,10 +351,18 @@ service cloud.firestore {
           )
         );
 
-      // Verified Captain booking accept/decline, cancellation with seat restoration, and lifecycle transitions
+      // Verified Captain booking accept/decline, cancellation with seat restoration, lifecycle transitions, and Captain UPI attachment
       allow update: if isVerifiedCaptain()
         && resource.data.driverId == request.auth.uid
         && hasImmutableRequestIdentity()
+        && (
+          request.resource.data.get('captainUpiId', null) == null
+          || request.resource.data.get('captainUpiId', '') == ''
+          || (
+            request.resource.data.captainUpiId is string
+            && request.resource.data.captainUpiId.matches('^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9][a-zA-Z0-9.-]{1,31}$')
+          )
+        )
         && (
           (resource.data.status == 'PENDING' && request.resource.data.status == 'DECLINED')
           || (
@@ -355,6 +379,7 @@ service cloud.firestore {
           || (resource.data.status == 'ARRIVING' && request.resource.data.status in ['ARRIVED', 'IN_PROGRESS', 'COMPLETED'])
           || (resource.data.status == 'ARRIVED' && request.resource.data.status in ['IN_PROGRESS', 'COMPLETED'])
           || (resource.data.status == 'IN_PROGRESS' && request.resource.data.status in ['COMPLETED', 'CANCELLED'])
+          || (resource.data.status == 'COMPLETED' && request.resource.data.status == 'COMPLETED')
         );
 
       allow delete: if isAuthenticated() && resource.data.passengerId == request.auth.uid && resource.data.status in ['PENDING', 'DECLINED', 'CANCELLED'];
@@ -398,7 +423,196 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // 8. Financial Collections (Read-only for involved users; writes restricted to backend/Admin SDK)
+    function authoritativeBookingAmountInPaise(booking) {
+      return booking.get('estimatedCost', 0) > 0
+        ? int(math.round(booking.estimatedCost * 100))
+        : (
+            exists(/databases/$(database)/documents/rides/$(booking.rideId))
+            ? int(math.round(
+                (
+                  get(/databases/$(database)/documents/rides/$(booking.rideId)).data.get('pricePerPassenger', 0) > 0
+                    ? get(/databases/$(database)/documents/rides/$(booking.rideId)).data.pricePerPassenger
+                    : get(/databases/$(database)/documents/rides/$(booking.rideId)).data.get('cost', 0)
+                ) * (booking.get('seatsRequested', 1) > 0 ? booking.get('seatsRequested', 1) : 1) * 100
+              ))
+            : 0
+          );
+    }
+
+    // 8. Stage C1 Canonical Payments & Earnings Foundation + Legacy Read-Only Transactions
+    function isValidInitialPayment(paymentId, data) {
+      return exists(/databases/$(database)/documents/rideRequests/$(paymentId))
+        && get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.status == 'COMPLETED'
+        && data.paymentId == paymentId
+        && data.bookingId == paymentId
+        && data.rideId == get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.rideId
+        && data.passengerId == get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.passengerId
+        && data.captainId == get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.driverId
+        && (request.auth.uid == data.passengerId || request.auth.uid == data.captainId)
+        && data.currency == 'INR'
+        && data.amountInPaise is int
+        && data.amountInPaise > 0
+        && data.amountInPaise == authoritativeBookingAmountInPaise(get(/databases/$(database)/documents/rideRequests/$(paymentId)).data)
+        && data.paymentMethod in ['CASH', 'DIRECT_UPI']
+        && data.paymentStatus == 'PENDING'
+        && data.verificationType == 'NONE'
+        && data.get('confirmedAt', null) == null
+        && data.get('confirmedByCaptainId', null) == null
+        && data.get('captainUpiId', null) == get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.get('captainUpiId', null)
+        && data.get('countsTowardActualEarnings', false) == false
+        && data.environment == 'PRODUCTION';
+    }
+
+    function hasImmutablePaymentCore(data, prev) {
+      return data.paymentId == prev.paymentId
+        && data.bookingId == prev.bookingId
+        && data.rideId == prev.rideId
+        && data.passengerId == prev.passengerId
+        && data.captainId == prev.captainId
+        && data.amountInPaise == prev.amountInPaise
+        && data.currency == prev.currency
+        && data.paymentMethod == prev.paymentMethod
+        && data.environment == prev.environment
+        && data.createdAt == prev.createdAt;
+    }
+
+    function hasImmutablePaymentIdentityWithoutMethod(data, prev) {
+      return data.paymentId == prev.paymentId
+        && data.bookingId == prev.bookingId
+        && data.rideId == prev.rideId
+        && data.passengerId == prev.passengerId
+        && data.captainId == prev.captainId
+        && data.amountInPaise == prev.amountInPaise
+        && data.currency == prev.currency
+        && data.environment == prev.environment
+        && data.createdAt == prev.createdAt;
+    }
+
+    function hasValidPassengerMethodSwitch(data, prev) {
+      return prev.paymentStatus in ['PENDING', 'FAILED']
+        && prev.verificationType == 'NONE'
+        && data.paymentStatus == prev.paymentStatus
+        && data.verificationType == 'NONE'
+        && data.paymentMethod in ['CASH', 'DIRECT_UPI']
+        && data.paymentMethod != prev.paymentMethod
+        && data.updatedAt != prev.updatedAt
+        && data.diff(prev).affectedKeys().hasOnly(['paymentMethod', 'updatedAt'])
+        && data.get('confirmedAt', null) == null
+        && data.get('confirmedByCaptainId', null) == null
+        && data.get('captainUpiId', null) == prev.get('captainUpiId', null)
+        && data.get('countsTowardActualEarnings', false) == false;
+    }
+
+    function hasValidPassengerPaymentUpdate(data, prev) {
+      return prev.paymentStatus != 'PAID'
+        && data.verificationType == 'NONE'
+        && data.get('confirmedAt', null) == null
+        && data.get('confirmedByCaptainId', null) == null
+        && data.get('captainUpiId', null) == prev.get('captainUpiId', null)
+        && data.get('countsTowardActualEarnings', false) == false
+        && (
+          (
+            prev.paymentStatus == 'PENDING'
+            && data.paymentStatus == 'PROCESSING'
+            && (
+              prev.paymentMethod != 'DIRECT_UPI'
+              || (
+                prev.get('captainUpiId', null) is string
+                && prev.captainUpiId.matches('^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9][a-zA-Z0-9.-]{1,31}$')
+                && data.get('launchedUpiId', null) == prev.captainUpiId
+                && data.get('launchedAmountInPaise', 0) == prev.amountInPaise
+              )
+            )
+          ) ||
+          (
+            prev.paymentStatus == 'PENDING'
+            && data.paymentStatus in ['AWAITING_CONFIRMATION', 'FAILED', 'CANCELLED']
+          ) ||
+          (
+            prev.paymentStatus == 'PROCESSING'
+            && data.paymentStatus in ['PROCESSING', 'AWAITING_CONFIRMATION', 'FAILED', 'CANCELLED']
+            && data.get('launchedUpiId', null) == prev.get('launchedUpiId', null)
+            && data.get('launchedAmountInPaise', null) == prev.get('launchedAmountInPaise', null)
+          ) ||
+          (prev.paymentStatus == 'FAILED' && data.paymentStatus == 'PENDING')
+        );
+    }
+
+    function hasValidCaptainManualPaymentUpdate(paymentId, data, prev) {
+      return prev.paymentMethod in ['CASH', 'DIRECT_UPI']
+        && prev.paymentStatus in ['PENDING', 'AWAITING_CONFIRMATION']
+        && data.paymentStatus in ['PAID', 'FAILED', 'CANCELLED']
+        && (
+          (
+            data.paymentStatus in ['FAILED', 'CANCELLED']
+            && data.verificationType == 'NONE'
+            && data.get('confirmedAt', null) == null
+            && data.get('confirmedByCaptainId', null) == null
+            && data.get('countsTowardActualEarnings', false) == false
+          ) || (
+            data.paymentStatus == 'PAID'
+            && prev.environment == 'PRODUCTION'
+            && data.verificationType == 'CAPTAIN_MANUAL_CONFIRMATION'
+            && data.get('countsTowardActualEarnings', false) == true
+            && data.get('confirmedAt', null) is string
+            && data.get('confirmedByCaptainId', '') == request.auth.uid
+            && exists(/databases/$(database)/documents/rideRequests/$(paymentId))
+            && get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.status == 'COMPLETED'
+            && getAfter(/databases/$(database)/documents/earnings/$(paymentId)).data.bookingId == paymentId
+            && getAfter(/databases/$(database)/documents/earnings/$(paymentId)).data.amountInPaise == prev.amountInPaise
+            && getAfter(/databases/$(database)/documents/earnings/$(paymentId)).data.verificationType == 'CAPTAIN_MANUAL_CONFIRMATION'
+          )
+        );
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isAuthenticated() && (
+        (resource != null && (
+          resource.data.passengerId == request.auth.uid ||
+          resource.data.captainId == request.auth.uid ||
+          isAdmin()
+        )) ||
+        (resource == null && exists(/databases/$(database)/documents/rideRequests/$(paymentId)) && (
+          get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.passengerId == request.auth.uid ||
+          get(/databases/$(database)/documents/rideRequests/$(paymentId)).data.driverId == request.auth.uid
+        ))
+      );
+      allow list: if isAuthenticated() && (
+        resource.data.passengerId == request.auth.uid ||
+        resource.data.captainId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated()
+        && isValidInitialPayment(paymentId, request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.passengerId == request.auth.uid
+        && hasImmutablePaymentCore(request.resource.data, resource.data)
+        && hasValidPassengerPaymentUpdate(request.resource.data, resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.passengerId == request.auth.uid
+        && hasImmutablePaymentIdentityWithoutMethod(request.resource.data, resource.data)
+        && hasValidPassengerMethodSwitch(request.resource.data, resource.data);
+      allow update: if isVerifiedCaptain()
+        && resource.data.captainId == request.auth.uid
+        && hasImmutablePaymentCore(request.resource.data, resource.data)
+        && hasValidCaptainManualPaymentUpdate(paymentId, request.resource.data, resource.data);
+      allow update: if isVerifiedCaptain()
+        && resource.data.captainId == request.auth.uid
+        && hasImmutablePaymentCore(request.resource.data, resource.data)
+        && resource.data.paymentStatus in ['PENDING', 'FAILED']
+        && request.resource.data.paymentStatus == resource.data.paymentStatus
+        && request.resource.data.verificationType == resource.data.verificationType
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['captainUpiId', 'captainUpiName', 'updatedAt'])
+        && (
+          request.resource.data.get('captainUpiId', null) == null
+          || (
+            request.resource.data.captainUpiId is string
+            && request.resource.data.captainUpiId.matches('^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9][a-zA-Z0-9.-]{1,31}$')
+          )
+        );
+      allow delete: if false;
+    }
+
     match /transactions/{txId} {
       allow read: if isAuthenticated() && (
         resource.data.passengerId == request.auth.uid ||
@@ -409,11 +623,47 @@ service cloud.firestore {
     }
 
     match /earnings/{earningId} {
-      allow read: if isAuthenticated() && (
+      allow get: if isAuthenticated() && (
+        (resource != null && (
+          resource.data.driverId == request.auth.uid ||
+          resource.data.get('captainId', '') == request.auth.uid ||
+          isAdmin()
+        )) ||
+        (resource == null && (
+          isVerifiedCaptain() &&
+          exists(/databases/$(database)/documents/payments/$(earningId)) &&
+          get(/databases/$(database)/documents/payments/$(earningId)).data.captainId == request.auth.uid
+        ))
+      );
+      allow list: if isAuthenticated() && (
         resource.data.driverId == request.auth.uid ||
+        resource.data.get('captainId', '') == request.auth.uid ||
         isAdmin()
       );
-      allow create, update, delete: if false;
+      allow create: if isVerifiedCaptain()
+        && request.resource.data.earningId == earningId
+        && request.resource.data.bookingId == earningId
+        && request.resource.data.paymentId == earningId
+        && request.resource.data.driverId == request.auth.uid
+        && request.resource.data.captainId == request.auth.uid
+        && request.resource.data.currency == 'INR'
+        && request.resource.data.amountInPaise is int
+        && request.resource.data.amountInPaise > 0
+        && request.resource.data.paymentMethod in ['CASH', 'DIRECT_UPI']
+        && request.resource.data.verificationType == 'CAPTAIN_MANUAL_CONFIRMATION'
+        && request.resource.data.environment == 'PRODUCTION'
+        && request.resource.data.get('isSimulated', false) == false
+        && exists(/databases/$(database)/documents/payments/$(earningId))
+        && get(/databases/$(database)/documents/payments/$(earningId)).data.paymentStatus in ['PENDING', 'AWAITING_CONFIRMATION']
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.paymentStatus == 'PAID'
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.verificationType == 'CAPTAIN_MANUAL_CONFIRMATION'
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.environment == 'PRODUCTION'
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.captainId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.rideId == request.resource.data.rideId
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.passengerId == request.resource.data.passengerId
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.amountInPaise == request.resource.data.amountInPaise
+        && getAfter(/databases/$(database)/documents/payments/$(earningId)).data.paymentMethod == request.resource.data.paymentMethod;
+      allow update, delete: if false;
     }
 
     // Deny all other access by default

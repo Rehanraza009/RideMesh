@@ -1,18 +1,10 @@
 // ==============================================================================
-// SCREEN 30: PAYMENT GATEWAY (PASSENGER FLOW - SCREEN 5 IN REFERENCE POSTER)
-// Exactly matches reference mockup:
-// Top: Back arrow + "Payment"
-// Card: "Ride Fare" | "₹60" | "Per seat"
-// Section: "Select Payment Method"
-// Methods:
-// 1. UPI (GPay, PhonePe, Paytm) [Selected]
-// 2. Credit / Debit Card (VISA, Mastercard)
-// 3. Wallet (PhonePe, Paytm)
-// 4. Net Banking
-// Primary CTA: "Pay ₹60"
-// Subtext: "🔒 Secured by Razorpay"
+// SCREEN 30: STAGE C2 PASSENGER SETTLEMENT (LIVE FIRESTORE CASH & DIRECT UPI)
+// Connected exclusively to real rideRequests/{bookingId} and payments/{bookingId}.
+// No fake gateway success; Razorpay remains disabled until server verification.
 // ==============================================================================
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapApp } from '@capacitor/app';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -21,102 +13,547 @@ import {
   Lock,
   CheckCircle2,
   AlertCircle,
-  CreditCard,
   Smartphone,
-  Wallet,
-  Building,
+  Banknote,
+  Clock,
   ArrowRight,
-  Sparkles
+  RefreshCw,
+  Loader2,
+  ExternalLink
 } from 'lucide-react';
-import { paymentService, PAYMENT_METHODS, PAYMENT_STATUS } from '../../services/paymentService';
+import {
+  paymentService,
+  PAYMENT_STATES,
+  STAGE_C1_PAYMENT_METHODS,
+  VERIFICATION_TYPES,
+  buildUpiPaymentUri,
+  canPassengerSwitchPaymentMethod,
+  computeAuthoritativeAmountInPaise,
+  formatInrFromPaise,
+  isValidUpiId
+} from '../../services/paymentService';
+import { rideRequestService, REQUEST_STATUS } from '../../services/rideRequestService';
+import { COLLECTIONS, firestoreGetDoc } from '../../firebase/firestore';
+import { launchUpiPaymentIntent, getInstalledUpiApps, UPI_APPS } from '../../services/upiLauncher';
+import { formatVehicleLabel } from '../../services/captainService';
+
+function formatShortBookingRef(bookingId) {
+  const clean = String(bookingId || '').trim();
+  if (!clean) return '------';
+  return clean.slice(-8).toUpperCase();
+}
+
+function formatPassengerRouteLabel(doc) {
+  if (!doc) return 'Pickup → Destination';
+  const pickup = String(doc.pickupPoint || doc.from || 'Pickup').trim();
+  const drop = String(doc.destination || doc.to || 'Destination').trim();
+  return `${pickup} → ${drop}`;
+}
+
+function statusMetadata(status, method) {
+  switch (status) {
+    case PAYMENT_STATES.PAID:
+      return {
+        bg: '#DCFCE7',
+        border: '#86EFAC',
+        color: '#15803D',
+        title: 'Payment Confirmed',
+        subtitle:
+          method === STAGE_C1_PAYMENT_METHODS.DIRECT_UPI
+            ? 'Manually confirmed by Captain after UPI receipt check'
+            : 'Cash receipt confirmed by Captain'
+      };
+    case PAYMENT_STATES.AWAITING_CONFIRMATION:
+      return {
+        bg: '#FEF3C7',
+        border: '#FCD34D',
+        color: '#92400E',
+        title: 'Awaiting Captain Confirmation',
+        subtitle:
+          method === STAGE_C1_PAYMENT_METHODS.DIRECT_UPI
+            ? 'Returned from UPI app — your Captain must verify receipt in their bank or UPI app before this payment is marked PAID.'
+            : 'Cash handover marked — waiting for your Captain to confirm receipt.'
+      };
+    case PAYMENT_STATES.PROCESSING:
+      return {
+        bg: '#E0F2FE',
+        border: '#7DD3FC',
+        color: '#0369A1',
+        title: 'UPI Payment In Progress',
+        subtitle: 'Complete the transfer in your UPI app and return here to update confirmation status.'
+      };
+    case PAYMENT_STATES.FAILED:
+      return {
+        bg: '#FEE2E2',
+        border: '#FCA5A5',
+        color: '#B91C1C',
+        title: 'Payment Attempt Not Completed',
+        subtitle: 'You can retry payment or switch between Cash and Direct UPI.'
+      };
+    case PAYMENT_STATES.CANCELLED:
+      return {
+        bg: '#F1F5F9',
+        border: '#CBD5E1',
+        color: '#475569',
+        title: 'Payment Attempt Cancelled',
+        subtitle: 'This payment attempt was cancelled.'
+      };
+    default:
+      return {
+        bg: '#EDF8EF',
+        border: '#8EB69B',
+        color: '#235347',
+        title: 'Ready to Settle',
+        subtitle: 'Select Cash or Direct UPI to complete ride settlement with your Captain.'
+      };
+  }
+}
 
 export const Screen30_Payment = () => {
   const {
-    selectedDriver,
-    searchParams,
     user,
     goToScreen,
-    setConfirmedRide,
-    setHasActiveRide
+    activeRide,
+    confirmedRide,
+    passengerRequests = [],
+    activePaymentBookingId,
+    setActivePaymentBookingId
   } = useRideMesh();
 
-  const driver = selectedDriver || {
-    id: 'ride_1',
-    driverName: 'Rahul Sharma',
-    avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-    cost: 60,
-    vehicle: 'Hyundai i20',
-    plate: 'UP16AB1234',
-    rating: 4.8
-  };
+  const completedBookingsList = useMemo(() => {
+    const seenIds = new Set();
+    const unique = [];
+    const sorted = [...(passengerRequests || [])]
+      .filter((r) => r?.id && r.status === REQUEST_STATUS.COMPLETED)
+      .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+    for (const item of sorted) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        unique.push(item);
+      }
+    }
+    return unique;
+  }, [passengerRequests]);
 
-  const fareAmount = driver.cost || 60;
-  const seats = searchParams?.passengers || 1;
-  const totalAmount = fareAmount * seats;
+  const [paymentHistoryMap, setPaymentHistoryMap] = useState({});
+  const [historyLoaded, setHistoryLoaded] = useState(false);
 
-  const [selectedMethod, setSelectedMethod] = useState(PAYMENT_METHODS.UPI);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [paymentSuccessData, setPaymentSuccessData] = useState(null);
+  useEffect(() => {
+    let active = true;
+    if (!user?.uid) {
+      setPaymentHistoryMap({});
+      setHistoryLoaded(true);
+      return undefined;
+    }
+    paymentService
+      .getPaymentHistory(user.uid, 'passenger')
+      .then((list) => {
+        if (!active) return;
+        const map = {};
+        (list || []).forEach((p) => {
+          if (p?.bookingId) map[p.bookingId] = p;
+        });
+        setPaymentHistoryMap(map);
+        setHistoryLoaded(true);
+      })
+      .catch(() => {
+        if (active) setHistoryLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, passengerRequests?.length]);
+
+  const unpaidCompletedBookings = useMemo(
+    () =>
+      completedBookingsList.filter(
+        (b) => paymentHistoryMap[b.id]?.paymentStatus !== PAYMENT_STATES.PAID
+      ),
+    [completedBookingsList, paymentHistoryMap]
+  );
+
+  const needsDisambiguation =
+    !activePaymentBookingId &&
+    !activeRide?.id &&
+    !confirmedRide?.bookingId &&
+    unpaidCompletedBookings.length > 1;
+
+  // Resolve target bookingId cleanly without silently settling the wrong ride when >1 unpaid rides exist
+  const resolvedBookingId = useMemo(() => {
+    if (activePaymentBookingId) return activePaymentBookingId;
+    if (activeRide?.id) return activeRide.id;
+    if (confirmedRide?.bookingId) return confirmedRide.bookingId;
+    if (unpaidCompletedBookings.length === 1) return unpaidCompletedBookings[0].id;
+    if (unpaidCompletedBookings.length > 1) return null;
+    if (completedBookingsList.length > 0) return completedBookingsList[0].id;
+    return passengerRequests?.[0]?.id || null;
+  }, [
+    activePaymentBookingId,
+    activeRide?.id,
+    confirmedRide?.bookingId,
+    unpaidCompletedBookings,
+    completedBookingsList,
+    passengerRequests
+  ]);
+
+  const [bookingDoc, setBookingDoc] = useState(null);
+  const [rideDoc, setRideDoc] = useState(null);
+  const [paymentDoc, setPaymentDoc] = useState(null);
+  const [loadingInitial, setLoadingInitial] = useState(Boolean(resolvedBookingId));
+  const [isBusy, setIsBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+  const [selectedUpiAppPkg, setSelectedUpiAppPkg] = useState('');
+  const [installedUpiInfo, setInstalledUpiInfo] = useState({ supported: false, availableCount: 0, packages: [] });
+  const awaitingUpiReturnRef = useRef(false);
 
-  const handlePay = async () => {
-    setIsProcessing(true);
+  useEffect(() => {
+    let active = true;
+    getInstalledUpiApps()
+      .then((info) => {
+        if (active && info) setInstalledUpiInfo(info);
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Real-time listeners for booking + payment (cleaned up on unmount / booking change)
+  useEffect(() => {
+    if (!resolvedBookingId) {
+      setBookingDoc(null);
+      setPaymentDoc(null);
+      setLoadingInitial(false);
+      return undefined;
+    }
+
+    setLoadingInitial(true);
     setErrorMsg('');
 
+    const unsubBooking = rideRequestService.subscribeRequest(resolvedBookingId, (docData) => {
+      setBookingDoc(docData || null);
+      setLoadingInitial(false);
+    });
+
+    const unsubPayment = paymentService.subscribeBookingPayment(
+      resolvedBookingId,
+      (payData) => {
+        setPaymentDoc(payData || null);
+      },
+      (err) => {
+        setErrorMsg(err?.message || 'Unable to listen for real-time payment updates.');
+      }
+    );
+
+    return () => {
+      if (typeof unsubBooking === 'function') unsubBooking();
+      if (typeof unsubPayment === 'function') unsubPayment();
+    };
+  }, [resolvedBookingId]);
+
+  // Fetch parent ride doc once if needed for fallback vehicle / fare verification
+  useEffect(() => {
+    let active = true;
+    const rideId = bookingDoc?.rideId;
+    if (!rideId) {
+      setRideDoc(null);
+      return undefined;
+    }
+    firestoreGetDoc(COLLECTIONS.RIDES, rideId)
+      .then((data) => {
+        if (active) setRideDoc(data || null);
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, [bookingDoc?.rideId]);
+
+  // Handle safe return from external Android UPI application:
+  // Stay in PROCESSING & prompt Passenger so cancelled attempts are NEVER trapped in AWAITING_CONFIRMATION
+  useEffect(() => {
+    const handleReturnFromUpi = async () => {
+      if (!awaitingUpiReturnRef.current || !resolvedBookingId) return;
+      if (paymentDoc?.paymentStatus && paymentDoc.paymentStatus !== PAYMENT_STATES.PROCESSING) {
+        awaitingUpiReturnRef.current = false;
+        return;
+      }
+      awaitingUpiReturnRef.current = false;
+      try {
+        await paymentService.markUpiAppReturned(resolvedBookingId);
+        setInfoMsg(
+          'Returned from UPI app. Returning does not verify payment — tap "Payment Cancelled / Failed" if you cancelled, or "I Completed UPI Transfer" if you sent money.'
+        );
+      } catch (err) {
+        setErrorMsg(err?.message || 'Could not update status after returning from UPI app.');
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleReturnFromUpi();
+      }
+    };
+    const onFocus = () => handleReturnFromUpi();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
+    let capHandle = null;
     try {
-      // 1. Create order
-      const order = await paymentService.createPaymentOrder({
-        rideId: driver.id || 'ride_1',
-        amount: totalAmount,
-        passengerId: user?.uid || 'passenger_default',
-        driverId: driver.driverId || driver.id || 'driver_default',
-        passengerName: user?.name || 'Mohd Rehan'
+      const subPromise = CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) handleReturnFromUpi();
       });
+      if (subPromise?.then) {
+        subPromise.then((h) => {
+          capHandle = h;
+        });
+      }
+    } catch {
+      // Web browser environment without Capacitor bridge
+    }
 
-      // 2. Process via Razorpay architecture
-      await paymentService.processPayment({
-        order,
-        method: selectedMethod,
-        user,
-        onSuccess: (verified) => {
-          setIsProcessing(false);
-          setPaymentSuccessData(verified);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      if (capHandle?.remove) capHandle.remove();
+    };
+  }, [resolvedBookingId, paymentDoc?.paymentStatus]);
 
-          // Update active confirmed ride in context
-          setHasActiveRide(true);
-          setConfirmedRide({
-            id: verified.bookingId,
-            rideId: driver.id || 'ride_1',
-            driverName: driver.driverName || 'Rahul Sharma',
-            driverAvatar: driver.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150',
-            driverRating: driver.rating || 4.8,
-            vehicle: driver.vehicle || 'Hyundai i20',
-            plate: driver.plate || 'UP16AB1234',
-            from: searchParams?.from || 'Galgotias University',
-            to: searchParams?.to || 'Noida Sector 62',
-            time: driver.time || '08:30 AM',
-            cost: totalAmount,
-            seats,
-            paymentStatus: PAYMENT_STATUS.SUCCESS,
-            paymentId: verified.paymentId,
-            bookingId: verified.bookingId
-          });
-        },
-        onFailure: (err) => {
-          setIsProcessing(false);
-          setErrorMsg(err?.error || 'Payment could not be completed. Please try again.');
-        }
-      });
+  const effectiveMethod =
+    paymentDoc?.paymentMethod ||
+    (bookingDoc?.paymentMethod === STAGE_C1_PAYMENT_METHODS.CASH
+      ? STAGE_C1_PAYMENT_METHODS.CASH
+      : STAGE_C1_PAYMENT_METHODS.DIRECT_UPI);
+
+  const effectiveStatus = paymentDoc?.paymentStatus || PAYMENT_STATES.PENDING;
+  const isCompletedBooking = bookingDoc?.status === REQUEST_STATUS.COMPLETED;
+
+  const authoritativeAmountInPaise = useMemo(() => {
+    if (Number.isInteger(paymentDoc?.amountInPaise) && paymentDoc.amountInPaise > 0) {
+      return paymentDoc.amountInPaise;
+    }
+    if (!bookingDoc) return 0;
+    try {
+      return computeAuthoritativeAmountInPaise(bookingDoc, rideDoc);
+    } catch {
+      return 0;
+    }
+  }, [paymentDoc?.amountInPaise, bookingDoc, rideDoc]);
+
+  const captainUpiId = paymentDoc?.captainUpiId || bookingDoc?.captainUpiId || null;
+  const captainUpiName =
+    paymentDoc?.captainUpiName || bookingDoc?.captainUpiName || bookingDoc?.driverName || 'RideMesh Captain';
+  const hasValidCaptainUpi = isValidUpiId(captainUpiId);
+  const canSwitchMethod = isCompletedBooking && canPassengerSwitchPaymentMethod(paymentDoc);
+  const statusMeta = statusMetadata(effectiveStatus, effectiveMethod);
+
+  const handleSelectMethod = async (nextMethod) => {
+    setErrorMsg('');
+    setInfoMsg('');
+    if (!resolvedBookingId || !isCompletedBooking) return;
+    if (nextMethod === effectiveMethod) return;
+    if (!canSwitchMethod) {
+      setErrorMsg(`Payment method is locked while status is ${effectiveStatus}.`);
+      return;
+    }
+
+    setIsBusy(true);
+    try {
+      if (!paymentDoc) {
+        await paymentService.initializePaymentForBooking({
+          bookingId: resolvedBookingId,
+          paymentMethod: nextMethod
+        });
+      } else {
+        await paymentService.switchPaymentMethodForBooking(resolvedBookingId, nextMethod);
+      }
+      setInfoMsg(`Payment method switched to ${nextMethod === STAGE_C1_PAYMENT_METHODS.CASH ? 'Cash' : 'Direct UPI'}.`);
     } catch (err) {
-      setIsProcessing(false);
-      setErrorMsg('Payment gateway error. Please verify your connection.');
+      setErrorMsg(err?.message || 'Unable to switch payment method right now.');
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  const handleProceedToTracking = () => {
-    setPaymentSuccessData(null);
-    goToScreen(15); // Screen 15: Live Tracking
+  const handleConfirmCashHandover = async () => {
+    if (!resolvedBookingId || !isCompletedBooking) return;
+    setIsBusy(true);
+    setErrorMsg('');
+    setInfoMsg('');
+    try {
+      await paymentService.getOrInitializePaymentForBooking({
+        bookingId: resolvedBookingId,
+        paymentMethod: STAGE_C1_PAYMENT_METHODS.CASH
+      });
+      await paymentService.markUpiOrCashAwaitingConfirmation(resolvedBookingId, {
+        upiAppReturned: false,
+        note: 'Passenger handed over cash'
+      });
+      setInfoMsg('Cash handover recorded. Waiting for your Captain to confirm receipt.');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to update cash settlement status.');
+    } finally {
+      setIsBusy(false);
+    }
   };
+
+  const handleLaunchDirectUpi = async () => {
+    if (!resolvedBookingId || !isCompletedBooking) return;
+    if (!hasValidCaptainUpi) {
+      setErrorMsg('Captain UPI ID is missing or invalid. Ask your Captain to add it or switch to Cash.');
+      return;
+    }
+    if (authoritativeAmountInPaise <= 0) {
+      setErrorMsg('Unable to verify authoritative booking fare.');
+      return;
+    }
+
+    setIsBusy(true);
+    setErrorMsg('');
+    setInfoMsg('');
+
+    try {
+      const { payment } = await paymentService.getOrInitializePaymentForBooking({
+        bookingId: resolvedBookingId,
+        paymentMethod: STAGE_C1_PAYMENT_METHODS.DIRECT_UPI
+      });
+      if (payment.paymentMethod !== STAGE_C1_PAYMENT_METHODS.DIRECT_UPI) {
+        await paymentService.switchPaymentMethodForBooking(
+          resolvedBookingId,
+          STAGE_C1_PAYMENT_METHODS.DIRECT_UPI
+        );
+      }
+
+      if (payment.paymentStatus === PAYMENT_STATES.FAILED) {
+        await paymentService.retryPaymentAttempt(resolvedBookingId);
+      }
+
+      await paymentService.markPaymentProcessing(resolvedBookingId);
+      const uri = buildUpiPaymentUri({
+        upiId: captainUpiId,
+        payeeName: captainUpiName,
+        amountInPaise: authoritativeAmountInPaise,
+        bookingId: resolvedBookingId
+      });
+
+      awaitingUpiReturnRef.current = true;
+      const launchRes = await launchUpiPaymentIntent({
+        uri,
+        preferredPackage: selectedUpiAppPkg
+      });
+
+      if (!launchRes.launched) {
+        awaitingUpiReturnRef.current = false;
+        const failText =
+          launchRes.message ||
+          'No compatible UPI app found on this device. Install Google Pay, PhonePe, Paytm, or BHIM, or switch to Cash.';
+        await paymentService
+          .markPaymentFailed(resolvedBookingId, {
+            failureReason: failText
+          })
+          .catch(() => { });
+        setErrorMsg(failText);
+      } else if (launchRes.fallbackUsed) {
+        setInfoMsg(
+          'Selected UPI app is not installed on this device — opened another compatible UPI app instead.'
+        );
+      } else if (launchRes.browserFallback) {
+        setInfoMsg(
+          'UPI intent requested. After paying in your UPI app on mobile, tap "I Completed UPI Transfer" below for Captain confirmation.'
+        );
+      }
+    } catch (err) {
+      awaitingUpiReturnRef.current = false;
+      setErrorMsg(err?.message || 'Unable to start Direct UPI payment.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleMarkUpiTransferDone = async () => {
+    if (!resolvedBookingId) return;
+    setIsBusy(true);
+    setErrorMsg('');
+    try {
+      await paymentService.markUpiOrCashAwaitingConfirmation(resolvedBookingId, {
+        upiAppReturned: true,
+        note: 'Passenger confirmed UPI transfer initiated'
+      });
+      setInfoMsg('Waiting for Captain to verify receipt in their bank or UPI app.');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not update confirmation status.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleMarkFailedOrCancel = async () => {
+    if (!resolvedBookingId) return;
+    setIsBusy(true);
+    setErrorMsg('');
+    awaitingUpiReturnRef.current = false;
+    try {
+      await paymentService.markPaymentFailed(resolvedBookingId, {
+        failureReason: 'Payment cancelled or did not complete in UPI app.'
+      });
+      setInfoMsg('Marked attempt as failed. You can retry or switch to Cash.');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to update failed status.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRetryPayment = async () => {
+    if (!resolvedBookingId) return;
+    setIsBusy(true);
+    setErrorMsg('');
+    setInfoMsg('');
+    try {
+      await paymentService.retryPaymentAttempt(resolvedBookingId);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to reset payment for retry.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSwitchToCashAction = async () => {
+    if (!resolvedBookingId || !isCompletedBooking || isBusy) return;
+    setErrorMsg('');
+    setInfoMsg('');
+    setIsBusy(true);
+    try {
+      if (!paymentDoc) {
+        await paymentService.initializePaymentForBooking({
+          bookingId: resolvedBookingId,
+          paymentMethod: STAGE_C1_PAYMENT_METHODS.CASH
+        });
+      } else {
+        if (paymentDoc.paymentStatus === PAYMENT_STATES.FAILED) {
+          await paymentService.retryPaymentAttempt(resolvedBookingId);
+        }
+        if (paymentDoc.paymentMethod !== STAGE_C1_PAYMENT_METHODS.CASH) {
+          await paymentService.switchPaymentMethodForBooking(resolvedBookingId, STAGE_C1_PAYMENT_METHODS.CASH);
+        }
+      }
+      setInfoMsg('Switched to Cash. Hand over the exact amount to your Captain and confirm below.');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to switch to Cash right now.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const consolidatedErrorText = useMemo(() => {
+    if (errorMsg) return errorMsg;
+    if (effectiveStatus === PAYMENT_STATES.FAILED && paymentDoc?.failureReason) {
+      return paymentDoc.failureReason;
+    }
+    return '';
+  }, [errorMsg, effectiveStatus, paymentDoc?.failureReason]);
 
   return (
     <div
@@ -125,414 +562,565 @@ export const Screen30_Payment = () => {
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        background: '#F8FAFC',
+        background: 'var(--rm-bg, #DAF1DE)',
         justifyContent: 'space-between',
         position: 'relative',
         overflow: 'hidden'
       }}
     >
-      <div style={{ flex: 1, overflowY: 'auto' }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
         <AndroidStatusBar />
         <ScreenHeader
-          title="Payment"
+          title="Ride Settlement"
           showBack={true}
-          onBack={() => goToScreen(11)} // Return to Ride Details
+          onBack={() => goToScreen(activeRide ? 15 : 21)}
         />
 
-        <div style={{ padding: '16px 20px 24px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Top Fare Summary Card (Exact match to reference poster) */}
-          <div
-            style={{
-              background: '#FFFFFF',
-              borderRadius: 20,
-              padding: '20px',
-              border: '1px solid #E2E8F0',
-              boxShadow: '0 4px 16px rgba(15, 23, 42, 0.05)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between'
-            }}
-          >
-            <div>
-              <div style={{ fontSize: '0.94rem', fontWeight: '700', color: '#1E293B' }}>
-                Ride Fare
-              </div>
-              <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: 2 }}>
-                Per seat
-              </div>
-            </div>
-
-            <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: '2rem', fontWeight: '900', color: '#0F172A', lineHeight: 1 }}>
-                ₹{fareAmount}
-              </div>
-              {seats > 1 && (
-                <div style={{ fontSize: '0.74rem', color: '#2563EB', fontWeight: '700', marginTop: 4 }}>
-                  Total: ₹{totalAmount} ({seats} seats)
-                </div>
-              )}
+        {loadingInitial || (!historyLoaded && !resolvedBookingId) ? (
+          <div style={{ padding: 32, textAlign: 'center', color: 'var(--rm-text-secondary, #527366)' }}>
+            <Loader2 size={28} className="spin" />
+            <div style={{ fontSize: '0.86rem', fontWeight: 700, marginTop: 10 }}>
+              Loading booking payment details...
             </div>
           </div>
-
-          {/* Error Message */}
-          {errorMsg && (
+        ) : needsDisambiguation ? (
+          <div style={{ padding: '20px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div
+              className="rm-card"
               style={{
-                background: '#FEF2F2',
-                border: '1px solid #FECACA',
-                color: '#DC2626',
-                borderRadius: 14,
-                padding: '10px 14px',
-                fontSize: '0.82rem',
-                fontWeight: '600',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8
+                padding: '16px',
+                borderRadius: 18,
+                background: 'var(--rm-surface, #FFFFFF)',
+                border: '1.5px solid var(--rm-border, #C8E2CF)'
               }}
             >
-              <AlertCircle size={18} flexShrink={0} />
-              <span>{errorMsg}</span>
+              <h3 style={{ margin: '0 0 6px 0', fontSize: '1rem', fontWeight: 800, color: 'var(--rm-text-primary, #051F20)' }}>
+                Select Completed Ride to Settle ({unpaidCompletedBookings.length})
+              </h3>
+              <p style={{ fontSize: '0.78rem', color: 'var(--rm-text-secondary, #527366)', margin: 0 }}>
+                You have multiple unpaid completed rides. Choose the exact booking below before settling payment.
+              </p>
             </div>
-          )}
-
-          {/* Section: Select Payment Method */}
-          <div>
-            <h3
+            {unpaidCompletedBookings.map((b) => {
+              const pInfo = paymentHistoryMap[b.id];
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setActivePaymentBookingId(b.id)}
+                  style={{
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '14px 16px',
+                    borderRadius: 16,
+                    background: 'var(--rm-surface, #FFFFFF)',
+                    border: '1.5px solid var(--rm-border, #C8E2CF)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--rm-text-primary, #051F20)', overflowWrap: 'anywhere' }}>
+                      {formatPassengerRouteLabel(b)}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-muted, #527366)', marginTop: 2, overflowWrap: 'anywhere' }}>
+                      Captain: {b.driverName || 'Captain'} • Ref #{formatShortBookingRef(b.id)} • {pInfo?.paymentStatus || 'PENDING'}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '1rem', fontWeight: 900, color: '#235347', flexShrink: 0 }}>
+                    ₹{b.estimatedCost || 0}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : !bookingDoc ? (
+          <div style={{ padding: '28px 20px', textAlign: 'center' }}>
+            <div
+              className="rm-card"
               style={{
-                fontFamily: 'var(--rm-font-display)',
-                fontSize: '1.05rem',
-                fontWeight: '800',
-                color: '#0F172A',
-                margin: '6px 0 14px 2px'
+                padding: '24px 18px',
+                borderRadius: 20,
+                background: 'var(--rm-surface, #FFFFFF)',
+                border: '1px solid var(--rm-border, #C8E2CF)'
               }}
             >
-              Select Payment Method
-            </h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {/* Option 1: UPI (GPay, PhonePe, Paytm) */}
-              <div
-                onClick={() => setSelectedMethod(PAYMENT_METHODS.UPI)}
-                style={{
-                  background: '#FFFFFF',
-                  border: `2px solid ${selectedMethod === PAYMENT_METHODS.UPI ? '#2563EB' : '#E2E8F0'}`,
-                  borderRadius: 18,
-                  padding: '16px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  boxShadow: selectedMethod === PAYMENT_METHODS.UPI ? '0 4px 16px rgba(37, 99, 235, 0.1)' : 'none'
-                }}
+              <AlertCircle size={34} color="#235347" style={{ marginBottom: 10 }} />
+              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.05rem', fontWeight: 800, color: 'var(--rm-text-primary, #051F20)' }}>
+                No Booking Selected
+              </h3>
+              <p style={{ fontSize: '0.82rem', color: 'var(--rm-text-secondary, #527366)', marginBottom: 16 }}>
+                Complete a ride with your Captain to settle Cash or Direct UPI payments securely.
+              </p>
+              <button
+                type="button"
+                className="rm-btn rm-btn-primary"
+                onClick={() => goToScreen(21)}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  {/* Custom Radio Button */}
-                  <div
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      border: `2px solid ${selectedMethod === PAYMENT_METHODS.UPI ? '#2563EB' : '#CBD5E1'}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0
-                    }}
-                  >
-                    {selectedMethod === PAYMENT_METHODS.UPI && (
-                      <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#2563EB' }} />
-                    )}
-                  </div>
-
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
-                      UPI (GPay, PhonePe, Paytm)
-                    </div>
-                  </div>
-                </div>
-
-                {/* Sub-logos: GPay, PhonePe, Paytm */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, marginLeft: 34 }}>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '4px 10px', fontSize: '0.72rem', fontWeight: '800', color: '#1E293B', display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <span style={{ color: '#4285F4' }}>G</span>Pay
-                  </div>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '4px 10px', fontSize: '0.72rem', fontWeight: '800', color: '#5F259F' }}>
-                    PhonePe
-                  </div>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '4px 10px', fontSize: '0.72rem', fontWeight: '800', color: '#00BAF2' }}>
-                    Paytm
-                  </div>
-                </div>
-              </div>
-
-              {/* Option 2: Credit / Debit Card (VISA, Mastercard) */}
-              <div
-                onClick={() => setSelectedMethod(PAYMENT_METHODS.CARD)}
-                style={{
-                  background: '#FFFFFF',
-                  border: `2px solid ${selectedMethod === PAYMENT_METHODS.CARD ? '#2563EB' : '#E2E8F0'}`,
-                  borderRadius: 18,
-                  padding: '16px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  boxShadow: selectedMethod === PAYMENT_METHODS.CARD ? '0 4px 16px rgba(37, 99, 235, 0.1)' : 'none'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      border: `2px solid ${selectedMethod === PAYMENT_METHODS.CARD ? '#2563EB' : '#CBD5E1'}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0
-                    }}
-                  >
-                    {selectedMethod === PAYMENT_METHODS.CARD && (
-                      <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#2563EB' }} />
-                    )}
-                  </div>
-
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
-                      Credit / Debit Card
-                    </div>
-                  </div>
-                </div>
-
-                {/* Sub-logos: VISA, Mastercard */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, marginLeft: 34 }}>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '4px 10px', fontSize: '0.72rem', fontWeight: '900', color: '#1A1F71', letterSpacing: '0.05em' }}>
-                    VISA
-                  </div>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '4px 10px', fontSize: '0.72rem', fontWeight: '800', color: '#EB001B', display: 'flex', alignItems: 'center', gap: 2 }}>
-                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#EB001B', display: 'inline-block' }} />
-                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#F79E1B', display: 'inline-block', marginLeft: -6 }} />
-                    Mastercard
-                  </div>
-                </div>
-              </div>
-
-              {/* Option 3: Wallet */}
-              <div
-                onClick={() => setSelectedMethod(PAYMENT_METHODS.WALLET)}
-                style={{
-                  background: '#FFFFFF',
-                  border: `2px solid ${selectedMethod === PAYMENT_METHODS.WALLET ? '#2563EB' : '#E2E8F0'}`,
-                  borderRadius: 18,
-                  padding: '16px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  boxShadow: selectedMethod === PAYMENT_METHODS.WALLET ? '0 4px 16px rgba(37, 99, 235, 0.1)' : 'none'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      border: `2px solid ${selectedMethod === PAYMENT_METHODS.WALLET ? '#2563EB' : '#CBD5E1'}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0
-                    }}
-                  >
-                    {selectedMethod === PAYMENT_METHODS.WALLET && (
-                      <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#2563EB' }} />
-                    )}
-                  </div>
-
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
-                      Wallet
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, marginLeft: 34 }}>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '4px 10px', fontSize: '0.72rem', fontWeight: '800', color: '#5F259F' }}>
-                    PhonePe
-                  </div>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '4px 10px', fontSize: '0.72rem', fontWeight: '800', color: '#00BAF2' }}>
-                    Paytm
-                  </div>
-                </div>
-              </div>
-
-              {/* Option 4: Net Banking */}
-              <div
-                onClick={() => setSelectedMethod(PAYMENT_METHODS.NETBANKING)}
-                style={{
-                  background: '#FFFFFF',
-                  border: `2px solid ${selectedMethod === PAYMENT_METHODS.NETBANKING ? '#2563EB' : '#E2E8F0'}`,
-                  borderRadius: 18,
-                  padding: '16px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  boxShadow: selectedMethod === PAYMENT_METHODS.NETBANKING ? '0 4px 16px rgba(37, 99, 235, 0.1)' : 'none'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      border: `2px solid ${selectedMethod === PAYMENT_METHODS.NETBANKING ? '#2563EB' : '#CBD5E1'}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0
-                    }}
-                  >
-                    {selectedMethod === PAYMENT_METHODS.NETBANKING && (
-                      <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#2563EB' }} />
-                    )}
-                  </div>
-
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: '0.94rem', fontWeight: '800', color: '#0F172A' }}>
-                      Net Banking
-                    </div>
-                  </div>
-
-                  <Building size={18} color="#64748B" />
-                </div>
-              </div>
+                Open My Trips
+              </button>
             </div>
           </div>
-        </div>
-      </div>
+        ) : (
+          <div style={{ padding: '14px 18px 24px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Switch between multiple completed bookings if applicable (deduplicated by unique booking ID) */}
+            {completedBookingsList.length > 1 && (
+              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+                {completedBookingsList.map((b) => {
+                  const selected = b.id === resolvedBookingId;
+                  const chipPickup = String(b.pickupPoint || b.from || 'Trip').trim();
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setActivePaymentBookingId(b.id)}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 12,
+                        border: selected ? '1.5px solid #235347' : '1px solid var(--rm-border, #C8E2CF)',
+                        background: selected ? '#235347' : 'var(--rm-surface, #FFFFFF)',
+                        color: selected ? '#DAF1DE' : 'var(--rm-text-primary, #051F20)',
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        whiteSpace: 'nowrap',
+                        maxWidth: 220,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        flexShrink: 0,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      #{formatShortBookingRef(b.id)} • {chipPickup}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-      {/* Action Footer: Primary Pay Button + Razorpay Security Badge */}
-      <div
-        style={{
-          padding: '14px 20px 24px 20px',
-          background: '#FFFFFF',
-          borderTop: '1px solid #E2E8F0',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 10
-        }}
-      >
-        <button
-          className="rm-btn rm-btn-primary"
-          onClick={handlePay}
-          disabled={isProcessing}
-          style={{
-            height: 52,
-            borderRadius: 26,
-            fontSize: '1.05rem',
-            fontWeight: '800',
-            letterSpacing: '0.01em',
-            boxShadow: '0 8px 24px rgba(37, 99, 235, 0.35)'
-          }}
-        >
-          {isProcessing ? 'Processing Payment...' : `Pay ₹${totalAmount}`}
-        </button>
-
-        {/* Secured by Razorpay badge from poster */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', color: '#64748B', fontWeight: '600' }}>
-          <Lock size={13} color="#2563EB" />
-          <span>Secured by Razorpay</span>
-        </div>
-      </div>
-
-      {/* Payment Success Confirmation Modal */}
-      {paymentSuccessData && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.7)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 24,
-            zIndex: 100
-          }}
-        >
-          <div
-            style={{
-              width: '100%',
-              background: '#FFFFFF',
-              borderRadius: 26,
-              padding: '28px 20px',
-              textAlign: 'center',
-              boxShadow: '0 20px 40px rgba(0, 0, 0, 0.25)',
-              border: '1px solid #E2E8F0'
-            }}
-          >
+            {/* Authoritative Fare & Trip Summary Card */}
             <div
+              className="rm-card"
               style={{
-                width: 64,
-                height: 64,
-                borderRadius: '50%',
-                background: '#DCFCE7',
-                color: '#16A34A',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 16px auto',
-                border: '2px solid #86EFAC'
-              }}
-            >
-              <CheckCircle2 size={38} />
-            </div>
-
-            <h3 style={{ fontSize: '1.35rem', fontWeight: '900', color: '#0F172A', marginBottom: 4 }}>
-              Payment Successful!
-            </h3>
-            <p style={{ fontSize: '0.84rem', color: '#64748B', marginBottom: 16 }}>
-              Your seat with <strong>{driver.driverName || 'Rahul Sharma'}</strong> is confirmed.
-            </p>
-
-            {/* Receipt Summary Strip */}
-            <div
-              style={{
-                background: '#F8FAFC',
-                borderRadius: 14,
-                padding: '14px',
-                border: '1px solid #E2E8F0',
-                marginBottom: 20,
-                textAlign: 'left',
+                background: 'var(--rm-surface, #FFFFFF)',
+                borderRadius: 20,
+                padding: '16px 18px',
+                border: '1.5px solid var(--rm-border, #C8E2CF)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 6
+                gap: 10
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
-                <span style={{ color: '#64748B' }}>Booking ID:</span>
-                <strong style={{ color: '#0F172A', fontFamily: 'monospace' }}>{paymentSuccessData.bookingId}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--rm-text-muted, #527366)', textTransform: 'uppercase' }}>
+                    Authoritative Ride Fare
+                  </div>
+                  <div
+                    title={resolvedBookingId}
+                    style={{
+                      fontSize: '0.74rem',
+                      fontFamily: 'monospace',
+                      color: 'var(--rm-text-secondary, #527366)',
+                      marginTop: 3,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    Booking Ref: #{formatShortBookingRef(resolvedBookingId)}
+                  </div>
+                </div>
+                <div style={{ fontSize: '1.9rem', fontWeight: 900, color: '#235347', lineHeight: 1, flexShrink: 0 }}>
+                  {formatInrFromPaise(authoritativeAmountInPaise)}
+                </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
-                <span style={{ color: '#64748B' }}>Payment ID:</span>
-                <strong style={{ color: '#0F172A', fontFamily: 'monospace' }}>{paymentSuccessData.paymentId}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
-                <span style={{ color: '#64748B' }}>Amount Paid:</span>
-                <strong style={{ color: '#16A34A', fontSize: '0.92rem' }}>₹{paymentSuccessData.amount}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
-                <span style={{ color: '#64748B' }}>Method:</span>
-                <strong style={{ color: '#0F172A' }}>{paymentSuccessData.method}</strong>
+
+              <div style={{ height: 1, background: 'var(--rm-border-subtle, #E2E8F0)' }} />
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: '0.80rem', minWidth: 0 }}>
+                <div style={{ color: 'var(--rm-text-primary, #051F20)', fontWeight: 700, overflowWrap: 'anywhere', lineHeight: 1.35 }}>
+                  {formatPassengerRouteLabel(bookingDoc)}
+                </div>
+                <div style={{ color: 'var(--rm-text-secondary, #527366)', fontWeight: 600, overflowWrap: 'anywhere' }}>
+                  Captain: <strong>{bookingDoc.driverName || 'Assigned Captain'}</strong>
+                </div>
+                <div style={{ color: 'var(--rm-text-secondary, #527366)', fontWeight: 600, overflowWrap: 'anywhere' }}>
+                  Vehicle: {formatVehicleLabel(bookingDoc.vehicle || rideDoc?.vehicleModel, 'RideMesh Vehicle')}
+                  {(bookingDoc.plate || rideDoc?.vehicleNumber) ? ` • ${bookingDoc.plate || rideDoc?.vehicleNumber}` : ''}
+                </div>
               </div>
             </div>
 
+            {/* Consolidated Status Banner (avoids duplicating error message shown in alert banner below) */}
+            {!(effectiveStatus === PAYMENT_STATES.FAILED && consolidatedErrorText) && (
+              <div
+                style={{
+                  background: statusMeta.bg,
+                  border: `1.5px solid ${statusMeta.border}`,
+                  color: statusMeta.color,
+                  borderRadius: 16,
+                  padding: '12px 14px',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10
+                }}
+              >
+                {effectiveStatus === PAYMENT_STATES.PAID ? (
+                  <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+                ) : (
+                  <Clock size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+                )}
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '0.86rem', fontWeight: 900 }}>{statusMeta.title}</div>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 600, marginTop: 2, lineHeight: 1.4, overflowWrap: 'anywhere' }}>
+                    {statusMeta.subtitle}
+                  </div>
+                  {effectiveStatus === PAYMENT_STATES.PAID && paymentDoc?.verificationType && (
+                    <div style={{ fontSize: '0.68rem', fontWeight: 800, marginTop: 6, display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                      <ShieldCheck size={13} />
+                      <span>
+                        Verification:{' '}
+                        {paymentDoc.verificationType === VERIFICATION_TYPES.CAPTAIN_MANUAL_CONFIRMATION
+                          ? 'Captain Manual Confirmation (not gateway-verified)'
+                          : paymentDoc.verificationType}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Booking Not Completed Lock Warning */}
+            {!isCompletedBooking && (
+              <div
+                style={{
+                  background: '#FEF4DE',
+                  border: '1px solid #F6D58E',
+                  color: '#92400E',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8
+                }}
+              >
+                <Lock size={16} style={{ flexShrink: 0 }} />
+                <span style={{ overflowWrap: 'anywhere' }}>
+                  Payment settlement unlocks after your Captain marks this ride COMPLETED (current status:{' '}
+                  {bookingDoc.status || 'PENDING'}).
+                </span>
+              </div>
+            )}
+
+            {consolidatedErrorText && (
+              <div
+                role="alert"
+                style={{
+                  background: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  color: '#B91C1C',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8
+                }}
+              >
+                <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span style={{ overflowWrap: 'anywhere' }}>{consolidatedErrorText}</span>
+              </div>
+            )}
+
+            {infoMsg && (
+              <div
+                role="status"
+                style={{
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  color: '#047857',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700
+                }}
+              >
+                {infoMsg}
+              </div>
+            )}
+
+            {/* Payment Method Cards: Direct UPI & Cash */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--rm-text-primary, #051F20)' }}>
+                  Payment Method
+                </span>
+                <span style={{ fontSize: '0.70rem', fontWeight: 700, color: 'var(--rm-text-muted, #527366)' }}>
+                  {canSwitchMethod ? 'Tap to switch before settlement' : 'Method locked'}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {/* Direct UPI Option */}
+                <button
+                  type="button"
+                  disabled={!canSwitchMethod || isBusy}
+                  onClick={() => handleSelectMethod(STAGE_C1_PAYMENT_METHODS.DIRECT_UPI)}
+                  style={{
+                    width: '100%',
+                    textAlign: 'left',
+                    background: 'var(--rm-surface, #FFFFFF)',
+                    border: `2px solid ${effectiveMethod === STAGE_C1_PAYMENT_METHODS.DIRECT_UPI
+                        ? '#235347'
+                        : 'var(--rm-border, #C8E2CF)'
+                      }`,
+                    borderRadius: 16,
+                    padding: '14px',
+                    cursor: canSwitchMethod ? 'pointer' : 'default',
+                    opacity: effectiveMethod !== STAGE_C1_PAYMENT_METHODS.DIRECT_UPI && !canSwitchMethod ? 0.65 : 1
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+                      <Smartphone size={20} color="#235347" style={{ flexShrink: 0 }} />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--rm-text-primary, #051F20)' }}>
+                          Direct UPI (GPay, PhonePe, Paytm, BHIM)
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-muted, #527366)', overflowWrap: 'anywhere' }}>
+                          {hasValidCaptainUpi
+                            ? `Pay directly to ${captainUpiId} • Captain confirms manually`
+                            : 'Captain UPI ID not configured yet'}
+                        </div>
+                      </div>
+                    </div>
+                    {effectiveMethod === STAGE_C1_PAYMENT_METHODS.DIRECT_UPI && (
+                      <CheckCircle2 size={18} color="#235347" style={{ flexShrink: 0 }} />
+                    )}
+                  </div>
+
+                  {/* App selector chips when Direct UPI is selected and pre-paid */}
+                  {effectiveMethod === STAGE_C1_PAYMENT_METHODS.DIRECT_UPI &&
+                    isCompletedBooking &&
+                    effectiveStatus !== PAYMENT_STATES.PAID &&
+                    hasValidCaptainUpi && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}
+                      >
+                        {UPI_APPS.map((app) => {
+                          const activeApp = selectedUpiAppPkg === app.packageName;
+                          const isInstalled =
+                            !installedUpiInfo.supported ||
+                            !app.packageName ||
+                            installedUpiInfo.packages.includes(app.packageName);
+                          return (
+                            <span
+                              key={app.id}
+                              onClick={() => setSelectedUpiAppPkg(app.packageName)}
+                              style={{
+                                fontSize: '0.70rem',
+                                fontWeight: 800,
+                                padding: '4px 9px',
+                                borderRadius: 10,
+                                cursor: 'pointer',
+                                background: activeApp ? '#235347' : 'var(--rm-surface-tint, #EDF8EF)',
+                                color: activeApp ? '#DAF1DE' : '#235347',
+                                border: '1px solid #8EB69B',
+                                opacity: isInstalled ? 1 : 0.6
+                              }}
+                            >
+                              {app.label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                </button>
+
+                {/* Cash Option */}
+                <button
+                  type="button"
+                  disabled={!canSwitchMethod || isBusy}
+                  onClick={() => handleSelectMethod(STAGE_C1_PAYMENT_METHODS.CASH)}
+                  style={{
+                    width: '100%',
+                    textAlign: 'left',
+                    background: 'var(--rm-surface, #FFFFFF)',
+                    border: `2px solid ${effectiveMethod === STAGE_C1_PAYMENT_METHODS.CASH
+                        ? '#235347'
+                        : 'var(--rm-border, #C8E2CF)'
+                      }`,
+                    borderRadius: 16,
+                    padding: '14px',
+                    cursor: canSwitchMethod ? 'pointer' : 'default',
+                    opacity: effectiveMethod !== STAGE_C1_PAYMENT_METHODS.CASH && !canSwitchMethod ? 0.65 : 1
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <Banknote size={20} color="#235347" />
+                      <div>
+                        <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--rm-text-primary, #051F20)' }}>
+                          Cash to Captain
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--rm-text-muted, #527366)' }}>
+                          Hand over {formatInrFromPaise(authoritativeAmountInPaise)} directly • Captain confirms receipt
+                        </div>
+                      </div>
+                    </div>
+                    {effectiveMethod === STAGE_C1_PAYMENT_METHODS.CASH && (
+                      <CheckCircle2 size={18} color="#235347" />
+                    )}
+                  </div>
+                </button>
+
+                {/* Online Gateway Disabled Notice */}
+                <div
+                  style={{
+                    background: 'var(--rm-surface-tint, #EDF8EF)',
+                    border: '1px dashed var(--rm-border, #8EB69B)',
+                    borderRadius: 14,
+                    padding: '10px 14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    color: 'var(--rm-text-muted, #527366)'
+                  }}
+                >
+                  <Lock size={14} />
+                  <span>Online Cards / Razorpay Gateway is currently unavailable (planned for Stage C3).</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Action Footer */}
+      {bookingDoc && (
+        <div
+          style={{
+            padding: '12px 18px calc(18px + env(safe-area-inset-bottom, 0px)) 18px',
+            background: 'var(--rm-surface, #FFFFFF)',
+            borderTop: '1px solid var(--rm-border, #C8E2CF)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            flexShrink: 0
+          }}
+        >
+          {effectiveStatus === PAYMENT_STATES.PAID ? (
             <button
+              type="button"
               className="rm-btn rm-btn-primary"
-              onClick={handleProceedToTracking}
-              style={{ height: 48, borderRadius: 24, fontSize: '0.96rem', fontWeight: '800' }}
+              onClick={() => goToScreen(19)}
+              style={{ height: 48, borderRadius: 24, fontWeight: 800 }}
             >
-              <span>View Live Ride Tracking</span>
+              <span>View Ride Receipt</span>
               <ArrowRight size={18} />
             </button>
-          </div>
+          ) : effectiveStatus === PAYMENT_STATES.PROCESSING ? (
+            <>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handleMarkUpiTransferDone}
+                className="rm-btn rm-btn-primary"
+                style={{ height: 48, borderRadius: 24, fontWeight: 800 }}
+              >
+                {isBusy ? <Loader2 size={18} className="spin" /> : <CheckCircle2 size={18} />}
+                <span>I Completed UPI Transfer</span>
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handleMarkFailedOrCancel}
+                className="rm-btn rm-btn-secondary"
+                style={{ height: 42, borderRadius: 20, fontWeight: 700 }}
+              >
+                Payment Cancelled / Failed
+              </button>
+            </>
+          ) : effectiveStatus === PAYMENT_STATES.AWAITING_CONFIRMATION ? (
+            <div style={{ textAlign: 'center', fontSize: '0.74rem', fontWeight: 700, color: '#92400E', padding: '4px 0', lineHeight: 1.4 }}>
+              Waiting for {bookingDoc.driverName || 'Captain'} to confirm receipt in their bank/UPI app or cash. Retry and method switching stay locked until Captain reconciles.
+            </div>
+          ) : effectiveStatus === PAYMENT_STATES.FAILED ? (
+            <>
+              <button
+                type="button"
+                disabled={isBusy || !isCompletedBooking}
+                onClick={effectiveMethod === STAGE_C1_PAYMENT_METHODS.DIRECT_UPI ? handleLaunchDirectUpi : handleRetryPayment}
+                className="rm-btn rm-btn-primary"
+                style={{ height: 48, borderRadius: 24, fontWeight: 800 }}
+              >
+                {isBusy ? <Loader2 size={18} className="spin" /> : <RefreshCw size={18} />}
+                <span>Retry Payment</span>
+              </button>
+              {effectiveMethod === STAGE_C1_PAYMENT_METHODS.DIRECT_UPI && (
+                <button
+                  type="button"
+                  disabled={isBusy || !isCompletedBooking}
+                  onClick={handleSwitchToCashAction}
+                  className="rm-btn rm-btn-secondary"
+                  style={{ height: 42, borderRadius: 20, fontWeight: 800 }}
+                >
+                  <Banknote size={17} />
+                  <span>Switch to Cash ({formatInrFromPaise(authoritativeAmountInPaise)})</span>
+                </button>
+              )}
+            </>
+          ) : effectiveMethod === STAGE_C1_PAYMENT_METHODS.CASH ? (
+            <button
+              type="button"
+              disabled={isBusy || !isCompletedBooking || authoritativeAmountInPaise <= 0}
+              onClick={handleConfirmCashHandover}
+              className="rm-btn rm-btn-primary"
+              style={{ height: 48, borderRadius: 24, fontWeight: 800, opacity: !isCompletedBooking || isBusy ? 0.6 : 1 }}
+            >
+              {isBusy ? <Loader2 size={18} className="spin" /> : <Banknote size={18} />}
+              <span>I Have Handed Over {formatInrFromPaise(authoritativeAmountInPaise)} Cash</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={isBusy || !isCompletedBooking || !hasValidCaptainUpi || authoritativeAmountInPaise <= 0}
+                onClick={handleLaunchDirectUpi}
+                className="rm-btn rm-btn-primary"
+                style={{
+                  height: 48,
+                  borderRadius: 24,
+                  fontWeight: 800,
+                  opacity: !isCompletedBooking || !hasValidCaptainUpi || isBusy ? 0.6 : 1
+                }}
+              >
+                {isBusy ? <Loader2 size={18} className="spin" /> : <ExternalLink size={18} />}
+                <span>Pay {formatInrFromPaise(authoritativeAmountInPaise)} via Direct UPI</span>
+              </button>
+              {isCompletedBooking && !hasValidCaptainUpi && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleSwitchToCashAction}
+                  className="rm-btn rm-btn-secondary"
+                  style={{ height: 42, borderRadius: 20, fontWeight: 800 }}
+                >
+                  <Banknote size={17} />
+                  <span>Switch to Cash ({formatInrFromPaise(authoritativeAmountInPaise)})</span>
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>

@@ -13,6 +13,8 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
+  deleteDoc,
   addDoc,
   collection,
   query,
@@ -60,6 +62,8 @@ async function runVerification() {
   const pClient = makeClient('passenger_client');
   const cClient = makeClient('captain_client');
   const anonClient = makeClient('anon_client');
+  const outsiderClient = makeClient('outsider_client');
+  const pendingCapClient = makeClient('pending_cap_client');
 
   let passed = 0;
   const check = async (name, fn) => {
@@ -1089,9 +1093,1102 @@ async function runVerification() {
       );
     });
 
+    // 16. Stage C1 Payment Creation Eligibility, Fare Validation, Access Control & Concurrency
+    const outsiderEmail = `outsider-${Date.now()}@ridemesh.test`;
+    const pendingCapEmail = `pendingcap-${Date.now()}@ridemesh.test`;
+    let outsiderUid = '';
+    let pendingCapUid = '';
+    let c1PendingReqId = '';
+    let c1CashReqId = '';
+    let c1TestReqId = '';
+
+    await check('Stage C1 payment creation enforces COMPLETED booking, exact paise fare, auth & atomic duplicate prevention', async () => {
+      const outCred = await createUserWithEmailAndPassword(outsiderClient.auth, outsiderEmail, 'StrongPass!123');
+      outsiderUid = outCred.user.uid;
+      await setDoc(doc(outsiderClient.db, 'users', outsiderUid), {
+        uid: outsiderUid,
+        role: 'passenger',
+        fullName: 'Outsider User',
+        email: outsiderEmail,
+        verified: false
+      });
+
+      const pendCred = await createUserWithEmailAndPassword(pendingCapClient.auth, pendingCapEmail, 'StrongPass!123');
+      pendingCapUid = pendCred.user.uid;
+      await setDoc(doc(pendingCapClient.db, 'users', pendingCapUid), {
+        uid: pendingCapUid,
+        role: 'driver',
+        fullName: 'Pending Captain',
+        email: pendingCapEmail,
+        verified: false,
+        captainVerificationStatus: 'REGISTRATION_INCOMPLETE'
+      });
+      await setDoc(
+        doc(pendingCapClient.db, 'users', pendingCapUid),
+        { captainVerificationStatus: 'VERIFICATION_PENDING' },
+        { merge: true }
+      );
+
+      // Create an ACCEPTED (not yet COMPLETED) booking and a second COMPLETED booking for CASH + concurrency tests
+      const c1AcceptedRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        vehicleCategory: 'bike',
+        vehicleModel: 'Honda Splendor',
+        vehicleNumber: 'UP16AB1234',
+        availableSeats: 1,
+        totalSeats: 1,
+        occupiedSeats: 0,
+        pricePerPassenger: 45,
+        cost: 45,
+        status: 'SCHEDULED',
+        from: 'Pari Chowk',
+        to: 'Sector 18',
+        pickupCoords: { lat: 28.4651, lng: 77.5105 },
+        destCoords: { lat: 28.5708, lng: 77.3261 },
+        createdAt: new Date().toISOString()
+      });
+      c1PendingReqId = `${c1AcceptedRideRef.id}_${passengerUid}`;
+      await setDoc(doc(pClient.db, 'rideRequests', c1PendingReqId), {
+        rideId: c1AcceptedRideRef.id,
+        passengerId: passengerUid,
+        driverId: captainUid,
+        seatsRequested: 1,
+        estimatedCost: 45,
+        status: 'PENDING',
+        createdAt: new Date().toISOString()
+      });
+      await runTransaction(cClient.db, async (tx) => {
+        const rSnap = await tx.get(doc(cClient.db, 'rides', c1AcceptedRideRef.id));
+        tx.update(doc(cClient.db, 'rides', c1AcceptedRideRef.id), {
+          availableSeats: rSnap.data().availableSeats - 1,
+          occupiedSeats: rSnap.data().occupiedSeats + 1,
+          status: 'CONFIRMED',
+          lastBookingRequestId: c1PendingReqId
+        });
+        tx.update(doc(cClient.db, 'rideRequests', c1PendingReqId), { status: 'ACCEPTED' });
+      });
+
+      // Payment creation BEFORE ride completion (ACCEPTED) MUST fail
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'payments', c1PendingReqId), {
+          paymentId: c1PendingReqId,
+          bookingId: c1PendingReqId,
+          rideId: c1AcceptedRideRef.id,
+          passengerId: passengerUid,
+          captainId: captainUid,
+          amountInPaise: 4500,
+          currency: 'INR',
+          paymentMethod: 'CASH',
+          paymentStatus: 'PENDING',
+          verificationType: 'NONE',
+          environment: 'PRODUCTION',
+          countsTowardActualEarnings: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          confirmedAt: null
+        }),
+        'payment before ride COMPLETED denied'
+      );
+
+      // Fare tampering (sending 100 paise instead of authoritative 3300 paise for COMPLETED bgReqId) MUST fail
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'payments', bgReqId), {
+          paymentId: bgReqId,
+          bookingId: bgReqId,
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          captainId: captainUid,
+          amountInPaise: 100,
+          currency: 'INR',
+          paymentMethod: 'DIRECT_UPI',
+          paymentStatus: 'PENDING',
+          verificationType: 'NONE',
+          environment: 'PRODUCTION',
+          countsTowardActualEarnings: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          confirmedAt: null
+        }),
+        'fare tampering in paise denied'
+      );
+
+      // Creating a payment already marked PAID MUST fail
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'payments', bgReqId), {
+          paymentId: bgReqId,
+          bookingId: bgReqId,
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          captainId: captainUid,
+          amountInPaise: 3300,
+          currency: 'INR',
+          paymentMethod: 'DIRECT_UPI',
+          paymentStatus: 'PAID',
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          environment: 'PRODUCTION',
+          countsTowardActualEarnings: true,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          confirmedAt: new Date().toISOString()
+        }),
+        'initial payment created as PAID denied'
+      );
+
+      // Valid DIRECT_UPI payment creation for COMPLETED bgReqId succeeds
+      const nowIso = new Date().toISOString();
+      await setDoc(doc(pClient.db, 'payments', bgReqId), {
+        paymentId: bgReqId,
+        bookingId: bgReqId,
+        rideId: bgRideId,
+        passengerId: passengerUid,
+        captainId: captainUid,
+        amountInPaise: 3300,
+        currency: 'INR',
+        paymentMethod: 'DIRECT_UPI',
+        paymentStatus: 'PENDING',
+        verificationType: 'NONE',
+        environment: 'PRODUCTION',
+        countsTowardActualEarnings: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        confirmedAt: null
+      });
+
+      // Duplicate payment creation MUST fail
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'payments', bgReqId), {
+          paymentId: bgReqId,
+          bookingId: bgReqId,
+          rideId: bgRideId,
+          passengerId: passengerUid,
+          captainId: captainUid,
+          amountInPaise: 3300,
+          currency: 'INR',
+          paymentMethod: 'CASH',
+          paymentStatus: 'PENDING',
+          verificationType: 'NONE',
+          environment: 'PRODUCTION',
+          countsTowardActualEarnings: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          confirmedAt: null
+        }),
+        'duplicate canonical payment creation denied'
+      );
+
+      // Unauthorized reads/writes & client delete MUST fail
+      await expectDenied(() => getDoc(doc(outsiderClient.db, 'payments', bgReqId)), 'outsider reading payment denied');
+      await expectDenied(() => getDoc(doc(anonClient.db, 'payments', bgReqId)), 'anonymous reading payment denied');
+      await expectDenied(() => deleteDoc(doc(pClient.db, 'payments', bgReqId)), 'passenger deleting payment denied');
+      await expectDenied(() => deleteDoc(doc(cClient.db, 'payments', bgReqId)), 'captain deleting payment denied');
+
+      // Concurrent payment creation: complete c1PendingReqId then fire 2 parallel creations -> strictly 1 succeeds
+      await setDoc(doc(cClient.db, 'rideRequests', c1PendingReqId), { status: 'COMPLETED' }, { merge: true });
+      await setDoc(doc(cClient.db, 'rides', c1AcceptedRideRef.id), { status: 'COMPLETED' }, { merge: true });
+      c1CashReqId = c1PendingReqId;
+
+      const cashPayload = {
+        paymentId: c1CashReqId,
+        bookingId: c1CashReqId,
+        rideId: c1AcceptedRideRef.id,
+        passengerId: passengerUid,
+        captainId: captainUid,
+        amountInPaise: 4500,
+        currency: 'INR',
+        paymentMethod: 'CASH',
+        paymentStatus: 'PENDING',
+        verificationType: 'NONE',
+        environment: 'PRODUCTION',
+        countsTowardActualEarnings: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        confirmedAt: null
+      };
+
+      const concurrentCreates = await Promise.allSettled([
+        runTransaction(pClient.db, async (tx) => {
+          const ref = doc(pClient.db, 'payments', c1CashReqId);
+          const snap = await tx.get(ref);
+          if (snap.exists()) throw new Error('already-exists');
+          tx.set(ref, cashPayload);
+        }),
+        runTransaction(cClient.db, async (tx) => {
+          const ref = doc(cClient.db, 'payments', c1CashReqId);
+          const snap = await tx.get(ref);
+          if (snap.exists()) throw new Error('already-exists');
+          tx.set(ref, cashPayload);
+        })
+      ]);
+      const fulfilledCreates = concurrentCreates.filter((r) => r.status === 'fulfilled');
+      assert.equal(fulfilledCreates.length, 1, 'exactly one concurrent payment creation may succeed');
+    });
+
+    // 17. Stage C1 Payment Transitions, UPI Return Guard, Captain Confirmation & Atomic Earnings Ledger
+    await check('Stage C1 payment transitions block Passenger PAID & unverified Captains while allowing Captain manual confirmation + earnings', async () => {
+      // Launching DIRECT_UPI without a valid captainUpiId MUST fail
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', bgReqId), {
+          paymentStatus: 'PROCESSING',
+          verificationType: 'NONE',
+          countsTowardActualEarnings: false,
+          updatedAt: new Date().toISOString()
+        }),
+        'DIRECT_UPI launch without captainUpiId denied'
+      );
+
+      // Verified Captain attaches valid captainUpiId while PENDING, then Passenger launches bound PROCESSING -> AWAITING_CONFIRMATION
+      await updateDoc(doc(cClient.db, 'payments', bgReqId), {
+        captainUpiId: 'captain.demo@okaxis',
+        captainUpiName: 'Verified Captain',
+        updatedAt: new Date().toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', bgReqId), {
+        paymentStatus: 'PROCESSING',
+        launchedUpiId: 'captain.demo@okaxis',
+        launchedAmountInPaise: 3300,
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date().toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', bgReqId), {
+        paymentStatus: 'AWAITING_CONFIRMATION',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        upiAppReturned: true,
+        updatedAt: new Date().toISOString()
+      });
+
+      // Returning from UPI app / Passenger CANNOT mark PAID or spoof verificationType or mutate fare
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', bgReqId), {
+          paymentStatus: 'PAID',
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          countsTowardActualEarnings: true,
+          confirmedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }),
+        'passenger marking UPI payment PAID denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', bgReqId), {
+          paymentStatus: 'PENDING',
+          updatedAt: new Date().toISOString()
+        }),
+        'invalid AWAITING_CONFIRMATION -> PENDING transition by passenger denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', bgReqId), {
+          paymentStatus: 'CANCELLED',
+          amountInPaise: 9900,
+          updatedAt: new Date().toISOString()
+        }),
+        'passenger fare modification during update denied'
+      );
+
+      // Pending/unverified Captain CANNOT confirm payment or create earnings
+      await expectDenied(
+        () => runTransaction(pendingCapClient.db, async (tx) => {
+          const confirmAt = new Date().toISOString();
+          tx.update(doc(pendingCapClient.db, 'payments', bgReqId), {
+            paymentStatus: 'PAID',
+            verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+            countsTowardActualEarnings: true,
+            confirmedByCaptainId: pendingCapUid,
+            confirmedAt: confirmAt,
+            updatedAt: confirmAt
+          });
+          tx.set(doc(pendingCapClient.db, 'earnings', bgReqId), {
+            earningId: bgReqId,
+            bookingId: bgReqId,
+            paymentId: bgReqId,
+            rideId: bgRideId,
+            driverId: pendingCapUid,
+            captainId: pendingCapUid,
+            passengerId: passengerUid,
+            amountInPaise: 3300,
+            currency: 'INR',
+            paymentMethod: 'DIRECT_UPI',
+            verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+            environment: 'PRODUCTION',
+            isSimulated: false,
+            confirmedAt: confirmAt,
+            createdAt: confirmAt
+          });
+        }),
+        'unverified captain manual payment confirmation denied'
+      );
+
+      // Verified Captain CANNOT mark PAID without creating 1:1 earnings doc
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'payments', bgReqId), {
+          paymentStatus: 'PAID',
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          countsTowardActualEarnings: true,
+          confirmedByCaptainId: captainUid,
+          confirmedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }),
+        'captain marking PAID without atomic earnings ledger denied'
+      );
+
+      // Verified owning Captain atomically confirms DIRECT_UPI + creates earnings/{bgReqId}
+      const paidAt = new Date().toISOString();
+      await runTransaction(cClient.db, async (tx) => {
+        const payRef = doc(cClient.db, 'payments', bgReqId);
+        const earnRef = doc(cClient.db, 'earnings', bgReqId);
+        const paySnap = await tx.get(payRef);
+        const earnSnap = await tx.get(earnRef);
+        assert.equal(earnSnap.exists(), false);
+        const p = paySnap.data();
+
+        tx.update(payRef, {
+          paymentStatus: 'PAID',
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          countsTowardActualEarnings: true,
+          confirmedByCaptainId: captainUid,
+          confirmedAt: paidAt,
+          updatedAt: paidAt
+        });
+        tx.set(earnRef, {
+          earningId: bgReqId,
+          bookingId: bgReqId,
+          paymentId: bgReqId,
+          rideId: p.rideId,
+          driverId: captainUid,
+          captainId: captainUid,
+          passengerId: passengerUid,
+          amountInPaise: p.amountInPaise,
+          currency: 'INR',
+          paymentMethod: p.paymentMethod,
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          environment: 'PRODUCTION',
+          isSimulated: false,
+          confirmedAt: paidAt,
+          createdAt: paidAt
+        });
+      });
+
+      // Duplicate earnings creation or PAID payment tampering MUST fail
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'earnings', bgReqId), {
+          earningId: bgReqId,
+          bookingId: bgReqId,
+          paymentId: bgReqId,
+          driverId: captainUid,
+          captainId: captainUid,
+          amountInPaise: 3300,
+          currency: 'INR',
+          paymentMethod: 'DIRECT_UPI',
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          environment: 'PRODUCTION',
+          isSimulated: false,
+          confirmedAt: paidAt,
+          createdAt: paidAt
+        }),
+        'duplicate earnings record creation denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'earnings', bgReqId), { amountInPaise: 99999 }),
+        'earnings record update denied'
+      );
+      await expectDenied(
+        () => deleteDoc(doc(cClient.db, 'earnings', bgReqId)),
+        'earnings record deletion denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'payments', bgReqId), {
+          paymentStatus: 'CANCELLED',
+          verificationType: 'NONE',
+          confirmedAt: null,
+          countsTowardActualEarnings: false,
+          updatedAt: new Date().toISOString()
+        }),
+        'transitioning out of PAID denied'
+      );
+
+      // CASH retry lifecycle: FAILED -> PENDING -> Captain manual PAID + earnings/{c1CashReqId}
+      await updateDoc(doc(pClient.db, 'payments', c1CashReqId), {
+        paymentStatus: 'FAILED',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date().toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1CashReqId), {
+        paymentStatus: 'PENDING',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date().toISOString()
+      });
+      const cashPaidAt = new Date().toISOString();
+      // Production CASH/DIRECT_UPI CANNOT be classified as SERVER_VERIFIED by Captain
+      await expectDenied(
+        () => runTransaction(cClient.db, async (tx) => {
+          const payRef = doc(cClient.db, 'payments', c1CashReqId);
+          const earnRef = doc(cClient.db, 'earnings', c1CashReqId);
+          const paySnap = await tx.get(payRef);
+          const p = paySnap.data();
+          tx.update(payRef, {
+            paymentStatus: 'PAID',
+            verificationType: 'SERVER_VERIFIED',
+            countsTowardActualEarnings: true,
+            confirmedByCaptainId: captainUid,
+            confirmedAt: cashPaidAt,
+            updatedAt: cashPaidAt
+          });
+          tx.set(earnRef, {
+            earningId: c1CashReqId,
+            bookingId: c1CashReqId,
+            paymentId: c1CashReqId,
+            rideId: p.rideId,
+            driverId: captainUid,
+            captainId: captainUid,
+            passengerId: passengerUid,
+            amountInPaise: p.amountInPaise,
+            currency: 'INR',
+            paymentMethod: 'CASH',
+            verificationType: 'SERVER_VERIFIED',
+            environment: 'PRODUCTION',
+            isSimulated: false,
+            confirmedAt: cashPaidAt,
+            createdAt: cashPaidAt
+          });
+        }),
+        'production CASH classified as SERVER_VERIFIED denied'
+      );
+
+      // Captain CANNOT inflate earnings amount above confirmed payment amount
+      await expectDenied(
+        () => runTransaction(cClient.db, async (tx) => {
+          const payRef = doc(cClient.db, 'payments', c1CashReqId);
+          const earnRef = doc(cClient.db, 'earnings', c1CashReqId);
+          const paySnap = await tx.get(payRef);
+          const p = paySnap.data();
+          tx.update(payRef, {
+            paymentStatus: 'PAID',
+            verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+            countsTowardActualEarnings: true,
+            confirmedByCaptainId: captainUid,
+            confirmedAt: cashPaidAt,
+            updatedAt: cashPaidAt
+          });
+          tx.set(earnRef, {
+            earningId: c1CashReqId,
+            bookingId: c1CashReqId,
+            paymentId: c1CashReqId,
+            rideId: p.rideId,
+            driverId: captainUid,
+            captainId: captainUid,
+            passengerId: passengerUid,
+            amountInPaise: p.amountInPaise + 5000,
+            currency: 'INR',
+            paymentMethod: 'CASH',
+            verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+            environment: 'PRODUCTION',
+            isSimulated: false,
+            confirmedAt: cashPaidAt,
+            createdAt: cashPaidAt
+          });
+        }),
+        'inflated earnings amount denied'
+      );
+
+      // Concurrent payment confirmation & duplicate earnings protection: strictly 1 wins
+      const confirmCashTx = () =>
+        runTransaction(cClient.db, async (tx) => {
+          const payRef = doc(cClient.db, 'payments', c1CashReqId);
+          const earnRef = doc(cClient.db, 'earnings', c1CashReqId);
+          const paySnap = await tx.get(payRef);
+          const earnSnap = await tx.get(earnRef);
+          if (paySnap.data().paymentStatus === 'PAID' || earnSnap.exists()) {
+            throw new Error('already-settled');
+          }
+          const p = paySnap.data();
+          tx.update(payRef, {
+            paymentStatus: 'PAID',
+            verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+            countsTowardActualEarnings: true,
+            confirmedByCaptainId: captainUid,
+            confirmedAt: cashPaidAt,
+            updatedAt: cashPaidAt
+          });
+          tx.set(earnRef, {
+            earningId: c1CashReqId,
+            bookingId: c1CashReqId,
+            paymentId: c1CashReqId,
+            rideId: p.rideId,
+            driverId: captainUid,
+            captainId: captainUid,
+            passengerId: passengerUid,
+            amountInPaise: p.amountInPaise,
+            currency: 'INR',
+            paymentMethod: 'CASH',
+            verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+            environment: 'PRODUCTION',
+            isSimulated: false,
+            confirmedAt: cashPaidAt,
+            createdAt: cashPaidAt
+          });
+        });
+
+      const confirmRace = await Promise.allSettled([confirmCashTx(), confirmCashTx()]);
+      assert.equal(
+        confirmRace.filter((r) => r.status === 'fulfilled').length,
+        1,
+        'exactly one concurrent payment confirmation may succeed'
+      );
+    });
+
+    // 18. Stage C1 Razorpay Test Mode Lockout, Unauthorized Config Guard & Legacy Booking Fare Fallback
+    await check('Stage C1 blocks RAZORPAY_TEST client writes, feature-flag tampering, and enforces legacy fare fallback', async () => {
+      const legacyRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        vehicleCategory: 'cab',
+        vehicleModel: 'Swift Dzire',
+        vehicleNumber: 'UP16AB9999',
+        availableSeats: 2,
+        totalSeats: 2,
+        occupiedSeats: 0,
+        pricePerPassenger: 120,
+        cost: 120,
+        status: 'SCHEDULED',
+        from: 'Botanical Garden',
+        to: 'Sector 62',
+        pickupCoords: { lat: 28.564, lng: 77.334 },
+        destCoords: { lat: 28.6279, lng: 77.3649 },
+        createdAt: new Date().toISOString()
+      });
+      // Legacy booking without estimatedCost -> fallback must compute pricePerPassenger * seatsRequested = 12000 paise
+      c1TestReqId = `${legacyRideRef.id}_${passengerUid}`;
+      await setDoc(doc(pClient.db, 'rideRequests', c1TestReqId), {
+        rideId: legacyRideRef.id,
+        passengerId: passengerUid,
+        driverId: captainUid,
+        seatsRequested: 1,
+        status: 'PENDING',
+        createdAt: new Date().toISOString()
+      });
+      await runTransaction(cClient.db, async (tx) => {
+        tx.update(doc(cClient.db, 'rides', legacyRideRef.id), {
+          availableSeats: 1,
+          occupiedSeats: 1,
+          status: 'CONFIRMED',
+          lastBookingRequestId: c1TestReqId
+        });
+        tx.update(doc(cClient.db, 'rideRequests', c1TestReqId), { status: 'ACCEPTED' });
+      });
+      await setDoc(doc(cClient.db, 'rideRequests', c1TestReqId), { status: 'COMPLETED' }, { merge: true });
+      await setDoc(doc(cClient.db, 'rides', legacyRideRef.id), { status: 'COMPLETED' }, { merge: true });
+
+      const nowIso = new Date().toISOString();
+      // Razorpay Test Mode MUST stay disabled against direct Firestore client writes (both TEST & PRODUCTION)
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentId: c1TestReqId,
+          bookingId: c1TestReqId,
+          rideId: legacyRideRef.id,
+          passengerId: passengerUid,
+          captainId: captainUid,
+          amountInPaise: 12000,
+          currency: 'INR',
+          paymentMethod: 'RAZORPAY_TEST',
+          paymentStatus: 'PENDING',
+          verificationType: 'NONE',
+          environment: 'PRODUCTION',
+          countsTowardActualEarnings: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          confirmedAt: null
+        }),
+        'RAZORPAY_TEST marked PRODUCTION denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentId: c1TestReqId,
+          bookingId: c1TestReqId,
+          rideId: legacyRideRef.id,
+          passengerId: passengerUid,
+          captainId: captainUid,
+          amountInPaise: 12000,
+          currency: 'INR',
+          paymentMethod: 'RAZORPAY_TEST',
+          paymentStatus: 'PENDING',
+          verificationType: 'NONE',
+          environment: 'TEST',
+          countsTowardActualEarnings: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          confirmedAt: null
+        }),
+        'RAZORPAY_TEST disabled in Stage C1 denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'appConfig', 'payments'), { razorpayTestEnabled: true }),
+        'unauthorized feature-flag write to appConfig denied'
+      );
+
+      // Legacy booking inflated fare (9000 instead of fallback 12000) MUST fail
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentId: c1TestReqId,
+          bookingId: c1TestReqId,
+          rideId: legacyRideRef.id,
+          passengerId: passengerUid,
+          captainId: captainUid,
+          amountInPaise: 9000,
+          currency: 'INR',
+          paymentMethod: 'CASH',
+          paymentStatus: 'PENDING',
+          verificationType: 'NONE',
+          environment: 'PRODUCTION',
+          countsTowardActualEarnings: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          confirmedAt: null
+        }),
+        'legacy booking fare tamper denied'
+      );
+
+      // Valid legacy fallback payment creation (12000 paise) succeeds
+      await setDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentId: c1TestReqId,
+        bookingId: c1TestReqId,
+        rideId: legacyRideRef.id,
+        passengerId: passengerUid,
+        captainId: captainUid,
+        amountInPaise: 12000,
+        currency: 'INR',
+        paymentMethod: 'CASH',
+        paymentStatus: 'PENDING',
+        verificationType: 'NONE',
+        environment: 'PRODUCTION',
+        countsTowardActualEarnings: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        confirmedAt: null
+      });
+    });
+
+    // 19. Stage C2 Captain UPI Privacy, Validation & Public Listing Protection
+    await check('Stage C2 protects Captain UPI ID privacy, enforces format validation & prevents Passenger tampering', async () => {
+      // Invalid UPI ID rejected on Captain profile
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'users', captainUid), { upiId: 'bad-upi-id' }, { merge: true }),
+        'invalid UPI ID format rejected on Captain profile'
+      );
+
+      // Valid UPI ID saved privately on Captain profile
+      await setDoc(
+        doc(cClient.db, 'users', captainUid),
+        { upiId: 'captain.demo@okaxis', upiPayeeName: 'Verified Captain' },
+        { merge: true }
+      );
+
+      // Passenger and outsider CANNOT read Captain private profile / UPI ID directly
+      await expectDenied(() => getDoc(doc(pClient.db, 'users', captainUid)), 'passenger reading Captain private profile denied');
+      await expectDenied(() => getDoc(doc(outsiderClient.db, 'users', captainUid)), 'outsider reading Captain private profile denied');
+
+      // Public rides listing CANNOT expose upiId or captainUpiId
+      await expectDenied(
+        () => addDoc(collection(cClient.db, 'rides'), {
+          driverId: captainUid,
+          driverName: 'Verified Captain',
+          vehicleCategory: 'bike',
+          availableSeats: 1,
+          totalSeats: 1,
+          occupiedSeats: 0,
+          pricePerPassenger: 50,
+          status: 'SCHEDULED',
+          upiId: 'captain.demo@okaxis',
+          createdAt: new Date().toISOString()
+        }),
+        'public ride listing containing upiId denied'
+      );
+
+      // Passenger CANNOT tamper captainUpiId on rideRequests or payments
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'rideRequests', c1TestReqId), {
+          captainUpiId: 'attacker@okaxis'
+        }),
+        'passenger injecting captainUpiId into rideRequests denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          captainUpiId: 'attacker@okaxis',
+          updatedAt: new Date().toISOString()
+        }),
+        'passenger injecting captainUpiId into payments denied'
+      );
+
+      // Verified Captain attaches captainUpiId onto participant-only COMPLETED booking & unpaid payment
+      await setDoc(
+        doc(cClient.db, 'rideRequests', c1TestReqId),
+        { captainUpiId: 'captain.demo@okaxis', captainUpiName: 'Verified Captain', updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+      await updateDoc(doc(cClient.db, 'payments', c1TestReqId), {
+        captainUpiId: 'captain.demo@okaxis',
+        captainUpiName: 'Verified Captain',
+        updatedAt: new Date().toISOString()
+      });
+
+      const paySnap = await getDoc(doc(pClient.db, 'payments', c1TestReqId));
+      assert.equal(paySnap.data().captainUpiId, 'captain.demo@okaxis');
+      await expectDenied(() => getDoc(doc(outsiderClient.db, 'rideRequests', c1TestReqId)), 'outsider reading booking UPI denied');
+    });
+
+    // 20. Stage C2 Pre-Settlement Method Switching, Retry Lifecycle & Lockout After AWAITING_CONFIRMATION
+    await check('Stage C2 allows Passenger Cash <-> Direct UPI switch only while PENDING/FAILED and locks during AWAITING_CONFIRMATION', async () => {
+      // PENDING: switch CASH -> DIRECT_UPI succeeds
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentMethod: 'DIRECT_UPI',
+        updatedAt: new Date(Date.now() + 10).toISOString()
+      });
+
+      // Tampering launchedUpiId or launchedAmountInPaise during PENDING -> PROCESSING MUST fail
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentStatus: 'PROCESSING',
+          launchedUpiId: 'attacker@okaxis',
+          launchedAmountInPaise: 12000,
+          verificationType: 'NONE',
+          countsTowardActualEarnings: false,
+          updatedAt: new Date(Date.now() + 15).toISOString()
+        }),
+        'tampered launchedUpiId during PROCESSING launch denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentStatus: 'PROCESSING',
+          launchedUpiId: 'captain.demo@okaxis',
+          launchedAmountInPaise: 500,
+          verificationType: 'NONE',
+          countsTowardActualEarnings: false,
+          updatedAt: new Date(Date.now() + 16).toISOString()
+        }),
+        'tampered launchedAmountInPaise during PROCESSING launch denied'
+      );
+
+      // Valid bound UPI launch: PENDING -> PROCESSING (bound to captain.demo@okaxis + 12000)
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'PROCESSING',
+        launchedUpiId: 'captain.demo@okaxis',
+        launchedAmountInPaise: 12000,
+        upiAppReturned: false,
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date(Date.now() + 20).toISOString()
+      });
+
+      // Captain CANNOT change UPI destination while payment is unresolved (PROCESSING)
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'payments', c1TestReqId), {
+          captainUpiId: 'other.dest@okaxis',
+          updatedAt: new Date(Date.now() + 22).toISOString()
+        }),
+        'captain changing UPI destination during unresolved PROCESSING denied'
+      );
+
+      // Returning from UPI app marks upiAppReturned=true while staying PROCESSING (not trapping in AWAITING_CONFIRMATION)
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        upiAppReturned: true,
+        updatedAt: new Date(Date.now() + 24).toISOString()
+      });
+
+      // Cannot switch method while PROCESSING
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentMethod: 'CASH',
+          updatedAt: new Date(Date.now() + 25).toISOString()
+        }),
+        'method switch during PROCESSING denied'
+      );
+
+      // Cancelled UPI launch: Passenger can mark PROCESSING -> FAILED -> switch DIRECT_UPI -> CASH -> retry PENDING
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'FAILED',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date(Date.now() + 30).toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentMethod: 'CASH',
+        updatedAt: new Date(Date.now() + 40).toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'PENDING',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date(Date.now() + 50).toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentMethod: 'DIRECT_UPI',
+        updatedAt: new Date(Date.now() + 60).toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'PROCESSING',
+        launchedUpiId: 'captain.demo@okaxis',
+        launchedAmountInPaise: 12000,
+        upiAppReturned: false,
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date(Date.now() + 70).toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'AWAITING_CONFIRMATION',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        upiAppReturned: true,
+        updatedAt: new Date(Date.now() + 80).toISOString()
+      });
+
+      // While AWAITING_CONFIRMATION (uncertain outcome), Passenger CANNOT reset/retry/switch, Captain CANNOT swap UPI
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentStatus: 'FAILED',
+          verificationType: 'NONE',
+          countsTowardActualEarnings: false,
+          updatedAt: new Date(Date.now() + 82).toISOString()
+        }),
+        'passenger resetting AWAITING_CONFIRMATION without Captain reconciliation denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'payments', c1TestReqId), {
+          captainUpiId: 'other.dest@okaxis',
+          updatedAt: new Date(Date.now() + 84).toISOString()
+        }),
+        'captain changing UPI destination during AWAITING_CONFIRMATION denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentMethod: 'CASH',
+          updatedAt: new Date().toISOString()
+        }),
+        'method switch during AWAITING_CONFIRMATION denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentStatus: 'PAID',
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          countsTowardActualEarnings: true,
+          confirmedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }),
+        'passenger marking Direct UPI PAID after return denied'
+      );
+
+      // Captain reconciliation (Not Received): AWAITING_CONFIRMATION -> FAILED unlocks safe retry / Cash switch
+      await updateDoc(doc(cClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'FAILED',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        failureReason: 'Captain did not receive UPI yet',
+        updatedAt: new Date(Date.now() + 90).toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'PENDING',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        updatedAt: new Date(Date.now() + 95).toISOString()
+      });
+      await updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+        paymentStatus: 'AWAITING_CONFIRMATION',
+        verificationType: 'NONE',
+        countsTowardActualEarnings: false,
+        upiAppReturned: true,
+        updatedAt: new Date(Date.now() + 100).toISOString()
+      });
+    });
+
+    // 21. Stage C2 App Restart / Logout-Login Recovery & Payment-Earnings Ledger Synchronization
+    await check('Stage C2 recovers completed payments after Passenger re-login and synchronizes Captain earnings ledger', async () => {
+      const settledAt = new Date().toISOString();
+      await runTransaction(cClient.db, async (tx) => {
+        const payRef = doc(cClient.db, 'payments', c1TestReqId);
+        const earnRef = doc(cClient.db, 'earnings', c1TestReqId);
+        const paySnap = await tx.get(payRef);
+        const p = paySnap.data();
+        tx.update(payRef, {
+          paymentStatus: 'PAID',
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          countsTowardActualEarnings: true,
+          confirmedByCaptainId: captainUid,
+          confirmedAt: settledAt,
+          updatedAt: settledAt
+        });
+        tx.set(earnRef, {
+          earningId: c1TestReqId,
+          bookingId: c1TestReqId,
+          paymentId: c1TestReqId,
+          rideId: p.rideId,
+          driverId: captainUid,
+          captainId: captainUid,
+          passengerId: passengerUid,
+          amountInPaise: p.amountInPaise,
+          currency: 'INR',
+          paymentMethod: p.paymentMethod,
+          verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+          environment: 'PRODUCTION',
+          isSimulated: false,
+          confirmedAt: settledAt,
+          createdAt: settledAt
+        });
+      });
+
+      // Neither Passenger nor Captain can reset an already-PAID payment or alter its UPI destination
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'payments', c1TestReqId), {
+          paymentStatus: 'PENDING',
+          verificationType: 'NONE',
+          confirmedAt: null,
+          countsTowardActualEarnings: false,
+          updatedAt: new Date(Date.now() + 110).toISOString()
+        }),
+        'passenger resetting confirmed PAID payment denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'payments', c1TestReqId), {
+          captainUpiId: 'other.dest@okaxis',
+          updatedAt: new Date(Date.now() + 115).toISOString()
+        }),
+        'captain changing UPI destination on confirmed PAID payment denied'
+      );
+
+      // Simulate app restart via Passenger signOut + signIn and recover completed payment
+      await signOut(pClient.auth);
+      await signInWithEmailAndPassword(pClient.auth, passengerEmail, 'RideMesh@123');
+      const recoveredSnap = await getDoc(doc(pClient.db, 'payments', c1TestReqId));
+      assert.equal(recoveredSnap.exists(), true);
+      assert.equal(recoveredSnap.data().paymentStatus, 'PAID');
+      assert.equal(recoveredSnap.data().amountInPaise, 12000);
+      assert.equal(recoveredSnap.data().verificationType, 'CAPTAIN_MANUAL_CONFIRMATION');
+
+      // Verify Captain earnings collection strictly matches all 3 settled bookings (3300 + 4500 + 12000 = 19800 paise)
+      const earningsSnap = await getDocs(query(collection(cClient.db, 'earnings'), where('driverId', '==', captainUid)));
+      assert.equal(earningsSnap.size, 3);
+      const totalPaise = earningsSnap.docs.reduce((sum, d) => sum + Number(d.data().amountInPaise || 0), 0);
+      assert.equal(totalPaise, 19800);
+    });
+
+    await check('Jamia Millia Islamia pickup preservation & Captain sequential lifecycle (ARRIVING -> ARRIVED -> IN_PROGRESS -> COMPLETED)', async () => {
+      const corridorRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        vehicleCategory: 'auto',
+        vehicle: 'Bajaj RE',
+        from: 'Okhla Vihar Metro',
+        to: 'Botanical Garden Metro Station',
+        fromCoords: { lat: 28.5597, lng: 77.2913 },
+        toCoords: { lat: 28.5644, lng: 77.3344 },
+        totalSeats: 2,
+        availableSeats: 2,
+        occupiedSeats: 0,
+        seatsLeft: 2,
+        pricePerPassenger: 45,
+        cost: 45,
+        distanceKm: 5.8,
+        durationMins: 14,
+        status: 'SCHEDULED',
+        timingMode: 'now',
+        createdAt: new Date().toISOString()
+      });
+
+      const jamiaReqId = `${corridorRideRef.id}_${passengerUid}`;
+      const okhlaReqId = `${corridorRideRef.id}_${outsiderUid}`;
+      await setDoc(doc(pClient.db, 'rideRequests', jamiaReqId), {
+        rideId: corridorRideRef.id,
+        passengerId: passengerUid,
+        passengerName: 'Jamia Passenger',
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        from: 'Jamia Millia Islamia',
+        pickupPoint: 'Jamia Millia Islamia',
+        destination: 'Botanical Garden Metro Station',
+        fromCoords: { lat: 28.5616, lng: 77.2802 },
+        toCoords: { lat: 28.5644, lng: 77.3344 },
+        pickupCoords: { lat: 28.5616, lng: 77.2802 },
+        captainFrom: 'Okhla Vihar Metro',
+        captainTo: 'Botanical Garden Metro Station',
+        vehicleCategory: 'auto',
+        vehicle: 'Bajaj RE',
+        seatsRequested: 1,
+        estimatedCost: 45,
+        paymentMethod: 'DIRECT_UPI',
+        distanceKm: 5.8,
+        durationMin: 14,
+        status: 'PENDING',
+        createdAt: new Date().toISOString()
+      });
+
+      // Second passenger remains PENDING and must not be prematurely marked ARRIVED/IN_PROGRESS when Jamia passenger rides
+      await setDoc(doc(outsiderClient.db, 'rideRequests', okhlaReqId), {
+        rideId: corridorRideRef.id,
+        passengerId: outsiderUid,
+        passengerName: 'Pending Passenger',
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        from: 'Okhla Vihar Metro',
+        pickupPoint: 'Okhla Vihar Metro',
+        destination: 'Botanical Garden Metro Station',
+        vehicleCategory: 'auto',
+        vehicle: 'Bajaj RE',
+        seatsRequested: 1,
+        estimatedCost: 45,
+        paymentMethod: 'CASH',
+        status: 'PENDING',
+        createdAt: new Date().toISOString()
+      });
+
+      await runTransaction(cClient.db, async (tx) => {
+        const rRef = doc(cClient.db, 'rides', corridorRideRef.id);
+        const qRef = doc(cClient.db, 'rideRequests', jamiaReqId);
+        const rSnap = await tx.get(rRef);
+        tx.update(rRef, {
+          availableSeats: rSnap.data().availableSeats - 1,
+          seatsLeft: rSnap.data().availableSeats - 1,
+          occupiedSeats: rSnap.data().occupiedSeats + 1,
+          lastBookingRequestId: jamiaReqId,
+          status: 'CONFIRMED',
+          updatedAt: new Date().toISOString()
+        });
+        tx.update(qRef, { status: 'ACCEPTED', acceptedAt: new Date().toISOString() });
+      });
+
+      const acceptedSnap = await getDoc(doc(pClient.db, 'rideRequests', jamiaReqId));
+      assert.equal(acceptedSnap.data().from, 'Jamia Millia Islamia');
+      assert.equal(acceptedSnap.data().pickupPoint, 'Jamia Millia Islamia');
+      assert.equal(acceptedSnap.data().captainFrom, 'Okhla Vihar Metro');
+
+      // Sequential Captain lifecycle transitions: ARRIVING -> ARRIVED -> IN_PROGRESS -> COMPLETED
+      for (const nextStatus of ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED']) {
+        await setDoc(doc(cClient.db, 'rides', corridorRideRef.id), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
+        await setDoc(doc(cClient.db, 'rideRequests', jamiaReqId), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
+        const passView = await getDoc(doc(pClient.db, 'rideRequests', jamiaReqId));
+        assert.equal(passView.data().status, nextStatus);
+        assert.equal(passView.data().from, 'Jamia Millia Islamia');
+      }
+
+      // Backward transition after IN_PROGRESS/COMPLETED must stay denied by rules
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'rideRequests', jamiaReqId), { status: 'ARRIVED' }),
+        'backward lifecycle regression after COMPLETED denied'
+      );
+
+      // Pending second passenger request was NOT modified by Captain lifecycle updates
+      const pendingOther = await getDoc(doc(outsiderClient.db, 'rideRequests', okhlaReqId));
+      assert.equal(pendingOther.data().status, 'PENDING');
+    });
+
     console.log(`\nALL ${passed} FIRESTORE SECURITY RULE & AUTH EMULATOR CHECKS PASSED!`);
   } finally {
-    await Promise.allSettled([deleteApp(pClient.app), deleteApp(cClient.app), deleteApp(anonClient.app)]);
+    await Promise.allSettled([
+      deleteApp(pClient.app),
+      deleteApp(cClient.app),
+      deleteApp(anonClient.app),
+      deleteApp(outsiderClient.app),
+      deleteApp(pendingCapClient.app)
+    ]);
   }
 }
 

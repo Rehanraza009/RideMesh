@@ -317,7 +317,12 @@ const MobileAppViewport = () => {
           className="w-100 h-100 rm-page-enter"
           style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
         >
-          <ActiveScreen />
+          <ScreenErrorBoundary
+            key={`eb_${currentScreen}`}
+            onRecover={() => goToScreen(resolvedMode === 'driver' ? 22 : 8)}
+          >
+            <ActiveScreen />
+          </ScreenErrorBoundary>
         </div>
       </main>
 
@@ -334,6 +339,57 @@ const MobileAppViewport = () => {
     </div>
   );
 };
+
+class ScreenErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, errorMessage: error?.message || 'Unexpected rendering error.' };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('[RideMesh ScreenErrorBoundary]:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            padding: 24,
+            margin: 'auto 16px',
+            borderRadius: 18,
+            background: 'var(--rm-surface, #FFFFFF)',
+            border: '1.5px solid var(--rm-border, #C8E2CF)',
+            color: 'var(--rm-text-primary, #051F20)',
+            textAlign: 'center'
+          }}
+        >
+          <h3 style={{ margin: '0 0 8px 0', fontSize: '1.05rem', fontWeight: 800 }}>
+            Unable to load this screen
+          </h3>
+          <p style={{ fontSize: '0.80rem', color: 'var(--rm-text-secondary, #527366)', marginBottom: 14 }}>
+            {this.state.errorMessage}
+          </p>
+          <button
+            type="button"
+            className="rm-btn rm-btn-primary"
+            onClick={() => {
+              this.setState({ hasError: false, errorMessage: '' });
+              this.props.onRecover?.();
+            }}
+          >
+            Return to Home
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function App() {
   return (

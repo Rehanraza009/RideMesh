@@ -61,21 +61,24 @@ function buildCarIcon() {
   });
 }
 
+const EMPTY_ARRAY = [];
+
 export const GoogleMapView = ({
   mode = 'home-passenger', // 'home-passenger' | 'home-driver' | 'picker' | 'pickup' | 'tracking' | 'route-preview'
   center = OSM_TILE_CONFIG.defaultCenter,
   zoom = OSM_TILE_CONFIG.defaultZoom,
   userLocation = null,
-  pickupPoints = [],
+  pickupPoints = EMPTY_ARRAY,
   selectedPickup = null,
   onSelectPickup = null,
   onLocationChange = null,
-  nearbyDrivers = [],
+  nearbyDrivers = EMPTY_ARRAY,
   driverRoute = null,
   showDeviation = false,
   carProgress = 40,
   height = '100%',
   style = {},
+  controlsTopOffset = 10,
   routeActive = false,
   isRequesting = false,
   fromLocation = null,
@@ -93,6 +96,10 @@ export const GoogleMapView = ({
   const overlayLayerRef = useRef(null);
   const onLocationChangeRef = useRef(onLocationChange);
   onLocationChangeRef.current = onLocationChange;
+  const userInteractedRef = useRef(false);
+  const programmaticMoveRef = useRef(false);
+  const lastCenteredKeyRef = useRef('');
+  const lastRouteFitKeyRef = useRef('');
 
   const [mapCenter, setMapCenter] = useState(() =>
     center?.lat && center?.lng ? center : OSM_TILE_CONFIG.defaultCenter
@@ -144,7 +151,17 @@ export const GoogleMapView = ({
       center: initial,
       zoom,
       zoomControl: false,
-      attributionControl: true
+      attributionControl: true,
+      zoomAnimation: false,
+      dragging: true,
+      touchZoom: true,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
+      boxZoom: false,
+      tap: true,
+      bounceAtZoomLimits: false,
+      minZoom: 3,
+      maxZoom: 19
     });
 
     const tileLayer = L.tileLayer(OSM_TILE_CONFIG.standardTileUrl, {
@@ -164,6 +181,12 @@ export const GoogleMapView = ({
 
     tileLayer.addTo(map);
     const overlayGroup = L.layerGroup().addTo(map);
+
+    map.on('dragstart zoomstart', () => {
+      if (!programmaticMoveRef.current) {
+        userInteractedRef.current = true;
+      }
+    });
 
     map.on('moveend', () => {
       const c = map.getCenter();
@@ -191,19 +214,33 @@ export const GoogleMapView = ({
 
     return () => {
       if (resizeObserver) resizeObserver.disconnect();
-      map.remove();
+      try {
+        map.stop();
+        map.off();
+        map.remove();
+      } catch {
+        // Ignore teardown race if container already detached
+      }
       mapRef.current = null;
       tileLayerRef.current = null;
       overlayLayerRef.current = null;
     };
   }, []);
 
-  // 2. Sync center prop when user location or picker preset changes (skip when route fits bounds)
+  // 2. Sync center prop only when GPS changes before user manually pans/zooms
   useEffect(() => {
     const map = mapRef.current;
     if (!map || hasRouteRequest) return;
     if (effectiveGps?.lat && effectiveGps?.lng) {
-      map.setView([effectiveGps.lat, effectiveGps.lng], map.getZoom(), { animate: true });
+      const nextKey = `${effectiveGps.lat.toFixed(4)},${effectiveGps.lng.toFixed(4)}`;
+      if (userInteractedRef.current && lastCenteredKeyRef.current) return;
+      if (lastCenteredKeyRef.current === nextKey) return;
+      lastCenteredKeyRef.current = nextKey;
+      programmaticMoveRef.current = true;
+      map.setView([effectiveGps.lat, effectiveGps.lng], map.getZoom(), { animate: false });
+      setTimeout(() => {
+        programmaticMoveRef.current = false;
+      }, 0);
       setMapCenter(effectiveGps);
     }
   }, [effectiveGps?.lat, effectiveGps?.lng, hasRouteRequest]);
@@ -368,12 +405,19 @@ export const GoogleMapView = ({
       });
     }
 
-    // Auto-fit bounds cleanly whenever route or pickup hubs render (never fight manual picker pan)
-    if (mode !== 'picker' && boundsPoints.length >= 2) {
+    // Auto-fit bounds only when route endpoints or pickup set change (never reset manual user zoom/pan)
+    const routeFitKey = `${mode}|${resolvedOrigin ? `${resolvedOrigin.lat.toFixed(4)},${resolvedOrigin.lng.toFixed(4)}` : ''}|${resolvedDest ? `${resolvedDest.lat.toFixed(4)},${resolvedDest.lng.toFixed(4)}` : ''}|${Array.isArray(pickupPoints) ? pickupPoints.length : 0}`;
+    if (mode !== 'picker' && boundsPoints.length >= 2 && lastRouteFitKeyRef.current !== routeFitKey) {
+      lastRouteFitKeyRef.current = routeFitKey;
+      userInteractedRef.current = false;
       try {
-        map.fitBounds(L.latLngBounds(boundsPoints), { padding: [28, 28], maxZoom: 15, animate: true });
+        programmaticMoveRef.current = true;
+        map.fitBounds(L.latLngBounds(boundsPoints), { padding: [36, 36], maxZoom: 15, animate: false });
+        setTimeout(() => {
+          programmaticMoveRef.current = false;
+        }, 0);
       } catch {
-        // Ignore invalid degenerate bounds
+        programmaticMoveRef.current = false;
       }
     }
   }, [
@@ -397,12 +441,44 @@ export const GoogleMapView = ({
     onSelectPickup
   ]);
 
-  const handleZoomIn = () => mapRef.current?.zoomIn();
-  const handleZoomOut = () => mapRef.current?.zoomOut();
-  const handleRecenter = () => {
+  const handleZoomIn = (e) => {
+    if (e) e.stopPropagation();
+    userInteractedRef.current = true;
+    programmaticMoveRef.current = true;
+    mapRef.current?.zoomIn(1, { animate: false });
+    setTimeout(() => {
+      programmaticMoveRef.current = false;
+    }, 0);
+  };
+  const handleZoomOut = (e) => {
+    if (e) e.stopPropagation();
+    userInteractedRef.current = true;
+    programmaticMoveRef.current = true;
+    mapRef.current?.zoomOut(1, { animate: false });
+    setTimeout(() => {
+      programmaticMoveRef.current = false;
+    }, 0);
+  };
+  const handleRecenter = (e) => {
+    if (e) e.stopPropagation();
+    userInteractedRef.current = false;
     const target = effectiveGps || OSM_TILE_CONFIG.defaultCenter;
     if (mapRef.current) {
-      mapRef.current.setView([target.lat, target.lng], 15, { animate: true });
+      programmaticMoveRef.current = true;
+      if (hasRouteRequest && resolvedOrigin && resolvedDest) {
+        mapRef.current.fitBounds(
+          L.latLngBounds([
+            [resolvedOrigin.lat, resolvedOrigin.lng],
+            [resolvedDest.lat, resolvedDest.lng]
+          ]),
+          { padding: [36, 36], maxZoom: 15, animate: false }
+        );
+      } else {
+        mapRef.current.setView([target.lat, target.lng], 15, { animate: false });
+      }
+      setTimeout(() => {
+        programmaticMoveRef.current = false;
+      }, 0);
     }
     setMapCenter(target);
     if (onLocationChangeRef.current) onLocationChangeRef.current(target);
@@ -429,7 +505,8 @@ export const GoogleMapView = ({
         style={{
           width: '100%',
           height: '100%',
-          zIndex: 1
+          zIndex: 1,
+          touchAction: 'none'
         }}
       />
 
@@ -481,9 +558,9 @@ export const GoogleMapView = ({
         <div
           style={{
             position: 'absolute',
-            top: 10,
-            left: 10,
-            zIndex: 15,
+            top: controlsTopOffset,
+            left: 12,
+            zIndex: 28,
             background: 'rgba(255, 255, 255, 0.94)',
             backdropFilter: 'blur(8px)',
             border: '1px solid rgba(35, 83, 71, 0.28)',
@@ -505,9 +582,9 @@ export const GoogleMapView = ({
         <div
           style={{
             position: 'absolute',
-            top: 10,
-            left: 10,
-            zIndex: 15,
+            top: controlsTopOffset,
+            left: 12,
+            zIndex: 28,
             background: 'rgba(255, 255, 255, 0.92)',
             backdropFilter: 'blur(8px)',
             border: '1px solid rgba(35, 83, 71, 0.25)',
@@ -529,14 +606,17 @@ export const GoogleMapView = ({
 
       {/* Floating Zoom & Recenter Controls */}
       <div
+        onTouchStart={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
-          right: 10,
-          top: 10,
+          right: 12,
+          top: controlsTopOffset,
           display: 'flex',
           flexDirection: 'column',
-          gap: 5,
-          zIndex: 15
+          gap: 6,
+          zIndex: 28,
+          pointerEvents: 'auto'
         }}
       >
         <button
