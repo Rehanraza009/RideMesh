@@ -116,8 +116,12 @@ export const Screen30_Payment = () => {
     activeRide,
     confirmedRide,
     passengerRequests = [],
+    passengerPayments = [],
+    passengerTransactionsDataset = null,
     activePaymentBookingId,
-    setActivePaymentBookingId
+    setActivePaymentBookingId,
+    openTransactionDetails,
+    openTransactionHistory
   } = useRideMesh();
 
   const completedBookingsList = useMemo(() => {
@@ -135,34 +139,15 @@ export const Screen30_Payment = () => {
     return unique;
   }, [passengerRequests]);
 
-  const [paymentHistoryMap, setPaymentHistoryMap] = useState({});
-  const [historyLoaded, setHistoryLoaded] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    if (!user?.uid) {
-      setPaymentHistoryMap({});
-      setHistoryLoaded(true);
-      return undefined;
+  const paymentHistoryMap = useMemo(() => {
+    const map = {};
+    const list = passengerTransactionsDataset?.paymentDocs || passengerPayments || [];
+    for (const p of list) {
+      if (p?.bookingId) map[p.bookingId] = p;
     }
-    paymentService
-      .getPaymentHistory(user.uid, 'passenger')
-      .then((list) => {
-        if (!active) return;
-        const map = {};
-        (list || []).forEach((p) => {
-          if (p?.bookingId) map[p.bookingId] = p;
-        });
-        setPaymentHistoryMap(map);
-        setHistoryLoaded(true);
-      })
-      .catch(() => {
-        if (active) setHistoryLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [user?.uid, passengerRequests?.length]);
+    return map;
+  }, [passengerTransactionsDataset?.paymentDocs, passengerPayments]);
+  const historyLoaded = Boolean(user?.uid ? true : true);
 
   const unpaidCompletedBookings = useMemo(
     () =>
@@ -1019,15 +1004,25 @@ export const Screen30_Payment = () => {
           }}
         >
           {effectiveStatus === PAYMENT_STATES.PAID ? (
-            <button
-              type="button"
-              className="rm-btn rm-btn-primary"
-              onClick={() => goToScreen(19)}
-              style={{ height: 48, borderRadius: 24, fontWeight: 800 }}
-            >
-              <span>View Ride Receipt</span>
-              <ArrowRight size={18} />
-            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="rm-btn rm-btn-primary"
+                onClick={() => openTransactionDetails(resolvedBookingId, 'receipt')}
+                style={{ height: 48, borderRadius: 24, fontWeight: 800 }}
+              >
+                <span>View Official Digital Receipt &amp; PDF</span>
+                <ArrowRight size={18} />
+              </button>
+              <button
+                type="button"
+                className="rm-btn rm-btn-secondary"
+                onClick={openTransactionHistory}
+                style={{ height: 40, borderRadius: 20, fontWeight: 700, fontSize: '0.8rem' }}
+              >
+                <span>View All Transactions</span>
+              </button>
+            </div>
           ) : effectiveStatus === PAYMENT_STATES.PROCESSING ? (
             <>
               <button

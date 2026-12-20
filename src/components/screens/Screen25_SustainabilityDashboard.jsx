@@ -41,7 +41,8 @@ export const Screen25_SustainabilityDashboard = () => {
     refreshCaptainEarningsSummary,
     driverEarningsLoading = false,
     driverEarningsError = '',
-    driverPaymentsError = ''
+    driverPaymentsError = '',
+    openTransactionDetails
   } = useRideMesh();
   const [period, setPeriod] = useState('weekly');
   const [isApprovedCaptain, setIsApprovedCaptain] = useState(() => isCaptainApproved(user));
@@ -104,6 +105,7 @@ export const Screen25_SustainabilityDashboard = () => {
               driverEarningsError={driverEarningsError}
               driverPaymentsError={driverPaymentsError}
               onGoToVerification={() => goToScreen(37)}
+              onOpenTransactionDetails={openTransactionDetails}
             />
           </div>
         ) : (

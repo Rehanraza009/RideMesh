@@ -18,6 +18,10 @@ import {
   getIstPeriodBounds
 } from '../services/earningsService';
 import { paymentService } from '../services/paymentService';
+import {
+  transactionService,
+  clearPassengerTransactionCache
+} from '../services/transactionService';
 import { runRideMatching } from '../services/matchingEngine';
 import { optimizePickupPoints } from '../services/pickupOptimizer';
 import { calculateRouteSummary } from '../services/geoUtils';
@@ -392,8 +396,13 @@ export const RideMeshProvider = ({ children }) => {
     if (user?.uid) {
       localStorage.removeItem(`ridemesh_active_payment_${user.uid}`);
       clearCaptainEarningsCache(user.uid);
+      clearPassengerTransactionCache(user.uid);
     }
     setDriverEarningsDataset(null);
+    setPassengerPayments([]);
+    setPassengerTransactionsDataset(null);
+    setSelectedTransactionId(null);
+    setRideHistoryInitialTab(null);
     localStorage.removeItem('ridemesh_user_session');
     localStorage.removeItem('ridemesh_role');
     localStorage.removeItem('ridemesh_active_mode');
@@ -520,6 +529,13 @@ export const RideMeshProvider = ({ children }) => {
   const [driverEarningsError, setDriverEarningsError] = useState('');
   const [driverPaymentsError, setDriverPaymentsError] = useState('');
   const [passengerRequests, setPassengerRequests] = useState([]);
+  const [passengerPayments, setPassengerPayments] = useState([]);
+  const [passengerTransactionsDataset, setPassengerTransactionsDataset] = useState(null);
+  const [passengerTransactionsLoading, setPassengerTransactionsLoading] = useState(false);
+  const [passengerTransactionsError, setPassengerTransactionsError] = useState('');
+  const [selectedTransactionId, setSelectedTransactionId] = useState(null);
+  const [selectedTransactionInitialTab, setSelectedTransactionInitialTab] = useState('details');
+  const [rideHistoryInitialTab, setRideHistoryInitialTab] = useState(null);
   const [realtimeError, setRealtimeError] = useState('');
 
   // Dynamic Pickup Point State
@@ -813,6 +829,11 @@ export const RideMeshProvider = ({ children }) => {
       setDriverEarningsError('');
       setDriverPaymentsError('');
       setPassengerRequests([]);
+      setPassengerPayments([]);
+      setPassengerTransactionsDataset(null);
+      setPassengerTransactionsLoading(false);
+      setPassengerTransactionsError('');
+      setSelectedTransactionId(null);
       return undefined;
     }
 
@@ -935,6 +956,21 @@ export const RideMeshProvider = ({ children }) => {
       setDriverEarningsLoading(false);
       setDriverEarningsError('');
       setDriverPaymentsError('');
+      setPassengerTransactionsLoading(true);
+      unsubs.push(
+        paymentService.subscribePassengerPayments(
+          user.uid,
+          (docs) => {
+            setPassengerPayments(Array.isArray(docs) ? docs : []);
+            setPassengerTransactionsLoading(false);
+            setPassengerTransactionsError('');
+          },
+          (err) => {
+            setPassengerTransactionsLoading(false);
+            setPassengerTransactionsError(err?.message || 'Unable to sync passenger payment records.');
+          }
+        )
+      );
       unsubs.push(
         rideRequestService.subscribePassengerRequests(
           user.uid,
@@ -1335,6 +1371,56 @@ export const RideMeshProvider = ({ children }) => {
     setCurrentScreen(screenNumber);
   }, []);
 
+  // Resolve complete Passenger transactions dataset across >50 bookings/payments
+  const refreshPassengerTransactions = useCallback(
+    async (forceRefresh = false) => {
+      if (!authInitialized || !user?.uid || activeMode === 'driver') {
+        setPassengerTransactionsDataset(null);
+        return null;
+      }
+      setPassengerTransactionsLoading(true);
+      try {
+        const dataset = await transactionService.fetchPassengerTransactionsDataset(user.uid, {
+          livePayments: passengerPayments,
+          liveRequests: passengerRequests,
+          forceRefresh
+        });
+        setPassengerTransactionsDataset(dataset);
+        return dataset;
+      } catch (err) {
+        setPassengerTransactionsError((prev) => prev || err?.message || 'Unable to load full transaction history.');
+        return null;
+      } finally {
+        setPassengerTransactionsLoading(false);
+      }
+    },
+    [authInitialized, user?.uid, activeMode, passengerPayments, passengerRequests]
+  );
+
+  useEffect(() => {
+    if (!authInitialized || !user?.uid || activeMode === 'driver') {
+      return undefined;
+    }
+    let active = true;
+    transactionService
+      .fetchPassengerTransactionsDataset(user.uid, {
+        livePayments: passengerPayments,
+        liveRequests: passengerRequests,
+        forceRefresh: false
+      })
+      .then((dataset) => {
+        if (active) setPassengerTransactionsDataset(dataset);
+      })
+      .catch((err) => {
+        if (active) {
+          setPassengerTransactionsError((prev) => prev || err?.message || 'Unable to verify full transaction history.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authInitialized, user?.uid, activeMode, passengerPayments, passengerRequests]);
+
   const openPaymentForBooking = useCallback(
     (bookingId) => {
       if (bookingId) setActivePaymentBookingId(bookingId);
@@ -1343,6 +1429,25 @@ export const RideMeshProvider = ({ children }) => {
     },
     [setActivePaymentBookingId]
   );
+
+  const openTransactionHistory = useCallback(() => {
+    if (activeMode === 'driver') {
+      setHistory((prev) => [...prev, 25]);
+      setCurrentScreen(25);
+    } else {
+      setRideHistoryInitialTab('transactions');
+      setHistory((prev) => [...prev, 21]);
+      setCurrentScreen(21);
+    }
+  }, [activeMode]);
+
+  const openTransactionDetails = useCallback((bookingId, initialTab = 'details') => {
+    if (!bookingId) return;
+    setSelectedTransactionId(bookingId);
+    setSelectedTransactionInitialTab(initialTab === 'receipt' ? 'receipt' : 'details');
+    setHistory((prev) => [...prev, 38]);
+    setCurrentScreen(38);
+  }, []);
 
   const goBack = useCallback(() => {
     if (isLocationPickerOpen) {
@@ -1459,6 +1564,19 @@ export const RideMeshProvider = ({ children }) => {
         driverPaymentsError,
         driverEarningsSummary,
         passengerRequests,
+        passengerPayments,
+        passengerTransactionsDataset,
+        passengerTransactionsLoading,
+        passengerTransactionsError,
+        refreshPassengerTransactions,
+        selectedTransactionId,
+        setSelectedTransactionId,
+        selectedTransactionInitialTab,
+        setSelectedTransactionInitialTab,
+        rideHistoryInitialTab,
+        setRideHistoryInitialTab,
+        openTransactionHistory,
+        openTransactionDetails,
         selectedVehicleCategory,
         setSelectedVehicleCategory,
         confirmRideBooking,

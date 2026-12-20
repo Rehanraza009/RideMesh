@@ -611,6 +611,21 @@ export const paymentService = {
     );
   },
 
+  subscribePassengerPayments(passengerId, callback, onError = null, limitCount = 50) {
+    if (!passengerId || !isFirebaseConfigured) {
+      callback?.([]);
+      return () => {};
+    }
+    return firestoreListenQuery(
+      COLLECTIONS.PAYMENTS,
+      [{ field: 'passengerId', op: '==', value: passengerId }],
+      callback,
+      onError,
+      { field: 'createdAt', dir: 'desc' },
+      limitCount
+    );
+  },
+
   /**
    * Securely switch Passenger payment method between CASH and DIRECT_UPI
    * ONLY while payment is PENDING or FAILED and unverified (no deletion).

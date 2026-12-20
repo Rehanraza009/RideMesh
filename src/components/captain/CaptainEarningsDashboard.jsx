@@ -30,6 +30,8 @@ import {
 } from '../../services/paymentService';
 import { firestoreAggregateQuery, COLLECTIONS } from '../../firebase/firestore';
 import { CaptainPaymentConfirmationList } from './CaptainPaymentConfirmationList';
+import { TransactionHistoryPanel } from '../common/TransactionHistoryPanel';
+import { buildUnifiedTransactions } from '../../services/transactionRules';
 
 const PERIOD_TABS = [
   { id: 'today', label: 'Today' },
@@ -51,7 +53,8 @@ export const CaptainEarningsDashboard = ({
   driverEarningsLoading = false,
   driverEarningsError = '',
   driverPaymentsError = '',
-  onGoToVerification
+  onGoToVerification,
+  onOpenTransactionDetails
 }) => {
   const todayIstKey = useMemo(() => getIstDateKey(new Date()), []);
   const [period, setPeriod] = useState('today');
@@ -349,6 +352,31 @@ export const CaptainEarningsDashboard = ({
   const upiPct = methodTotalPaise > 0 ? 100 - cashPct : 0;
 
   const combinedSyncError = customError || historyError || dashboard.rangeError || driverEarningsError || driverPaymentsError;
+
+  const captainTxData = useMemo(() => {
+    if (!isApprovedCaptain || !user?.uid) {
+      return { transactions: [], summary: null };
+    }
+    return buildUnifiedTransactions({
+      viewerRole: 'driver',
+      viewerUid: user.uid,
+      paymentDocs: summaryPaymentDocs,
+      bookingDocs: summaryBookingDocs,
+      earningDocs: summaryEarningsDocs,
+      rideDocs: summaryRideDocs,
+      completeness: summaryCompleteness,
+      serverAggregates: summaryServerAgg
+    });
+  }, [
+    isApprovedCaptain,
+    user?.uid,
+    summaryPaymentDocs,
+    summaryBookingDocs,
+    summaryEarningsDocs,
+    summaryRideDocs,
+    summaryCompleteness,
+    summaryServerAgg
+  ]);
 
   return (
     <div
@@ -1106,6 +1134,26 @@ export const CaptainEarningsDashboard = ({
                       </span>
                     </div>
                   </div>
+                  {onOpenTransactionDetails && (
+                    <div style={{ display: 'flex', gap: 8, paddingTop: 6, borderTop: '1px solid var(--rm-border-subtle)' }}>
+                      <button
+                        type="button"
+                        className="rm-btn rm-btn-secondary rm-btn-sm"
+                        onClick={() => onOpenTransactionDetails(entry.bookingId, 'details')}
+                        style={{ flex: 1, padding: '5px 8px', fontSize: '0.7rem' }}
+                      >
+                        Details
+                      </button>
+                      <button
+                        type="button"
+                        className="rm-btn rm-btn-primary rm-btn-sm"
+                        onClick={() => onOpenTransactionDetails(entry.bookingId, 'receipt')}
+                        style={{ flex: 1, padding: '5px 8px', fontSize: '0.7rem' }}
+                      >
+                        Receipt / PDF
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1123,6 +1171,20 @@ export const CaptainEarningsDashboard = ({
           </div>
         )}
       </div>
+
+      {/* Stage C4: Full Captain Transaction History, Filters & Digital Receipts */}
+      {isApprovedCaptain && user?.uid && (
+        <TransactionHistoryPanel
+          viewerRole="driver"
+          transactions={captainTxData.transactions}
+          summary={captainTxData.summary}
+          loading={driverEarningsLoading || driverSummarySyncing}
+          error={combinedSyncError}
+          showRoleSummaryCards={false}
+          onRefresh={() => onRefreshSummary?.(true)}
+          onOpenDetails={(bookingId, initialTab) => onOpenTransactionDetails?.(bookingId, initialTab)}
+        />
+      )}
     </div>
   );
 };

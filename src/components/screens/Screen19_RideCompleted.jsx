@@ -21,6 +21,7 @@ export const Screen19_RideCompleted = () => {
     activeRide,
     activePaymentBookingId,
     openPaymentForBooking,
+    openTransactionDetails,
     completeActiveBooking
   } = useRideMesh();
 
@@ -210,6 +211,17 @@ export const Screen19_RideCompleted = () => {
 
       {/* Bottom CTA Buttons */}
       <div style={{ padding: '20px 20px calc(24px + env(safe-area-inset-bottom, 0px)) 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {isPaid && bookingId && (
+          <button
+            type="button"
+            className="rm-btn rm-btn-primary"
+            onClick={() => openTransactionDetails(bookingId, 'receipt')}
+          >
+            <Receipt size={18} />
+            <span>View Digital Receipt &amp; PDF</span>
+          </button>
+        )}
+
         {!isPaid && bookingId && (
           <button
             type="button"
@@ -221,7 +233,7 @@ export const Screen19_RideCompleted = () => {
           </button>
         )}
 
-        <button className={isPaid || !bookingId ? 'rm-btn rm-btn-primary' : 'rm-btn rm-btn-secondary'} onClick={() => goToScreen(20)}>
+        <button className={!isPaid && !bookingId ? 'rm-btn rm-btn-primary' : 'rm-btn rm-btn-secondary'} onClick={() => goToScreen(20)}>
           <span>Rate & Review Captain</span>
           <ArrowRight size={18} />
         </button>

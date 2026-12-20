@@ -77,7 +77,8 @@ export const Screen26_Profile = () => {
     rideHistory,
     language,
     setIsLanguagePickerOpen,
-    openPaymentForBooking
+    openPaymentForBooking,
+    openTransactionHistory
   } = useRideMesh();
   const currentLang = SUPPORTED_LANGUAGES.find(l => l.code === language) || SUPPORTED_LANGUAGES[0];
 
@@ -258,7 +259,7 @@ export const Screen26_Profile = () => {
       id: 'earnings',
       label: 'Earnings & Settlement',
       icon: <TrendingUp size={18} color="#D97706" />,
-      detail: isApprovedCaptain ? 'View completed earnings & settlements' : 'Unlocks after Captain verification',
+      detail: isApprovedCaptain ? 'View earnings, transactions & digital receipts' : 'Unlocks after Captain verification',
       action: () => goToScreen(25)
     },
     {
@@ -344,8 +345,15 @@ export const Screen26_Profile = () => {
       id: 'payment',
       label: 'Ride Settlements & Receipts',
       icon: <CreditCard size={18} color="#235347" />,
-      detail: 'Cash & Direct UPI payments',
+      detail: 'Cash & Direct UPI settlements',
       action: () => openPaymentForBooking(rideHistory?.completed?.[0]?.id || null)
+    },
+    {
+      id: 'transactions',
+      label: 'Transaction History & PDF Receipts',
+      icon: <FileText size={18} color="#235347" />,
+      detail: 'Search payments, filter status & download receipts',
+      action: () => openTransactionHistory()
     },
     {
       id: 'rides',

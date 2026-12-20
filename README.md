@@ -9,7 +9,7 @@
 
 [![Capacitor Android](https://img.shields.io/badge/Android-Capacitor%208%20%2B%20Kotlin-0B2B26?style=for-the-badge&logo=android)](https://github.com/Rehanraza009/RideMesh)
 [![Leaflet OSM](https://img.shields.io/badge/Maps-Leaflet%20%2B%20OpenStreetMap-235347?style=for-the-badge&logo=openstreetmap)](https://github.com/Rehanraza009/RideMesh)
-[![Unit Tests](https://img.shields.io/badge/Node%20Tests-54%2F54%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
+[![Unit Tests](https://img.shields.io/badge/Node%20Tests-59%2F59%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
 [![Firebase](https://img.shields.io/badge/Backend-Firebase%20Auth%20%2B%20Firestore%20(Spark)-8EB69B?style=for-the-badge&logo=firebase)](https://github.com/Rehanraza009/RideMesh)
 
 </div>
@@ -55,7 +55,7 @@ flowchart TD
     subgraph L3["Matching, Booking, Payment & Safety Services"]
         MATCH["Multi-Factor Ride Matching Engine & SmartShare Split"]
         BOOK["Atomic Firestore Booking, Lifecycle & Seat Transaction Service"]
-        PAY["Stage C1/C2 Secure Payment, Android UPI Intent & Earnings Ledger"]
+        PAY["Stage C1-C4 Secure Payments, Earnings Ledger & Digital PDF Receipts"]
         CAP["Captain Rules & Registration Validation (Plate, Capacity & Access State)"]
         GEO["OpenStreetMap Nominatim + OSRM + Canonical Corridor Alignment"]
     end
@@ -143,20 +143,39 @@ flowchart TD
   - **No Silent Partial Totals:** Explicit completeness metadata (`isLifetimeExact`, `isPartialSummary`, `partialNotice`) ensures capped or offline states never silently masquerade as complete lifetime totals, without introducing client-writable summary documents.
 
 > **Important Payment & Earnings Verification Notice:**  
-> **Cash and Direct UPI settlements—and the resulting Captain Earnings Dashboard totals (`CAPTAIN_MANUAL_CONFIRMATION`)—rely exclusively on manual Captain confirmation** after the Captain verifies receipt of cash or incoming funds in their own UPI/bank app. **Manually confirmed earnings are not independently bank-verified or gateway-verified**, returning from a UPI intent never marks a booking `PAID`, and Razorpay/server-verified gateway webhooks remain disabled while Firebase runs on the Spark Free Plan.
+> **Cash and Direct UPI settlements—and the resulting Captain Earnings Dashboard totals, Transaction History statuses, and Digital Ride Receipts (`CAPTAIN_MANUAL_CONFIRMATION`)—rely exclusively on manual Captain confirmation** after the Captain verifies receipt of cash or incoming funds in their own UPI/bank app. **Manually confirmed payments and earnings are not independently bank-verified or gateway-verified**, returning from a UPI intent never marks a booking `PAID`, Digital Receipts are informational proof of RideMesh booking settlement (not a GST tax invoice), and Razorpay/server-verified gateway webhooks remain disabled while Firebase runs on the Spark Free Plan.
+
+### Stage C4 — Transaction History, Digital Ride Receipts & Android Native Export
+- **Passenger & Captain Transaction History (`src/services/transactionRules.js`, `src/services/transactionService.js`, `src/components/common/TransactionHistoryPanel.jsx`)**:
+  - **Passenger View (`Screen21_RideHistory.jsx`, `Screen26_Profile.jsx`, `Screen30_Payment.jsx`)**: Displays confirmed payments total, pending amount, completed unpaid bookings even before a `/payments/{bookingId}` document exists, Passenger-specific pickup/destination, authorized Captain & vehicle details, short `#...` booking reference, and direct links to Transaction Details, Payment Settlement/Recovery, or Official Digital Receipt.
+  - **Captain View (`CaptainEarningsDashboard.jsx`, `Screen25_SustainabilityDashboard.jsx`)**: Integrates confirmed earnings transactions, pending receivables, Cash/Direct UPI breakdown, and Passenger-specific booking context inside the existing earnings portal.
+  - **Search, Filters & Scalable Pagination**: Supports IST date windows (`Today`, `This Week`, `This Month`, `Custom`, `All`), status filters (`ALL`, `PAID`, `AWAITING_CONFIRMATION`, `PENDING`, `FAILED`), and text search across booking/payment/receipt IDs, routes, and participant names beyond initial listener limits via cursor-paginated `fetchTransactionSummaryDataset` and `fetchTransactionHistoryPage`.
+- **Authorized Digital Ride Receipts (`src/components/screens/Screen38_TransactionDetails.jsx`)**:
+  - Strictly participant-gated (only the booking's Passenger or Captain) and generated exclusively for `PAID` settlements with deterministic receipt numbers (`RM-RCP-...`), filenames (`RideMesh-Receipt-...pdf`), preserved historical `amountInPaise` fares, IST timestamps, explicit manual confirmation disclosures, and `"TEST - NOT A REAL PAYMENT"` watermarks on any simulated test records.
+- **Local A4 PDF Generation, Android SAF Export & Native Sharing (`src/services/receiptPdfService.js`, `MainActivity.kt`, `AndroidManifest.xml`, `file_paths.xml`)**:
+  - Generates A4 receipt PDFs locally on-device with `jsPDF` (brand logo, header, authoritative INR fare, route/participant details, wrapping & overflow page-break guard, and `%PDF-` / byte-size validation) without uploading files to Firebase Storage.
+  - **Android `ReceiptExportPlugin` (`MainActivity.kt`)**:
+    - `savePdfWithPicker`: Uses Storage Access Framework (`Intent.ACTION_CREATE_DOCUMENT`, MIME `application/pdf`) so users choose the save destination, writes validated PDF bytes via `ContentResolver.openOutputStream`, and distinguishes user cancellation (`cancelled: true`) from write failures without false success messages.
+    - `sharePdfFile`: Writes temporary PDFs into `cacheDir/receipts/`, resolves secure `content://` URIs via declared `androidx.core.content.FileProvider` (`${applicationId}.fileprovider` + `file_paths.xml`), grants temporary `FLAG_GRANT_READ_URI_PERMISSION`, opens the native Android share sheet (`Intent.ACTION_SEND`, WhatsApp/Gmail/Bluetooth compatible), expires stale cache files safely, and requires zero `WRITE_EXTERNAL_STORAGE`/`READ_EXTERNAL_STORAGE` permissions.
+  - **Browser Support**: Preserves local `Blob` `<a download>` and Web Share API fallback on web browsers.
+- **Android Receipt Export & Safe-Area Fixes**:
+  - Fixed missing `${applicationId}.fileprovider` manifest declaration, added `ViewCompat.setOnApplyWindowInsetsListener` bottom `systemBars`/IME inset handling on `MainActivity` (`targetSdk 36` edge-to-edge), moved PDF actions into a non-overlapping `receipt-action-dock` footer with safe-area padding and Light/Dark theme support in `Screen38_TransactionDetails.jsx`, and added per-action loading spinners, duplicate-click locks, and stale feedback clearing.
+- **Security Architecture & Privacy Isolation**:
+  - Participant UID checks prevent cross-user transaction/receipt access; summary builders strip sensitive private fields (`captainUpiId`, `driverPhone`, `passengerPhone`) from list projections; logout clears in-memory transaction caches (`clearPassengerTransactionCache`); Firestore rules (`firestore.rules`) continue to enforce immutable core payment fields and atomic confirmation.
 
 ---
 
 ## Verification & Test Summary
 
-- **Node Unit & Service Tests (`npm test`):** **54 / 54 passing** across 7 suites (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`, `test/earningsC3.test.js`), covering matching, Indian plate & capacity validation, integer-paise payment rules, UPI URI encoding & switching, Stage C3 `Asia/Kolkata` boundaries, `220` (`>150`) confirmed earnings & `75` (`>50`) unpaid completed bookings aggregation, multi-booking single-ride differentiation, partial-total safeguards, empty ledgers, and theme/listener regression checks.
-- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **24 / 24 checks passing**, verifying unauthenticated denial, role-switch/verification tamper prevention, concurrent seat conservation, Stage C1/C2 payment immutability, fare/UPI destination tampering denial, atomic payment+earnings confirmation, Stage C3 bounded date-range queries, outsider/pending-Captain `earnings` isolation, forged standalone `earnings` write denial, `getAggregateFromServer` (`count` + `sum`), and `startAfter` cursor pagination.
-- **Live Device & Runtime Verification (`ridemesh-8acbe`):** Live user testing confirmed Stage C3 Captain Earnings Dashboard end-to-end; prior **21 / 21 physical-device regression checks** and **11 / 11 Stage A/B live device checks** passed, and headless Chrome CDP runtime smoke testing passed with `fatalEvents: 0` (including cursor backfill across `>25` earnings records and Light/Dark theme layout verification).
-- **Production Bundle & Android Build Hygiene:** `npm run build` confirmed `PROD_EMULATOR_URL_HITS=0`, and `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` compiled Kotlin and built the live-Firebase debug APK cleanly.
+- **Node Unit & Service Tests (`npm test`):** **59 / 59 passing** across 7 suites (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`, `test/earningsC3.test.js`, `test/transactionsC4.test.js`), covering matching, Indian plate & capacity validation, Stage C1/C2 integer-paise payment & UPI rules, Stage C3 `Asia/Kolkata` aggregations across `>150`/`>50` records, Stage C4 participant isolation, receipt eligibility, `180`-record search/pagination, A4 `%PDF-` output verification, SAF download/cancellation/failure handling, `FileProvider` sharing, and safe-area inset checks.
+- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **25 / 25 checks passing**, verifying unauthenticated denial, role-switch/verification tamper prevention, concurrent seat conservation, Stage C1/C2 payment immutability, fare/UPI destination tampering denial, atomic payment+earnings confirmation, Stage C3 `getAggregateFromServer` (`count` + `sum`), and Stage C4 Passenger/Captain payment cursor pagination, isolation & live `PAID` receipt eligibility transitions.
+- **Physical Device & Runtime Verification (`ridemesh-8acbe`):** User-confirmed **12 / 12 physical-device Stage C4 receipt regression checks** passed (Android SAF PDF export, native sharing, cancellation handling, and safe-area visibility), alongside prior **21 / 21 Stage C2 regression checks** and **11 / 11 Stage A/B live device checks**. Headless Chrome CDP runtime smoke testing passed with `fatalEvents: 0` across Passenger & Captain Home, Tracking, Settlement, Earnings Dashboard (Light & Dark themes), and Digital Receipt (`Screen38_TransactionDetails`).
+- **Production Bundle & Android Build Hygiene:** `npm run build` confirmed `PROD_EMULATOR_URL_HITS=0`, `npx cap sync android` synced Capacitor plugins cleanly, and `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` compiled Kotlin and generated the live-Firebase debug APK cleanly.
 
 ### Remaining Limitations
-- Client-side Spark-plan cursor backfill is safety-bounded at `maxPages = 20` (`5,000` records per collection); if an account exceeds that threshold or queries fail offline, server-side aggregates keep lifetime headline sums accurate while flagging `isPartialSummary = true` on method/period/pending breakdowns until Cloud Functions (`Blaze` plan) are added in a later stage.
-- Automated bank/UPI webhook verification (`SERVER_VERIFIED`) remains inactive until server-verified gateway settlement is introduced on a paid backend plan.
+- Client-side Spark-plan cursor backfill (`earningsAnalytics.js`, `transactionService.js`) is safety-bounded (`20` pages = `5,000` documents per collection); accounts exceeding that threshold report explicit completeness flags (`isPartialSummary = true`) rather than silently truncating totals until Cloud Functions (`Blaze` plan) are added in a later stage.
+- Manual Captain confirmation (`CAPTAIN_MANUAL_CONFIRMATION`) cannot verify bank/UPI settlement independently; automated gateway webhook verification (`SERVER_VERIFIED`) and Razorpay live settlement remain inactive while on the Spark Free Plan.
+- Physical-device SAF chooser / external share sheets depend on at least one compatible document provider / sharing app installed on the user's Android device (handled gracefully via `noApp` / cancellation feedback).
 
 ---
 
@@ -166,8 +185,9 @@ flowchart TD
 RideMesh/
 ├── android/                                          # Capacitor 8 Android shell + Gradle project
 │   └── app/src/main/
-│       ├── AndroidManifest.xml                       # GPS, audio & Android 11+ UPI scheme/package <queries>
-│       ├── java/com/ridemesh/app/MainActivity.kt     # BridgeActivity + UpiLauncherPlugin + permissions
+│       ├── AndroidManifest.xml                       # GPS, audio, FileProvider & Android 11+ UPI <queries>
+│       ├── res/xml/file_paths.xml                    # FileProvider paths (cache/receipts/, files/receipts/)
+│       ├── java/com/ridemesh/app/MainActivity.kt     # BridgeActivity, UpiLauncherPlugin, ReceiptExportPlugin & insets
 │       └── assets/public/                            # Synced Vite production bundle (git-ignored)
 ├── public/ridemesh-logo.png                          # Public web logo & favicon
 ├── scripts/
@@ -177,15 +197,15 @@ RideMesh/
 │   │   └── vehicles/                                 # bike.jpg, auto.png, car-go.png, car-xl.png
 │   ├── components/
 │   │   ├── captain/                                  # Captain headers, earnings dashboard & payment confirmations
-│   │   ├── common/                                   # Bottom nav, Leaflet OSM map, Logo, AndroidStatusBar
+│   │   ├── common/                                   # Bottom nav, Leaflet OSM map, Logo, TransactionHistoryPanel, AndroidStatusBar
 │   │   ├── passenger/                                # Location search, trip, vehicle & SmartShare UI
 │   │   └── screens/
 │   │       ├── captain/                              # Stage 1 Captain onboarding & verification screens
-│   │       └── Screen1..Screen30                     # Splash, Auth, Tracking, Settlement & Captain views
+│   │       └── Screen1..Screen38                     # Splash, Auth, Tracking, Settlement, Captain & Digital Receipt views
 │   ├── context/RideMeshContext.jsx                   # Shared auth, realtime listeners, trip & routing state
 │   ├── firebase/                                     # Firebase config, Auth, Firestore helpers, aggregates & cursor scans
 │   ├── i18n/                                         # 10-language i18next translations & config
-│   ├── services/                                     # Matching, geo, paymentRules, payment, earningsAnalytics, earnings, UPI & booking
+│   ├── services/                                     # Matching, geo, paymentRules, payment, earnings, transaction & PDF services
 │   ├── styles/captain.css                            # Scoped Forest Green styles for Captain UI
 │   ├── App.jsx                                       # Main router & role/auth guards
 │   └── main.jsx                                      # Vite + Bootstrap + i18n bootstrap
@@ -195,8 +215,9 @@ RideMesh/
 │   ├── paymentC1.test.js                             # Stage C1 integer-paise payment & earnings ledger tests
 │   ├── paymentC2.test.js                             # Stage C2 Direct UPI, switching & regression unit tests
 │   ├── earningsC3.test.js                            # Stage C3 IST boundaries, >150/>50 accuracy & partial-safety tests
+│   ├── transactionsC4.test.js                        # Stage C4 transactions, PDF receipts, SAF & FileProvider checks
 │   ├── liveBugsRegression.test.js                    # Active ride tracking, route, UPI & UI regression tests
-│   └── firestoreRules.verify.mjs                     # 24-check Firebase Auth & Firestore Emulator security suite
+│   └── firestoreRules.verify.mjs                     # 25-check Firebase Auth & Firestore Emulator security suite
 ├── .env.emulator                                     # Non-secret emulator mode flags for isolated test builds
 ├── .env.example                                      # Environment variable template (zero credentials)
 ├── firestore.rules                                   # Production Stage A/B/C1/C2 Firestore security rules
@@ -232,10 +253,10 @@ npm run preview
 
 ### 3. Run Automated Tests & Security Verification
 ```bash
-# Unit, payment, earnings & regression tests (54/54)
+# Unit, payment, earnings, transactions, PDF & regression tests (59/59)
 npm test
 
-# Firebase Auth + Firestore Emulator security & aggregation suite (24/24)
+# Firebase Auth + Firestore Emulator security & aggregation suite (25/25)
 # Requires local Firestore emulator on 127.0.0.1:8080 and Auth emulator on 127.0.0.1:9099
 node test/firestoreRules.verify.mjs
 ```

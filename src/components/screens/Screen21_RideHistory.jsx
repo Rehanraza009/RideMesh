@@ -5,13 +5,14 @@
 // Active Trip Card (live route, ETA, driver/rider location, trip status, share trip, SOS, contact) +
 // Completed Trip Card (rate driver, review, trip details) + 5-Tab Navigation
 // ==============================================================================
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { AndroidBottomNav } from '../common/AndroidBottomNav';
 import { RideMeshLogo } from '../common/RideMeshLogo';
+import { TransactionHistoryPanel } from '../common/TransactionHistoryPanel';
 import {
   Star,
   Navigation,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { CaptainPaymentConfirmationList } from '../captain/CaptainPaymentConfirmationList';
 import { isCaptainApproved } from '../../services/captainService';
+import { buildUnifiedTransactions } from '../../services/transactionRules';
 
 export const Screen21_RideHistory = () => {
   const { t } = useTranslation();
@@ -33,13 +35,50 @@ export const Screen21_RideHistory = () => {
     goToScreen,
     activeMode,
     openPaymentForBooking,
-    setActivePaymentBookingId,
+    openTransactionDetails,
+    rideHistoryInitialTab,
+    setRideHistoryInitialTab,
     user,
     driverRequests,
     driverPayments,
-    driverPaymentsError
+    driverPaymentsError,
+    passengerRequests,
+    passengerPayments,
+    passengerTransactionsDataset,
+    passengerTransactionsLoading,
+    passengerTransactionsError,
+    refreshPassengerTransactions
   } = useRideMesh();
-  const [activeTab, setActiveTab] = useState(activeRide ? 'active' : 'upcoming'); // 'upcoming' | 'active' | 'completed' | 'cancelled'
+  const [activeTab, setActiveTab] = useState(() => {
+    if (rideHistoryInitialTab) return rideHistoryInitialTab;
+    return activeRide ? 'active' : 'upcoming';
+  }); // 'upcoming' | 'active' | 'completed' | 'cancelled' | 'transactions'
+
+  useEffect(() => {
+    if (rideHistoryInitialTab) {
+      setActiveTab(rideHistoryInitialTab);
+      setRideHistoryInitialTab?.(null);
+    }
+  }, [rideHistoryInitialTab, setRideHistoryInitialTab]);
+
+  const passengerTxData = useMemo(() => {
+    if (activeMode === 'driver' || !user?.uid) {
+      return { transactions: [], summary: null };
+    }
+    return buildUnifiedTransactions({
+      viewerRole: 'passenger',
+      viewerUid: user.uid,
+      paymentDocs: passengerTransactionsDataset?.paymentDocs || passengerPayments,
+      bookingDocs: passengerTransactionsDataset?.bookingDocs || passengerRequests,
+      completeness: passengerTransactionsDataset?.completeness || null
+    });
+  }, [
+    activeMode,
+    user?.uid,
+    passengerTransactionsDataset,
+    passengerPayments,
+    passengerRequests
+  ]);
 
   const upcomingRides = rideHistory?.upcoming || [];
   const completedRides = rideHistory?.completed || [];
@@ -64,7 +103,7 @@ export const Screen21_RideHistory = () => {
           onBack={() => goToScreen(activeMode === 'driver' ? 22 : 8)}
         />
 
-        {/* 4 Tabs: Upcoming | Active | Completed | Cancelled */}
+        {/* Tabs: Upcoming | Active | Completed | Cancelled (+ Transactions for Passenger) */}
         <div
           style={{
             display: 'flex',
@@ -78,6 +117,7 @@ export const Screen21_RideHistory = () => {
             { id: 'upcoming', label: t('status.upcoming') },
             { id: 'active', label: t('status.active'), badge: activeRide ? 'LIVE' : null },
             { id: 'completed', label: t('status.completed') },
+            ...(activeMode !== 'driver' ? [{ id: 'transactions', label: 'Transactions' }] : []),
             { id: 'cancelled', label: t('status.cancelled') }
           ].map(tab => {
             const isSelected = activeTab === tab.id;
@@ -86,8 +126,9 @@ export const Screen21_RideHistory = () => {
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 style={{
-                  flex: 1,
-                  padding: '8px 10px',
+                  flex: '0 0 auto',
+                  minWidth: 74,
+                  padding: '8px 12px',
                   borderRadius: 14,
                   border: isSelected ? '1px solid var(--rm-primary, #2864F0)' : '1px solid var(--rm-border)',
                   background: isSelected ? 'var(--rm-primary, #2864F0)' : 'var(--rm-surface)',
@@ -362,10 +403,7 @@ export const Screen21_RideHistory = () => {
                       )}
                       <button
                         className="rm-btn rm-btn-secondary rm-btn-sm"
-                        onClick={() => {
-                          if (setActivePaymentBookingId) setActivePaymentBookingId(ride.id);
-                          goToScreen(19);
-                        }}
+                        onClick={() => openTransactionDetails(ride.id, 'receipt')}
                         style={{ flex: 1, padding: '5px 10px', fontSize: '0.76rem' }}
                       >
                         <span>Receipt</span>
@@ -375,6 +413,21 @@ export const Screen21_RideHistory = () => {
                 ))
               )}
             </div>
+          )}
+
+          {/* 5. PASSENGER TRANSACTIONS & RECEIPTS TAB */}
+          {activeTab === 'transactions' && activeMode !== 'driver' && (
+            <TransactionHistoryPanel
+              viewerRole="passenger"
+              transactions={passengerTxData.transactions}
+              summary={passengerTxData.summary}
+              loading={passengerTransactionsLoading}
+              error={passengerTransactionsError}
+              showRoleSummaryCards={true}
+              onRefresh={() => refreshPassengerTransactions?.(true)}
+              onOpenDetails={(bookingId, initialTab) => openTransactionDetails(bookingId, initialTab)}
+              onPayNow={(bookingId) => openPaymentForBooking(bookingId)}
+            />
           )}
 
           {/* 4. CANCELLED TAB */}

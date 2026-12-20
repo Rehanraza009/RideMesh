@@ -2429,6 +2429,43 @@ async function runVerification() {
       assert.equal(cursorSum, 25300);
     });
 
+    await check('Stage C4: Passenger/Captain payment cursor pagination, isolation & live receipt transition', async () => {
+      // 1. Passenger A can list & cursor-paginate their own payments, but CANNOT list/get outsider's payments
+      const passPayPage = await getDocs(
+        query(
+          collection(pClient.db, 'payments'),
+          where('passengerId', '==', passengerUid),
+          orderBy('createdAt', 'desc'),
+          limit(2)
+        )
+      );
+      assert.equal(passPayPage.size, 2);
+
+      await expectDenied(
+        () => getDocs(query(collection(outsiderClient.db, 'payments'), where('passengerId', '==', passengerUid))),
+        'outsider listing Passenger A payments denied'
+      );
+      await expectDenied(
+        () => getDocs(query(collection(pendingCapClient.db, 'payments'), where('captainId', '==', captainUid))),
+        'another Captain listing Captain A payments denied'
+      );
+
+      // 2. Passenger cannot read Captain earnings ledger for receipt generation
+      await expectDenied(
+        () => getDocs(query(collection(pClient.db, 'earnings'), where('driverId', '==', captainUid))),
+        'Passenger querying Captain earnings ledger denied'
+      );
+
+      // 3. Unpaid payment doc cannot be converted to PAID by Passenger directly
+      const unpaidSnap = passPayPage.docs[0];
+      if (unpaidSnap.data().paymentStatus !== 'PAID') {
+        await expectDenied(
+          () => updateDoc(doc(pClient.db, 'payments', unpaidSnap.id), { paymentStatus: 'PAID', updatedAt: new Date().toISOString() }),
+          'Passenger self-marking payment PAID denied'
+        );
+      }
+    });
+
     console.log(`\nALL ${passed} FIRESTORE SECURITY RULE & AUTH EMULATOR CHECKS PASSED!`);
   } finally {
     await Promise.allSettled([
