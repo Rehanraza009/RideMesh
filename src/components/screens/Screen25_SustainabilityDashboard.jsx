@@ -21,18 +21,28 @@ import {
   Leaf,
   Droplets,
   IndianRupee,
-  Car,
-  Sparkles,
-  TrendingUp,
-  Users,
-  DollarSign,
-  Calendar,
-  Lock
+  Car
 } from 'lucide-react';
 import { isCaptainApproved, getCaptainAccountState } from '../../services/captainService';
+import { CaptainEarningsDashboard } from '../captain/CaptainEarningsDashboard';
 
 export const Screen25_SustainabilityDashboard = () => {
-  const { sustainabilityData, activeMode, goToScreen, user } = useRideMesh();
+  const {
+    sustainabilityData,
+    activeMode,
+    goToScreen,
+    user,
+    driverRides = [],
+    driverRequests = [],
+    driverEarningsRecords = [],
+    driverPayments = [],
+    driverEarningsDataset = null,
+    driverSummarySyncing = false,
+    refreshCaptainEarningsSummary,
+    driverEarningsLoading = false,
+    driverEarningsError = '',
+    driverPaymentsError = ''
+  } = useRideMesh();
   const [period, setPeriod] = useState('weekly');
   const [isApprovedCaptain, setIsApprovedCaptain] = useState(() => isCaptainApproved(user));
 
@@ -53,207 +63,48 @@ export const Screen25_SustainabilityDashboard = () => {
     };
   }, [isDriver, user?.uid]);
 
-  const showLiveMetrics = Boolean(user?.isDemo || isApprovedCaptain);
-  const driverEarnings = showLiveMetrics
-    ? {
-        total: user?.isDemo ? 2480 : Number(user?.totalEarnings || 0),
-        completedRides: user?.isDemo ? 16 : Number(user?.totalRides || 0),
-        passengersServed: user?.isDemo ? 42 : Number(user?.passengersServed || 0),
-        avgContribution: user?.isDemo ? 155 : 0,
-        weeklyChart: user?.isDemo
-          ? [
-              { day: 'Mon', val: 340 },
-              { day: 'Tue', val: 420 },
-              { day: 'Wed', val: 510 },
-              { day: 'Thu', val: 380 },
-              { day: 'Fri', val: 590 },
-              { day: 'Sat', val: 240 },
-              { day: 'Sun', val: 0 }
-            ]
-          : [
-              { day: 'Mon', val: 0 },
-              { day: 'Tue', val: 0 },
-              { day: 'Wed', val: 0 },
-              { day: 'Thu', val: 0 },
-              { day: 'Fri', val: 0 },
-              { day: 'Sat', val: 0 },
-              { day: 'Sun', val: 0 }
-            ]
-      }
-    : {
-        total: 0,
-        completedRides: 0,
-        passengersServed: 0,
-        avgContribution: 0,
-        weeklyChart: [
-          { day: 'Mon', val: 0 },
-          { day: 'Tue', val: 0 },
-          { day: 'Wed', val: 0 },
-          { day: 'Thu', val: 0 },
-          { day: 'Fri', val: 0 },
-          { day: 'Sat', val: 0 },
-          { day: 'Sun', val: 0 }
-        ]
-      };
-
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--rm-bg)', justifyContent: 'space-between' }}>
-      <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 16 }}>
+    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--rm-bg)', justifyContent: 'space-between', overflow: 'hidden' }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingBottom: 16 }}>
         <AndroidStatusBar />
         <ScreenHeader
-          title={isDriver ? "Driver Earnings" : "Your Impact"}
+          title={isDriver ? 'Captain Earnings' : 'Your Impact'}
           showBack={true}
           onBack={() => goToScreen(isDriver ? 22 : 8)}
         />
 
-        {/* Period Selector Tabs: Weekly | Monthly | Yearly */}
-        <div style={{ display: 'flex', gap: 8, padding: '10px 20px 14px 20px' }}>
-          {['Weekly', 'Monthly', 'Yearly'].map(p => (
-            <button
-              key={p}
-              onClick={() => setPeriod(p.toLowerCase())}
-              className={`rm-chip ${period === p.toLowerCase() ? 'active' : ''}`}
-              style={{ flex: 1, justifyContent: 'center', padding: '7px 0', fontSize: '0.78rem', fontWeight: '700' }}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-
-        {/* ======================================================== */}
-        {/* DRIVER MODE: EARNINGS DASHBOARD (Section 28)              */}
-        {/* ======================================================== */}
-        {isDriver ? (
-          <div style={{ padding: '0 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {!showLiveMetrics && (
-              <div
-                role="alert"
-                style={{
-                  background: '#FEF4DE',
-                  border: '1.5px solid #F6D58E',
-                  color: '#92400E',
-                  borderRadius: 16,
-                  padding: '12px 14px',
-                  fontSize: '0.78rem',
-                  fontWeight: '700',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10
-                }}
+        {!isDriver && (
+          <div style={{ display: 'flex', gap: 8, padding: '10px 20px 14px 20px' }}>
+            {['Weekly', 'Monthly', 'Yearly'].map(p => (
+              <button
+                key={p}
+                onClick={() => setPeriod(p.toLowerCase())}
+                className={`rm-chip ${period === p.toLowerCase() ? 'active' : ''}`}
+                style={{ flex: 1, justifyContent: 'center', padding: '7px 0', fontSize: '0.78rem', fontWeight: '700' }}
               >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Lock size={15} /> Payment &amp; settlement operations are disabled until Captain verification is completed.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => goToScreen(37)}
-                  style={{
-                    flexShrink: 0,
-                    background: '#235347',
-                    color: '#DAF1DE',
-                    border: 'none',
-                    borderRadius: 8,
-                    padding: '5px 10px',
-                    fontSize: '0.72rem',
-                    fontWeight: '800',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Status
-                </button>
-              </div>
-            )}
-            {/* Total Earnings Highlight Card */}
-            <div
-              className="rm-card rm-card-highlight"
-              style={{
-                padding: '20px',
-                border: '1.5px solid #059669',
-                background: 'linear-gradient(135deg, #ECFDF5 0%, #F0FDF4 100%)'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <span style={{ fontSize: '0.76rem', fontWeight: '800', color: '#059669', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  TOTAL EARNINGS ({period.toUpperCase()})
-                </span>
-                <span style={{ fontSize: '0.72rem', color: '#047857', fontWeight: '700' }}>
-                  +18% vs last cycle
-                </span>
-              </div>
+                {p}
+              </button>
+            ))}
+          </div>
+        )}
 
-              <div style={{ fontSize: '2.4rem', fontWeight: '800', color: '#0F172A', lineHeight: 1.1 }}>
-                ₹{driverEarnings.total.toLocaleString()}
-              </div>
-
-              <div style={{ fontSize: '0.78rem', color: '#047857', marginTop: 4 }}>
-                Automated cost sharing settled to bank via UPI
-              </div>
-            </div>
-
-            {/* 3 Driver Statistics */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-              <div className="rm-card" style={{ padding: '12px 10px', textAlign: 'center' }}>
-                <div style={{ fontSize: '1.25rem', fontWeight: '800', color: '#059669' }}>
-                  {driverEarnings.completedRides}
-                </div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--rm-text-muted)', marginTop: 2 }}>
-                  Completed Rides
-                </div>
-              </div>
-
-              <div className="rm-card" style={{ padding: '12px 10px', textAlign: 'center' }}>
-                <div style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0284C7' }}>
-                  {driverEarnings.passengersServed}
-                </div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--rm-text-muted)', marginTop: 2 }}>
-                  Passengers Served
-                </div>
-              </div>
-
-              <div className="rm-card" style={{ padding: '12px 10px', textAlign: 'center' }}>
-                <div style={{ fontSize: '1.25rem', fontWeight: '800', color: '#B45309' }}>
-                  ₹{driverEarnings.avgContribution}
-                </div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--rm-text-muted)', marginTop: 2 }}>
-                  Avg Contribution
-                </div>
-              </div>
-            </div>
-
-            {/* Weekly Earnings Bar Chart */}
-            <div className="rm-card" style={{ padding: '18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <span style={{ fontSize: '0.86rem', fontWeight: '800', color: 'var(--rm-text-primary)' }}>
-                  Earnings Breakdown (₹)
-                </span>
-                <span style={{ fontSize: '0.72rem', color: '#059669', fontWeight: '700' }}>
-                  Avg ₹354 / day
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', height: 110, padding: '0 4px 6px 4px', borderBottom: '1px solid var(--rm-border)' }}>
-                {driverEarnings.weeklyChart.map(bar => {
-                  const heightPercent = (bar.val / 650) * 100;
-                  return (
-                    <div key={bar.day} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, flex: 1 }}>
-                      <div
-                        style={{
-                          width: 22,
-                          height: `${Math.max(6, heightPercent)}%`,
-                          background: bar.val > 0 ? 'linear-gradient(180deg, #10B981 0%, #059669 100%)' : 'var(--rm-border-subtle)',
-                          borderRadius: 6,
-                          boxShadow: bar.val > 0 ? '0 2px 6px rgba(16, 185, 129, 0.3)' : 'none'
-                        }}
-                      />
-                      <span style={{ fontSize: '0.66rem', color: 'var(--rm-text-muted)', fontWeight: '600' }}>
-                        {bar.day}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+        {isDriver ? (
+          <div style={{ paddingTop: 10 }}>
+            <CaptainEarningsDashboard
+              user={user}
+              isApprovedCaptain={isApprovedCaptain}
+              driverRides={driverRides}
+              driverRequests={driverRequests}
+              driverEarningsRecords={driverEarningsRecords}
+              driverPayments={driverPayments}
+              driverEarningsDataset={driverEarningsDataset}
+              driverSummarySyncing={driverSummarySyncing}
+              onRefreshSummary={refreshCaptainEarningsSummary}
+              driverEarningsLoading={driverEarningsLoading}
+              driverEarningsError={driverEarningsError}
+              driverPaymentsError={driverPaymentsError}
+              onGoToVerification={() => goToScreen(37)}
+            />
           </div>
         ) : (
           /* ======================================================== */

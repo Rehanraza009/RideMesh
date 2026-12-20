@@ -19,9 +19,16 @@ import {
   collection,
   query,
   where,
+  orderBy,
+  limit,
+  startAfter,
+  getAggregateFromServer,
+  sum,
+  count,
   getDocs,
   onSnapshot,
   runTransaction,
+  writeBatch,
   serverTimestamp
 } from 'firebase/firestore';
 import { runRideMatching, formatLocalTime12h } from '../src/services/matchingEngine.js';
@@ -2178,6 +2185,248 @@ async function runVerification() {
       // Pending second passenger request was NOT modified by Captain lifecycle updates
       const pendingOther = await getDoc(doc(outsiderClient.db, 'rideRequests', okhlaReqId));
       assert.equal(pendingOther.data().status, 'PENDING');
+    });
+
+    await check('Stage C3: Captain earnings date-range queries, unauthorized isolation & atomic confirmation sync', async () => {
+      // 1. Authorized Captain can execute bounded date-range query using (driverId, confirmedAt) index
+      const startIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const endIso = new Date(Date.now() + 60 * 1000).toISOString();
+      const boundedSnap = await getDocs(
+        query(
+          collection(cClient.db, 'earnings'),
+          where('driverId', '==', captainUid),
+          where('confirmedAt', '>=', startIso),
+          where('confirmedAt', '<=', endIso),
+          orderBy('confirmedAt', 'desc'),
+          limit(50)
+        )
+      );
+      assert.equal(boundedSnap.size, 3);
+
+      // 2. Unauthorized Passenger, outsider, or pending Captain cannot read or query Captain A's earnings
+      const firstEarningId = boundedSnap.docs[0].id;
+      await expectDenied(
+        () => getDoc(doc(outsiderClient.db, 'earnings', firstEarningId)),
+        'outsider reading Captain earnings doc denied'
+      );
+      await expectDenied(
+        () => getDocs(query(collection(outsiderClient.db, 'earnings'), where('driverId', '==', captainUid))),
+        'outsider querying Captain earnings ledger denied'
+      );
+      await expectDenied(
+        () => getDocs(query(collection(pendingCapClient.db, 'earnings'), where('driverId', '==', captainUid))),
+        'pending Captain querying another Captain earnings ledger denied'
+      );
+
+      // 3. Captain cannot forge standalone earnings outside authorized payment settlement transaction
+      await expectDenied(
+        () =>
+          setDoc(doc(cClient.db, 'earnings', 'forged_booking_c3'), {
+            earningId: 'forged_booking_c3',
+            bookingId: 'forged_booking_c3',
+            paymentId: 'forged_booking_c3',
+            rideId: 'forged_ride',
+            driverId: captainUid,
+            captainId: captainUid,
+            passengerId: passengerUid,
+            amountInPaise: 99900,
+            currency: 'INR',
+            paymentMethod: 'CASH',
+            verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+            environment: 'PRODUCTION',
+            isSimulated: false,
+            confirmedAt: new Date().toISOString(),
+            createdAt: new Date().toISOString()
+          }),
+        'forged standalone earnings creation denied'
+      );
+
+      // 4. Real-time settlement of a COMPLETED booking updates earnings listener cleanly
+      const c3ConfirmRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        vehicleCategory: 'bike',
+        vehicle: 'Honda Splendor',
+        from: 'Pari Chowk',
+        to: 'Noida Sector 62',
+        fromCoords: { lat: 28.4648, lng: 77.5108 },
+        toCoords: { lat: 28.6279, lng: 77.3649 },
+        totalSeats: 1,
+        availableSeats: 1,
+        occupiedSeats: 0,
+        seatsLeft: 1,
+        pricePerPassenger: 55,
+        cost: 55,
+        distanceKm: 18,
+        durationMins: 30,
+        status: 'SCHEDULED',
+        timingMode: 'now',
+        createdAt: new Date().toISOString()
+      });
+      const c3ReqId = `${c3ConfirmRideRef.id}_${passengerUid}`;
+      await setDoc(doc(pClient.db, 'rideRequests', c3ReqId), {
+        rideId: c3ConfirmRideRef.id,
+        passengerId: passengerUid,
+        passengerName: 'Passenger One',
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        from: 'Pari Chowk',
+        pickupPoint: 'Pari Chowk',
+        destination: 'Noida Sector 62',
+        vehicleCategory: 'bike',
+        vehicle: 'Honda Splendor',
+        seatsRequested: 1,
+        estimatedCost: 55,
+        paymentMethod: 'CASH',
+        status: 'PENDING',
+        createdAt: new Date().toISOString()
+      });
+      await runTransaction(cClient.db, async (tx) => {
+        const rRef = doc(cClient.db, 'rides', c3ConfirmRideRef.id);
+        const qRef = doc(cClient.db, 'rideRequests', c3ReqId);
+        const rSnap = await tx.get(rRef);
+        tx.update(rRef, {
+          availableSeats: rSnap.data().availableSeats - 1,
+          seatsLeft: rSnap.data().availableSeats - 1,
+          occupiedSeats: rSnap.data().occupiedSeats + 1,
+          lastBookingRequestId: c3ReqId,
+          status: 'CONFIRMED',
+          updatedAt: new Date().toISOString()
+        });
+        tx.update(qRef, { status: 'ACCEPTED', acceptedAt: new Date().toISOString() });
+      });
+      for (const nextStatus of ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED']) {
+        await setDoc(doc(cClient.db, 'rides', c3ConfirmRideRef.id), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
+        await setDoc(doc(cClient.db, 'rideRequests', c3ReqId), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
+      }
+      const c3Now = new Date().toISOString();
+      await setDoc(doc(pClient.db, 'payments', c3ReqId), {
+        paymentId: c3ReqId,
+        bookingId: c3ReqId,
+        rideId: c3ConfirmRideRef.id,
+        passengerId: passengerUid,
+        captainId: captainUid,
+        amountInPaise: 5500,
+        currency: 'INR',
+        paymentMethod: 'CASH',
+        paymentStatus: 'PENDING',
+        verificationType: 'NONE',
+        environment: 'PRODUCTION',
+        countsTowardActualEarnings: false,
+        createdAt: c3Now,
+        updatedAt: c3Now,
+        confirmedAt: null
+      });
+
+      let liveEarningsCount = 0;
+      let liveTotalPaise = 0;
+      const unsubEarnings = onSnapshot(
+        query(collection(cClient.db, 'earnings'), where('driverId', '==', captainUid), orderBy('confirmedAt', 'desc')),
+        (snap) => {
+          liveEarningsCount = snap.size;
+          liveTotalPaise = snap.docs.reduce((sum, d) => sum + Number(d.data().amountInPaise || 0), 0);
+        }
+      );
+
+      const confirmBatch = writeBatch(cClient.db);
+      const paidIso = new Date(Date.now() + 50).toISOString();
+      confirmBatch.update(doc(cClient.db, 'payments', c3ReqId), {
+        paymentStatus: 'PAID',
+        verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+        countsTowardActualEarnings: true,
+        confirmedByCaptainId: captainUid,
+        confirmedAt: paidIso,
+        updatedAt: paidIso
+      });
+      confirmBatch.set(doc(cClient.db, 'earnings', c3ReqId), {
+        earningId: c3ReqId,
+        bookingId: c3ReqId,
+        paymentId: c3ReqId,
+        rideId: c3ConfirmRideRef.id,
+        driverId: captainUid,
+        captainId: captainUid,
+        passengerId: passengerUid,
+        amountInPaise: 5500,
+        currency: 'INR',
+        paymentMethod: 'CASH',
+        verificationType: 'CAPTAIN_MANUAL_CONFIRMATION',
+        environment: 'PRODUCTION',
+        isSimulated: false,
+        confirmedAt: paidIso,
+        createdAt: paidIso
+      });
+      await confirmBatch.commit();
+
+      for (let i = 0; i < 20 && liveEarningsCount < 4; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      unsubEarnings();
+      assert.equal(liveEarningsCount, 4);
+      assert.equal(liveTotalPaise, 19800 + 5500);
+    });
+
+    await check('Stage C3 Accuracy: server-side getAggregateFromServer & cursor pagination across earnings/completed bookings', async () => {
+      // 1. Server-side aggregation on earnings (lifetime sum & count + bounded range)
+      const lifeAgg = await getAggregateFromServer(
+        query(collection(cClient.db, 'earnings'), where('driverId', '==', captainUid)),
+        { totalPaise: sum('amountInPaise'), cnt: count() }
+      );
+      assert.equal(Number(lifeAgg.data().cnt), 4);
+      assert.equal(Number(lifeAgg.data().totalPaise), 25300);
+
+      const startIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const endIso = new Date(Date.now() + 60 * 1000).toISOString();
+      const rangeAgg = await getAggregateFromServer(
+        query(
+          collection(cClient.db, 'earnings'),
+          where('driverId', '==', captainUid),
+          where('confirmedAt', '>=', startIso),
+          where('confirmedAt', '<=', endIso)
+        ),
+        { totalPaise: sum('amountInPaise'), cnt: count() }
+      );
+      assert.equal(Number(rangeAgg.data().cnt), 4);
+      assert.equal(Number(rangeAgg.data().totalPaise), 25300);
+
+      // 2. Server-side aggregation on COMPLETED rideRequests using (driverId, status)
+      const compReqAgg = await getAggregateFromServer(
+        query(
+          collection(cClient.db, 'rideRequests'),
+          where('driverId', '==', captainUid),
+          where('status', '==', 'COMPLETED')
+        ),
+        { cnt: count() }
+      );
+      assert.ok(Number(compReqAgg.data().cnt) >= 5);
+
+      // 3. Cursor pagination across earnings (pageSize=2) reads every record once with zero skips/duplicates
+      const page1 = await getDocs(
+        query(
+          collection(cClient.db, 'earnings'),
+          where('driverId', '==', captainUid),
+          orderBy('confirmedAt', 'desc'),
+          limit(2)
+        )
+      );
+      assert.equal(page1.size, 2);
+      const last1 = page1.docs[page1.docs.length - 1];
+      const page2 = await getDocs(
+        query(
+          collection(cClient.db, 'earnings'),
+          where('driverId', '==', captainUid),
+          orderBy('confirmedAt', 'desc'),
+          startAfter(last1),
+          limit(2)
+        )
+      );
+      assert.equal(page2.size, 2);
+      const allIds = new Set([...page1.docs.map((d) => d.id), ...page2.docs.map((d) => d.id)]);
+      assert.equal(allIds.size, 4);
+      const cursorSum = [...page1.docs, ...page2.docs].reduce(
+        (acc, d) => acc + Number(d.data().amountInPaise || 0),
+        0
+      );
+      assert.equal(cursorSum, 25300);
     });
 
     console.log(`\nALL ${passed} FIRESTORE SECURITY RULE & AUTH EMULATOR CHECKS PASSED!`);

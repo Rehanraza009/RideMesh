@@ -48,7 +48,9 @@ export const CaptainPaymentConfirmationList = ({
   driverRequests = [],
   rideIdFilter = null,
   showAlreadyPaid = false,
-  compact = false
+  compact = false,
+  externalPayments = null,
+  externalPaymentsError = ''
 }) => {
   const [paymentsByBooking, setPaymentsByBooking] = useState({});
   const [listenerError, setListenerError] = useState('');
@@ -59,6 +61,18 @@ export const CaptainPaymentConfirmationList = ({
   const [actionSuccess, setActionSuccess] = useState('');
 
   useEffect(() => {
+    if (Array.isArray(externalPayments)) {
+      const nextMap = {};
+      externalPayments.forEach((docItem) => {
+        if (docItem?.bookingId) {
+          nextMap[docItem.bookingId] = docItem;
+        }
+      });
+      setPaymentsByBooking(nextMap);
+      setListenerError(externalPaymentsError || '');
+      return undefined;
+    }
+
     if (!captainUid) return undefined;
     let unsub = null;
     try {
@@ -84,7 +98,7 @@ export const CaptainPaymentConfirmationList = ({
     return () => {
       if (typeof unsub === 'function') unsub();
     };
-  }, [captainUid]);
+  }, [captainUid, externalPayments, externalPaymentsError]);
 
   const items = useMemo(() => {
     const completedReqs = (driverRequests || []).filter((req) => {

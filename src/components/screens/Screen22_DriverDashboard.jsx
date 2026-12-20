@@ -28,6 +28,7 @@ import {
   CAPTAIN_VERIFICATION_STATES
 } from '../../services/captainService';
 import { CaptainPaymentConfirmationList } from '../captain/CaptainPaymentConfirmationList';
+import { formatInrFromPaise } from '../../services/paymentService';
 import {
   Bell,
   Wallet,
@@ -58,6 +59,10 @@ export const Screen22_DriverDashboard = () => {
     confirmedRide,
     driverRides = [],
     driverRequests = [],
+    driverPayments = [],
+    driverEarningsDataset = null,
+    driverPaymentsError = '',
+    driverEarningsSummary = null,
     realtimeError,
     updateUserPersonalInfo
   } = useRideMesh();
@@ -110,17 +115,21 @@ export const Screen22_DriverDashboard = () => {
     : formatVehicleLabel(effectiveProfile?.vehicle, 'No vehicle registered yet');
 
   const realCompletedRides = driverRides.filter((r) => r.status === 'COMPLETED');
-  const realCompletedCount = realCompletedRides.length > 0 ? realCompletedRides.length : Number(effectiveProfile?.totalRides || 0);
-  const realCompletedEarnings = realCompletedRides.reduce(
-    (sum, r) => sum + Number(r.pricePerPassenger || 0) * Math.max(1, Number(r.occupiedSeats || 1)),
-    0
-  );
+  const realCompletedCount =
+    driverEarningsSummary?.uniqueCompletedRidesCount > 0
+      ? driverEarningsSummary.uniqueCompletedRidesCount
+      : realCompletedRides.length > 0
+        ? realCompletedRides.length
+        : Number(effectiveProfile?.totalRides || 0);
+  const confirmedEarningsPaise = Number(driverEarningsSummary?.totalConfirmedInPaise || 0);
+  const pendingSettlementPaise = Number(driverEarningsSummary?.pendingPaymentInPaise || 0);
+  const isPartialHomeEarnings = Boolean(driverEarningsSummary && !driverEarningsSummary.isLifetimeExact);
   const pendingRequestsCount = driverRequests.filter((r) => r.status === 'PENDING').length;
 
-  const completedRidesCount = effectiveProfile?.isDemo ? 12 : (isApproved ? realCompletedCount : 0);
-  const earningsDisplay = effectiveProfile?.isDemo
-    ? '₹1,250'
-    : (isApproved ? `₹${realCompletedEarnings || Number(effectiveProfile?.totalEarnings || 0)}` : '₹0');
+  const completedRidesCount = isApproved ? realCompletedCount : 0;
+  const earningsDisplay = isApproved
+    ? (isPartialHomeEarnings ? `${formatInrFromPaise(confirmedEarningsPaise)}+` : formatInrFromPaise(confirmedEarningsPaise))
+    : '₹0';
 
   const handleToggleOnline = async () => {
     if (!isApproved) {
@@ -477,21 +486,28 @@ export const Screen22_DriverDashboard = () => {
 
           <div
             className="rm-card rm-interactive-card"
+            onClick={() => (isApproved ? goToScreen(25) : handleLockedAction('Payment & settlement operations'))}
             style={{
               background: 'var(--rm-surface-card, #FFFFFF)',
               borderRadius: 18,
               border: '1.5px solid var(--rm-border, #C8E2CF)',
               padding: '16px',
               boxShadow: 'var(--rm-shadow-sm)',
-              textAlign: 'center'
+              textAlign: 'center',
+              cursor: isApproved ? 'pointer' : 'not-allowed'
             }}
           >
             <div style={{ fontSize: '1.9rem', fontWeight: '900', color: isApproved ? 'var(--rm-success, #16A34A)' : 'var(--rm-text-muted, #527366)', lineHeight: 1 }}>
               {earningsDisplay}
             </div>
             <div style={{ fontSize: '0.78rem', fontWeight: '700', color: 'var(--rm-text-muted, #527366)', marginTop: 6 }}>
-              {isApproved ? 'Total Earnings' : 'Settlements Locked'}
+              {isApproved ? 'Confirmed Earnings' : 'Settlements Locked'}
             </div>
+            {isApproved && pendingSettlementPaise > 0 && (
+              <div style={{ fontSize: '0.68rem', fontWeight: '700', color: '#B45309', marginTop: 3 }}>
+                {formatInrFromPaise(pendingSettlementPaise)} pending
+              </div>
+            )}
           </div>
         </div>
 
@@ -551,8 +567,10 @@ export const Screen22_DriverDashboard = () => {
           <CaptainPaymentConfirmationList
             captainUid={effectiveProfile.uid}
             isApproved={isApproved}
-            driverRequests={driverRequests}
+            driverRequests={driverEarningsDataset?.bookingDocs || driverRequests}
             compact={false}
+            externalPayments={driverEarningsDataset?.paymentDocs || driverPayments}
+            externalPaymentsError={driverPaymentsError}
           />
         )}
 

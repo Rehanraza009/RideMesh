@@ -27,7 +27,18 @@ import { isCaptainApproved } from '../../services/captainService';
 
 export const Screen21_RideHistory = () => {
   const { t } = useTranslation();
-  const { rideHistory, activeRide, goToScreen, activeMode, openPaymentForBooking, setActivePaymentBookingId, user, driverRequests } = useRideMesh();
+  const {
+    rideHistory,
+    activeRide,
+    goToScreen,
+    activeMode,
+    openPaymentForBooking,
+    setActivePaymentBookingId,
+    user,
+    driverRequests,
+    driverPayments,
+    driverPaymentsError
+  } = useRideMesh();
   const [activeTab, setActiveTab] = useState(activeRide ? 'active' : 'upcoming'); // 'upcoming' | 'active' | 'completed' | 'cancelled'
 
   const upcomingRides = rideHistory?.upcoming || [];
@@ -290,6 +301,8 @@ export const Screen21_RideHistory = () => {
                     isApproved={isCaptainApproved(user)}
                     driverRequests={driverRequests}
                     showAlreadyPaid={true}
+                    externalPayments={driverPayments}
+                    externalPaymentsError={driverPaymentsError}
                   />
                 </div>
               )}

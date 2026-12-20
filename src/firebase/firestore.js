@@ -14,6 +14,10 @@ import {
   where,
   orderBy,
   limit,
+  startAfter,
+  getAggregateFromServer,
+  sum,
+  count,
   onSnapshot,
   runTransaction,
   serverTimestamp
@@ -280,4 +284,132 @@ export const firestoreRunTransaction = async (updateFn) => {
     return runTransaction(db, updateFn);
   }
   throw new Error('Atomic Firestore transactions require a configured Cloud Firestore connection.');
+};
+
+/**
+ * Execute server-side Firestore count() and sum() aggregations using existing indexes.
+ */
+export const firestoreAggregateQuery = async (
+  colName,
+  conditions = [],
+  { includeCount = true, sumFields = [] } = {}
+) => {
+  const normalizedConditions = (conditions || []).map(normalizeCondition).filter(Boolean);
+
+  if (ensureLiveFirestoreOrDevFallback()) {
+    const colRef = collection(db, colName);
+    let q = query(colRef);
+    normalizedConditions.forEach((cond) => {
+      q = query(q, where(cond.field, cond.op, cond.value));
+    });
+
+    const spec = {};
+    if (includeCount) {
+      spec.__count = count();
+    }
+    for (const field of Array.isArray(sumFields) ? sumFields : []) {
+      if (field) spec[`__sum_${field}`] = sum(field);
+    }
+
+    const snap = await getAggregateFromServer(q, spec);
+    const data = snap.data() || {};
+    const sums = {};
+    for (const field of Array.isArray(sumFields) ? sumFields : []) {
+      if (field) sums[field] = Number(data[`__sum_${field}`] || 0);
+    }
+    return {
+      count: includeCount ? Number(data.__count || 0) : null,
+      sums
+    };
+  }
+
+  // Dev fallback over localStorage records
+  const docs = await firestoreQueryDocs(colName, conditions, null, 5000);
+  const sums = {};
+  for (const field of Array.isArray(sumFields) ? sumFields : []) {
+    sums[field] = docs.reduce((acc, item) => acc + Number(item?.[field] || 0), 0);
+  }
+  return {
+    count: includeCount ? docs.length : null,
+    sums
+  };
+};
+
+/**
+ * Fetch a cursor-paginated slice of documents for unbounded-safe history and scans.
+ */
+export const firestoreQueryDocsPage = async (
+  colName,
+  conditions = [],
+  sortField = null,
+  limitCount = 100,
+  startAfterCursor = null
+) => {
+  const normalizedConditions = (conditions || []).map(normalizeCondition).filter(Boolean);
+  const normalizedSort = normalizeSortField(sortField);
+
+  if (ensureLiveFirestoreOrDevFallback()) {
+    const colRef = collection(db, colName);
+    let q = query(colRef);
+    normalizedConditions.forEach((cond) => {
+      q = query(q, where(cond.field, cond.op, cond.value));
+    });
+    if (normalizedSort) {
+      q = query(q, orderBy(normalizedSort.field, normalizedSort.dir));
+    }
+    if (startAfterCursor) {
+      q = query(q, startAfter(startAfterCursor));
+    }
+    if (limitCount) {
+      q = query(q, limit(limitCount));
+    }
+    const snapshot = await getDocs(q);
+    const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const lastCursor = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+    return {
+      docs,
+      lastCursor,
+      hasMore: Boolean(limitCount && snapshot.docs.length >= limitCount)
+    };
+  }
+
+  const allDocs = await firestoreQueryDocs(colName, conditions, sortField, 5000);
+  const offset = typeof startAfterCursor === 'number' ? startAfterCursor : 0;
+  const sliced = allDocs.slice(offset, offset + limitCount);
+  const nextCursor = offset + sliced.length;
+  return {
+    docs: sliced,
+    lastCursor: nextCursor < allDocs.length ? nextCursor : null,
+    hasMore: nextCursor < allDocs.length
+  };
+};
+
+/**
+ * Cursor-paginate through a collection within an explicit page budget, returning
+ * an explicit `isComplete` flag so callers never mistake capped data for complete data.
+ */
+export const firestoreScanCursorBounded = async (
+  colName,
+  conditions = [],
+  sortField = null,
+  { pageSize = 250, maxPages = 20 } = {}
+) => {
+  const collected = [];
+  let cursor = null;
+  let pagesRead = 0;
+  let hasMore = true;
+
+  while (hasMore && pagesRead < maxPages) {
+    const page = await firestoreQueryDocsPage(colName, conditions, sortField, pageSize, cursor);
+    collected.push(...(page.docs || []));
+    pagesRead += 1;
+    hasMore = Boolean(page.hasMore && page.lastCursor);
+    cursor = page.lastCursor;
+  }
+
+  return {
+    docs: collected,
+    isComplete: !hasMore,
+    pagesRead
+  };
 };

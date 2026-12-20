@@ -9,7 +9,7 @@
 
 [![Capacitor Android](https://img.shields.io/badge/Android-Capacitor%208%20%2B%20Kotlin-0B2B26?style=for-the-badge&logo=android)](https://github.com/Rehanraza009/RideMesh)
 [![Leaflet OSM](https://img.shields.io/badge/Maps-Leaflet%20%2B%20OpenStreetMap-235347?style=for-the-badge&logo=openstreetmap)](https://github.com/Rehanraza009/RideMesh)
-[![Unit Tests](https://img.shields.io/badge/Node%20Tests-48%2F48%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
+[![Unit Tests](https://img.shields.io/badge/Node%20Tests-54%2F54%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
 [![Firebase](https://img.shields.io/badge/Backend-Firebase%20Auth%20%2B%20Firestore%20(Spark)-8EB69B?style=for-the-badge&logo=firebase)](https://github.com/Rehanraza009/RideMesh)
 
 </div>
@@ -131,17 +131,32 @@ flowchart TD
   - Resolved corridor hubs (`Jamia Millia Islamia`, `Okhla Vihar Metro`, `Kalindi Kunj`) cleanly and separated Passenger-specific `from`/`pickupPoint`/`destination`/`coords` from `captainFrom`/`captainTo` across tracking, payment settlement, and ride completion receipts.
   - Fixed sequential Captain lifecycle transitions (`ARRIVING -> ARRIVED -> IN_PROGRESS -> COMPLETED`) without missing composite indexes, synced Captain UI strictly to Firestore status, surfaced lifecycle errors cleanly, and suppressed the simulated `9:41` status bar on native Android (`Capacitor.isNativePlatform()`).
 
-> **Important Payment Verification Notice:**  
-> **Cash and Direct UPI settlements rely exclusively on manual Captain confirmation (`CAPTAIN_MANUAL_CONFIRMATION`)** after the Captain verifies receipt of cash or incoming funds in their own UPI/bank app. They are **not** bank-verified or payment-gateway-verified settlements; returning from a UPI intent never marks a booking `PAID`, and Razorpay/server-verified gateway webhooks remain disabled while Firebase runs on the Spark Free Plan.
+### Stage C3 — Real-Time Captain Earnings Dashboard & Aggregation Architecture
+- **Captain Earnings Dashboard (`src/components/captain/CaptainEarningsDashboard.jsx`, `Screen25_SustainabilityDashboard.jsx`, `Screen22_DriverDashboard.jsx`)**:
+  - Replaced legacy demo metrics in Driver Mode with live integer-paise metrics backed strictly by canonical `earnings/{bookingId}` records, while preserving Passenger Mode (`Your Impact`) unchanged.
+  - Displays **Total Confirmed Earnings**, **Today (IST)**, **This Week (Mon–Sun IST)**, **This Month (IST)**, **Cash Earnings**, **Direct UPI Earnings**, **Pending Payment** (including `COMPLETED` bookings without initialized `payments` documents while excluding cancelled/rejected bookings and test/simulated records), **Completed Bookings**, and **Unique Completed Rides** (distinguishing multiple Passenger bookings within a single carpool ride).
+  - Supports **Today** (24 hourly IST bars), **This Week**, **This Month**, and **Custom** (`YYYY-MM-DD` IST) analytics charts with accurate zero-value slots, Light & Dark theme tokens, offline/loading/empty/error states, safe-area padding, and embedded `CaptainPaymentConfirmationList` actions with immediate real-time updates.
+- **Scalable Spark-Plan Aggregation & Pagination Architecture (`src/services/earningsAnalytics.js`, `src/services/earningsService.js`, `src/firebase/firestore.js`, `RideMeshContext.jsx`)**:
+  - **Bounded Live Listeners:** Keeps `onSnapshot` subscriptions strictly bounded (`25` for `earnings`, `50` for `payments`/`rideRequests`/`rides`) for instant confirmation reactivity without open-ended listener reads.
+  - **Server-Side Aggregations (`getAggregateFromServer`):** Computes authoritative server `count()` and `sum('amountInPaise')` over existing composite indexes (`(driverId ASC, confirmedAt DESC)` on `earnings` and `(driverId ASC, status ASC, createdAt DESC)` on `rideRequests`).
+  - **Session-Cached Cursor Backfill & Separated History:** When real records exceed bounded listener windows (`>25` earnings or `>50` requests/payments), `fetchCaptainEarningsSummaryDataset` cursor-paginates (`startAfter` in chunks of `250`, capped at `20` pages = `5,000` docs per collection) and caches by live listener signature, while `fetchEarningsHistoryPage` paginates **Recent Confirmed Earnings** independently (`15` records per cursor page).
+  - **No Silent Partial Totals:** Explicit completeness metadata (`isLifetimeExact`, `isPartialSummary`, `partialNotice`) ensures capped or offline states never silently masquerade as complete lifetime totals, without introducing client-writable summary documents.
+
+> **Important Payment & Earnings Verification Notice:**  
+> **Cash and Direct UPI settlements—and the resulting Captain Earnings Dashboard totals (`CAPTAIN_MANUAL_CONFIRMATION`)—rely exclusively on manual Captain confirmation** after the Captain verifies receipt of cash or incoming funds in their own UPI/bank app. **Manually confirmed earnings are not independently bank-verified or gateway-verified**, returning from a UPI intent never marks a booking `PAID`, and Razorpay/server-verified gateway webhooks remain disabled while Firebase runs on the Spark Free Plan.
 
 ---
 
 ## Verification & Test Summary
 
-- **Node Unit & Service Tests (`npm test`):** **48 / 48 passing** across 7 suites (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`), covering matching, Indian plate & capacity validation, integer-paise payment rules, UPI URI encoding & method switching, Captain earnings deduplication, Leaflet zoom preservation, Passenger pickup isolation, sequential lifecycle guards, Android UPI detection, settlement UI fixes, and native status bar handling.
-- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **22 / 22 checks passing**, verifying unauthenticated denial, role-switch/verification tamper prevention, concurrent seat reservation/restoration, Stage C1/C2 payment immutability, fare/UPI destination tampering denial, Passenger self-confirmation prevention, method-switch locking during `AWAITING_CONFIRMATION`, atomic payment+earnings confirmation, recovery across re-login, and `Jamia Millia Islamia` pickup + sequential Captain lifecycle enforcement.
-- **Physical-Device & Runtime Verification (`ridemesh-8acbe`):** **21 / 21 physical-device regression checks passed** (and **11 / 11 Stage A/B live device checks**), plus headless Chrome CDP runtime smoke verification with `fatalEvents: 0`.
-- **Production Bundle & Android Build Hygiene:** `npm run build` confirmed `PROD_EMULATOR_URL_HITS=0`, and `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` compiled `MainActivity.kt` and built the live-Firebase APK cleanly.
+- **Node Unit & Service Tests (`npm test`):** **54 / 54 passing** across 7 suites (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`, `test/earningsC3.test.js`), covering matching, Indian plate & capacity validation, integer-paise payment rules, UPI URI encoding & switching, Stage C3 `Asia/Kolkata` boundaries, `220` (`>150`) confirmed earnings & `75` (`>50`) unpaid completed bookings aggregation, multi-booking single-ride differentiation, partial-total safeguards, empty ledgers, and theme/listener regression checks.
+- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **24 / 24 checks passing**, verifying unauthenticated denial, role-switch/verification tamper prevention, concurrent seat conservation, Stage C1/C2 payment immutability, fare/UPI destination tampering denial, atomic payment+earnings confirmation, Stage C3 bounded date-range queries, outsider/pending-Captain `earnings` isolation, forged standalone `earnings` write denial, `getAggregateFromServer` (`count` + `sum`), and `startAfter` cursor pagination.
+- **Live Device & Runtime Verification (`ridemesh-8acbe`):** Live user testing confirmed Stage C3 Captain Earnings Dashboard end-to-end; prior **21 / 21 physical-device regression checks** and **11 / 11 Stage A/B live device checks** passed, and headless Chrome CDP runtime smoke testing passed with `fatalEvents: 0` (including cursor backfill across `>25` earnings records and Light/Dark theme layout verification).
+- **Production Bundle & Android Build Hygiene:** `npm run build` confirmed `PROD_EMULATOR_URL_HITS=0`, and `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` compiled Kotlin and built the live-Firebase debug APK cleanly.
+
+### Remaining Limitations
+- Client-side Spark-plan cursor backfill is safety-bounded at `maxPages = 20` (`5,000` records per collection); if an account exceeds that threshold or queries fail offline, server-side aggregates keep lifetime headline sums accurate while flagging `isPartialSummary = true` on method/period/pending breakdowns until Cloud Functions (`Blaze` plan) are added in a later stage.
+- Automated bank/UPI webhook verification (`SERVER_VERIFIED`) remains inactive until server-verified gateway settlement is introduced on a paid backend plan.
 
 ---
 
@@ -161,16 +176,16 @@ RideMesh/
 │   ├── assets/                                       # RideMesh logo & Passenger vehicle category icons
 │   │   └── vehicles/                                 # bike.jpg, auto.png, car-go.png, car-xl.png
 │   ├── components/
-│   │   ├── captain/                                  # Captain headers, vehicle SVGs & payment confirmations
+│   │   ├── captain/                                  # Captain headers, earnings dashboard & payment confirmations
 │   │   ├── common/                                   # Bottom nav, Leaflet OSM map, Logo, AndroidStatusBar
 │   │   ├── passenger/                                # Location search, trip, vehicle & SmartShare UI
 │   │   └── screens/
 │   │       ├── captain/                              # Stage 1 Captain onboarding & verification screens
 │   │       └── Screen1..Screen30                     # Splash, Auth, Tracking, Settlement & Captain views
 │   ├── context/RideMeshContext.jsx                   # Shared auth, realtime listeners, trip & routing state
-│   ├── firebase/                                     # Firebase config, Auth, Firestore helpers & Storage guard
+│   ├── firebase/                                     # Firebase config, Auth, Firestore helpers, aggregates & cursor scans
 │   ├── i18n/                                         # 10-language i18next translations & config
-│   ├── services/                                     # Matching, geo, paymentRules, payment, earnings, UPI & booking
+│   ├── services/                                     # Matching, geo, paymentRules, payment, earningsAnalytics, earnings, UPI & booking
 │   ├── styles/captain.css                            # Scoped Forest Green styles for Captain UI
 │   ├── App.jsx                                       # Main router & role/auth guards
 │   └── main.jsx                                      # Vite + Bootstrap + i18n bootstrap
@@ -179,8 +194,9 @@ RideMesh/
 │   ├── captainStage1.test.js                         # Indian plate, capacity & verification routing tests
 │   ├── paymentC1.test.js                             # Stage C1 integer-paise payment & earnings ledger tests
 │   ├── paymentC2.test.js                             # Stage C2 Direct UPI, switching & regression unit tests
+│   ├── earningsC3.test.js                            # Stage C3 IST boundaries, >150/>50 accuracy & partial-safety tests
 │   ├── liveBugsRegression.test.js                    # Active ride tracking, route, UPI & UI regression tests
-│   └── firestoreRules.verify.mjs                     # 22-check Firebase Auth & Firestore Emulator security suite
+│   └── firestoreRules.verify.mjs                     # 24-check Firebase Auth & Firestore Emulator security suite
 ├── .env.emulator                                     # Non-secret emulator mode flags for isolated test builds
 ├── .env.example                                      # Environment variable template (zero credentials)
 ├── firestore.rules                                   # Production Stage A/B/C1/C2 Firestore security rules
@@ -216,10 +232,10 @@ npm run preview
 
 ### 3. Run Automated Tests & Security Verification
 ```bash
-# Unit, payment & regression tests (48/48)
+# Unit, payment, earnings & regression tests (54/54)
 npm test
 
-# Firebase Auth + Firestore Emulator security suite (22/22)
+# Firebase Auth + Firestore Emulator security & aggregation suite (24/24)
 # Requires local Firestore emulator on 127.0.0.1:8080 and Auth emulator on 127.0.0.1:9099
 node test/firestoreRules.verify.mjs
 ```

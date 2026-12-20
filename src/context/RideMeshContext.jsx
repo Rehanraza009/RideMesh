@@ -2,7 +2,7 @@
 // RIDEMESH CENTRAL APPLICATION CONTEXT & REAL-TIME MOBILITY STATE
 // Production Two-Mode Architecture: Passenger Mode | Driver Mode | Both Mode
 // ==============================================================================
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { authService, DEMO_ACCOUNTS } from '../services/authService';
 import { isFirebaseConfigured } from '../firebase/config';
 import { userService } from '../services/userService';
@@ -11,7 +11,13 @@ import { rideRequestService, REQUEST_STATUS } from '../services/rideRequestServi
 import { chatService } from '../services/chatService';
 import { aiService } from '../services/aiService';
 import { sustainabilityService } from '../services/sustainabilityService';
-import { earningsService } from '../services/earningsService';
+import {
+  earningsService,
+  computeCaptainEarningsDashboard,
+  clearCaptainEarningsCache,
+  getIstPeriodBounds
+} from '../services/earningsService';
+import { paymentService } from '../services/paymentService';
 import { runRideMatching } from '../services/matchingEngine';
 import { optimizePickupPoints } from '../services/pickupOptimizer';
 import { calculateRouteSummary } from '../services/geoUtils';
@@ -385,7 +391,9 @@ export const RideMeshProvider = ({ children }) => {
     } catch { }
     if (user?.uid) {
       localStorage.removeItem(`ridemesh_active_payment_${user.uid}`);
+      clearCaptainEarningsCache(user.uid);
     }
+    setDriverEarningsDataset(null);
     localStorage.removeItem('ridemesh_user_session');
     localStorage.removeItem('ridemesh_role');
     localStorage.removeItem('ridemesh_active_mode');
@@ -504,6 +512,13 @@ export const RideMeshProvider = ({ children }) => {
   const [liveAvailableRides, setLiveAvailableRides] = useState([]);
   const [driverRides, setDriverRides] = useState([]);
   const [driverRequests, setDriverRequests] = useState([]);
+  const [driverEarningsRecords, setDriverEarningsRecords] = useState([]);
+  const [driverPayments, setDriverPayments] = useState([]);
+  const [driverEarningsDataset, setDriverEarningsDataset] = useState(null);
+  const [driverSummarySyncing, setDriverSummarySyncing] = useState(false);
+  const [driverEarningsLoading, setDriverEarningsLoading] = useState(false);
+  const [driverEarningsError, setDriverEarningsError] = useState('');
+  const [driverPaymentsError, setDriverPaymentsError] = useState('');
   const [passengerRequests, setPassengerRequests] = useState([]);
   const [realtimeError, setRealtimeError] = useState('');
 
@@ -790,6 +805,13 @@ export const RideMeshProvider = ({ children }) => {
       setLiveAvailableRides([]);
       setDriverRides([]);
       setDriverRequests([]);
+      setDriverEarningsRecords([]);
+      setDriverPayments([]);
+      setDriverEarningsDataset(null);
+      setDriverSummarySyncing(false);
+      setDriverEarningsLoading(false);
+      setDriverEarningsError('');
+      setDriverPaymentsError('');
       setPassengerRequests([]);
       return undefined;
     }
@@ -874,7 +896,45 @@ export const RideMeshProvider = ({ children }) => {
           onListenerError
         )
       );
+
+      setDriverEarningsLoading(true);
+      setDriverEarningsError('');
+      setDriverPaymentsError('');
+      unsubs.push(
+        earningsService.subscribeCaptainEarningsRecords(
+          user.uid,
+          (docs) => {
+            setDriverEarningsRecords(Array.isArray(docs) ? docs : []);
+            setDriverEarningsLoading(false);
+            setDriverEarningsError('');
+          },
+          (err) => {
+            setDriverEarningsLoading(false);
+            setDriverEarningsError(err?.message || 'Unable to sync confirmed earnings ledger.');
+          }
+        )
+      );
+
+      unsubs.push(
+        paymentService.subscribeCaptainPayments(
+          user.uid,
+          (docs) => {
+            setDriverPayments(Array.isArray(docs) ? docs : []);
+            setDriverPaymentsError('');
+          },
+          (err) => {
+            setDriverPaymentsError(err?.message || 'Unable to sync live payment updates.');
+          }
+        )
+      );
     } else {
+      setDriverEarningsRecords([]);
+      setDriverPayments([]);
+      setDriverEarningsDataset(null);
+      setDriverSummarySyncing(false);
+      setDriverEarningsLoading(false);
+      setDriverEarningsError('');
+      setDriverPaymentsError('');
       unsubs.push(
         rideRequestService.subscribePassengerRequests(
           user.uid,
@@ -1133,7 +1193,106 @@ export const RideMeshProvider = ({ children }) => {
   // Sustainability Data
   const [sustainabilityData] = useState(() => sustainabilityService.calculateImpact(24, 480));
 
-  // Driver Dashboard Summary derived from real account state (no fake Rahul Sharma pool)
+  // Resolve complete summary dataset (server aggregates + cached cursor backfill beyond 150/50)
+  const refreshCaptainEarningsSummary = useCallback(
+    async (forceRefresh = false) => {
+      if (!authInitialized || !user?.uid || activeMode !== 'driver') {
+        setDriverEarningsDataset(null);
+        return null;
+      }
+      setDriverSummarySyncing(true);
+      try {
+        const dataset = await earningsService.fetchCaptainEarningsSummaryDataset(user.uid, {
+          liveEarnings: driverEarningsRecords,
+          livePayments: driverPayments,
+          liveRequests: driverRequests,
+          liveRides: driverRides,
+          periodBounds: getIstPeriodBounds('today'),
+          forceRefresh
+        });
+        setDriverEarningsDataset(dataset);
+        return dataset;
+      } catch (err) {
+        setDriverEarningsError((prev) => prev || err?.message || 'Unable to verify full earnings summary.');
+        return null;
+      } finally {
+        setDriverSummarySyncing(false);
+      }
+    },
+    [authInitialized, user?.uid, activeMode, driverEarningsRecords, driverPayments, driverRequests, driverRides]
+  );
+
+  useEffect(() => {
+    if (!authInitialized || !user?.uid || activeMode !== 'driver' || driverEarningsLoading) {
+      return undefined;
+    }
+    let active = true;
+    setDriverSummarySyncing(true);
+    earningsService
+      .fetchCaptainEarningsSummaryDataset(user.uid, {
+        liveEarnings: driverEarningsRecords,
+        livePayments: driverPayments,
+        liveRequests: driverRequests,
+        liveRides: driverRides,
+        periodBounds: getIstPeriodBounds('today'),
+        forceRefresh: false
+      })
+      .then((dataset) => {
+        if (active) setDriverEarningsDataset(dataset);
+      })
+      .catch((err) => {
+        if (active) {
+          setDriverEarningsError((prev) => prev || err?.message || 'Unable to verify full earnings summary.');
+        }
+      })
+      .finally(() => {
+        if (active) setDriverSummarySyncing(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    authInitialized,
+    user?.uid,
+    activeMode,
+    driverEarningsLoading,
+    driverEarningsRecords,
+    driverPayments,
+    driverRequests,
+    driverRides
+  ]);
+
+  const driverEarningsSummary = useMemo(
+    () =>
+      activeMode === 'driver' && user?.uid
+        ? computeCaptainEarningsDashboard({
+            captainId: user.uid,
+            earningsDocs: driverEarningsDataset?.earningsDocs || driverEarningsRecords,
+            paymentDocs: driverEarningsDataset?.paymentDocs || driverPayments,
+            bookingDocs: driverEarningsDataset?.bookingDocs || driverRequests,
+            rideDocs: driverEarningsDataset?.rideDocs || driverRides,
+            serverAggregates: driverEarningsDataset?.serverAggregates || null,
+            completeness: driverEarningsDataset?.completeness || {
+              earningsComplete: false,
+              bookingsComplete: false,
+              paymentsComplete: false,
+              ridesComplete: false
+            },
+            period: 'today'
+          })
+        : null,
+    [
+      activeMode,
+      user?.uid,
+      driverEarningsDataset,
+      driverEarningsRecords,
+      driverPayments,
+      driverRequests,
+      driverRides
+    ]
+  );
+
+  // Driver Dashboard Summary derived strictly from real Firestore state & confirmed earnings
   const driverData = {
     name: user?.name || 'Captain',
     todayRide: confirmedRide
@@ -1145,11 +1304,11 @@ export const RideMeshProvider = ({ children }) => {
         estimatedContribution: (confirmedRide.pricePerPassenger || 0) * Math.max(0, confirmedRide.occupiedSeats || 0)
       }
       : null,
-    todayEarnings: 0,
+    todayEarnings: Math.round((driverEarningsSummary?.todayConfirmedInPaise || 0) / 100),
     totalPassengers: driverRequests.filter((r) => ['ACCEPTED', 'COMPLETED'].includes(r.status)).length,
-    weeklyEarnings: 0,
-    monthlyEarnings: 0,
-    yearlyEarnings: 0
+    weeklyEarnings: Math.round((driverEarningsSummary?.weeklyConfirmedInPaise || 0) / 100),
+    monthlyEarnings: Math.round((driverEarningsSummary?.monthlyConfirmedInPaise || 0) / 100),
+    yearlyEarnings: Math.round((driverEarningsSummary?.totalConfirmedInPaise || 0) / 100)
   };
 
   const setActivePaymentBookingId = useCallback(
@@ -1290,6 +1449,15 @@ export const RideMeshProvider = ({ children }) => {
         liveAvailableRides,
         driverRides,
         driverRequests,
+        driverEarningsRecords,
+        driverPayments,
+        driverEarningsDataset,
+        driverSummarySyncing,
+        refreshCaptainEarningsSummary,
+        driverEarningsLoading,
+        driverEarningsError,
+        driverPaymentsError,
+        driverEarningsSummary,
         passengerRequests,
         selectedVehicleCategory,
         setSelectedVehicleCategory,
