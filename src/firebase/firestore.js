@@ -37,6 +37,7 @@ export const COLLECTIONS = {
   RIDES: 'rides',
   RIDE_REQUESTS: 'rideRequests',
   PAYMENTS: 'payments',
+  TEST_PAYMENTS: 'testPayments',
   CHATS: 'chats',
   NOTIFICATIONS: 'notifications',
   RATINGS: 'ratings',

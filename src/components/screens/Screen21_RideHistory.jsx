@@ -44,6 +44,7 @@ export const Screen21_RideHistory = () => {
     driverPaymentsError,
     passengerRequests,
     passengerPayments,
+    passengerTestPayments = [],
     passengerTransactionsDataset,
     passengerTransactionsLoading,
     passengerTransactionsError,
@@ -69,6 +70,7 @@ export const Screen21_RideHistory = () => {
       viewerRole: 'passenger',
       viewerUid: user.uid,
       paymentDocs: passengerTransactionsDataset?.paymentDocs || passengerPayments,
+      testPaymentDocs: passengerTransactionsDataset?.testPaymentDocs || passengerTestPayments,
       bookingDocs: passengerTransactionsDataset?.bookingDocs || passengerRequests,
       completeness: passengerTransactionsDataset?.completeness || null
     });
@@ -77,6 +79,7 @@ export const Screen21_RideHistory = () => {
     user?.uid,
     passengerTransactionsDataset,
     passengerPayments,
+    passengerTestPayments,
     passengerRequests
   ]);
 
@@ -425,7 +428,7 @@ export const Screen21_RideHistory = () => {
               error={passengerTransactionsError}
               showRoleSummaryCards={true}
               onRefresh={() => refreshPassengerTransactions?.(true)}
-              onOpenDetails={(bookingId, initialTab) => openTransactionDetails(bookingId, initialTab)}
+              onOpenDetails={(bookingId, initialTab, txScope) => openTransactionDetails(bookingId, initialTab, txScope)}
               onPayNow={(bookingId) => openPaymentForBooking(bookingId)}
             />
           )}

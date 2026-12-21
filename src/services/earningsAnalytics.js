@@ -174,9 +174,15 @@ export function isEligibleConfirmedEarning(record, captainId = '') {
   if (captainId && ownerId !== captainId) return false;
 
   if (record.isSimulated === true) return false;
+  if (record.sourceCollection === 'testPayments') return false;
   if (record.environment && record.environment !== PAYMENT_ENVIRONMENTS.PRODUCTION) return false;
   if (record.paymentMethod === STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST) return false;
-  if (record.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED) return false;
+  if (
+    record.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED ||
+    record.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED
+  ) {
+    return false;
+  }
 
   if (
     record.paymentStatus &&
@@ -281,6 +287,24 @@ export function buildEarningsChartSeries(confirmedEntries = [], bounds) {
 }
 
 export function getVerificationMeta(verificationType) {
+  if (verificationType === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED) {
+    return {
+      code: VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED,
+      label: 'Razorpay Test Mode (Simulated Server Verified)',
+      shortLabel: 'Test Verified',
+      isManual: false,
+      isTest: true
+    };
+  }
+  if (verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED) {
+    return {
+      code: VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED,
+      label: 'Test Gateway (Unverified)',
+      shortLabel: 'Test Unverified',
+      isManual: false,
+      isTest: true
+    };
+  }
   if (verificationType === VERIFICATION_TYPES.SERVER_VERIFIED) {
     return {
       code: VERIFICATION_TYPES.SERVER_VERIFIED,
@@ -347,17 +371,23 @@ export function computeCaptainEarningsDashboard({
   let excludedTestCount = 0;
   let excludedFailedOrCancelledCount = 0;
   for (const pay of Array.isArray(paymentDocs) ? paymentDocs : []) {
-    const id = pay?.bookingId || pay?.paymentId || pay?.id;
-    if (!id || paymentMap.has(id)) continue;
+    if (!pay) continue;
     if (captainId && pay.captainId && pay.captainId !== captainId) continue;
-    paymentMap.set(id, pay);
     if (
+      pay.isSimulated === true ||
+      pay.sourceCollection === 'testPayments' ||
       pay.environment === PAYMENT_ENVIRONMENTS.TEST ||
       pay.paymentMethod === STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST ||
-      pay.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED
+      pay.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED ||
+      pay.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED
     ) {
       excludedTestCount += 1;
-    } else if ([PAYMENT_STATES.FAILED, PAYMENT_STATES.CANCELLED].includes(pay.paymentStatus)) {
+      continue;
+    }
+    const id = pay?.bookingId || pay?.paymentId || pay?.id;
+    if (!id || paymentMap.has(id)) continue;
+    paymentMap.set(id, pay);
+    if ([PAYMENT_STATES.FAILED, PAYMENT_STATES.CANCELLED].includes(pay.paymentStatus)) {
       excludedFailedOrCancelledCount += 1;
     }
   }

@@ -1182,7 +1182,7 @@ export const CaptainEarningsDashboard = ({
           error={combinedSyncError}
           showRoleSummaryCards={false}
           onRefresh={() => onRefreshSummary?.(true)}
-          onOpenDetails={(bookingId, initialTab) => onOpenTransactionDetails?.(bookingId, initialTab)}
+          onOpenDetails={(bookingId, initialTab, txScope) => onOpenTransactionDetails?.(bookingId, initialTab, txScope)}
         />
       )}
     </div>

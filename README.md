@@ -9,7 +9,7 @@
 
 [![Capacitor Android](https://img.shields.io/badge/Android-Capacitor%208%20%2B%20Kotlin-0B2B26?style=for-the-badge&logo=android)](https://github.com/Rehanraza009/RideMesh)
 [![Leaflet OSM](https://img.shields.io/badge/Maps-Leaflet%20%2B%20OpenStreetMap-235347?style=for-the-badge&logo=openstreetmap)](https://github.com/Rehanraza009/RideMesh)
-[![Unit Tests](https://img.shields.io/badge/Node%20Tests-59%2F59%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
+[![Unit Tests](https://img.shields.io/badge/Node%20Tests-64%2F64%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
 [![Firebase](https://img.shields.io/badge/Backend-Firebase%20Auth%20%2B%20Firestore%20(Spark)-8EB69B?style=for-the-badge&logo=firebase)](https://github.com/Rehanraza009/RideMesh)
 
 </div>
@@ -55,18 +55,20 @@ flowchart TD
     subgraph L3["Matching, Booking, Payment & Safety Services"]
         MATCH["Multi-Factor Ride Matching Engine & SmartShare Split"]
         BOOK["Atomic Firestore Booking, Lifecycle & Seat Transaction Service"]
-        PAY["Stage C1-C4 Secure Payments, Earnings Ledger & Digital PDF Receipts"]
+        PAY["Stage C1-C5 Payments, Earnings, Digital Receipts & Isolated Razorpay Test"]
         CAP["Captain Rules & Registration Validation (Plate, Capacity & Access State)"]
         GEO["OpenStreetMap Nominatim + OSRM + Canonical Corridor Alignment"]
     end
 
-    subgraph L4["Live Backend (Firebase Spark Plan)"]
+    subgraph L4["Backend Services (Firebase Spark Plan + Local Test Backend)"]
         FIREBASE["Firebase Authentication + Cloud Firestore + Hardened Security Rules & Indexes"]
+        RZP_BE["Node.js/Express Razorpay Test Backend (Firebase Admin + HMAC-SHA256 + Razorpay SDK)"]
     end
 
     L1 --> L2
     L2 --> L3
     L3 --> L4
+    PAY --> RZP_BE
 ```
 
 ---
@@ -163,19 +165,39 @@ flowchart TD
 - **Security Architecture & Privacy Isolation**:
   - Participant UID checks prevent cross-user transaction/receipt access; summary builders strip sensitive private fields (`captainUpiId`, `driverPhone`, `passengerPhone`) from list projections; logout clears in-memory transaction caches (`clearPassengerTransactionCache`); Firestore rules (`firestore.rules`) continue to enforce immutable core payment fields and atomic confirmation.
 
+### Stage C5 — Secure Razorpay Test Mode Integration (Strictly Isolated Sandbox)
+- **Dedicated Node.js & Express Payment Backend (`server/`)**:
+  - Built using official `razorpay`, `firebase-admin`, `express`, `cors`, `express-rate-limit`, and `dotenv` without requiring Firebase Cloud Functions or upgrading from the Spark Free Plan.
+  - Enforces Firebase ID token verification (`admin.auth().verifyIdToken(token, true)`), restricted CORS (`https://localhost`, `http://localhost`, `capacitor://localhost`, dev origins), rate limiting (`30 req / 60s`), `rzp_test_*` test-key enforcement (strictly blocking `rzp_live_*`), and disabled-by-default frontend gating (`VITE_ENABLE_RAZORPAY_TEST=false`).
+- **Server-Side Order Creation, Capture Verification & Replay Protection (`server/src/razorpayBackendService.js`, `server/src/razorpayCrypto.js`)**:
+  - `POST /api/payments/razorpay/create-order`: Authenticates the booking Passenger, verifies `booking.status === 'COMPLETED'`, derives integer paise fare exclusively from Firestore `rideRequests/{bookingId}` (or parent `rides/{rideId}`), rejects manipulated client amounts, deduplicates concurrent/active orders via single-flight + transactional locks, and creates `INR` orders with `payment_capture: 1`.
+  - `POST /api/payments/razorpay/verify`, `sync-status`, and `cancel`: Reject client-spoofed `PAID`/`SERVER_VERIFIED` flags, validate `orderId|paymentId` HMAC-SHA256 signatures via `crypto.timingSafeEqual`, fetch payment status directly from Razorpay API (`razorpay.payments.fetch`), verify amount/currency/`captured` status (rejecting uncaptured `'authorized'` payments with `409 PAYMENT_AUTHORIZED_UNCAPTURED`), claim atomic replay locks in `testPaymentByGatewayId/{razorpayPaymentId}`, and support interrupted-callback recovery via `orders.fetchPayments`.
+  - `POST /api/payments/razorpay/webhook`: Verifies raw-body `X-Razorpay-Signature` with duplicate/out-of-order event idempotency, while rejecting requests (`503 WEBHOOK_NOT_CONFIGURED`) when `RAZORPAY_WEBHOOK_SECRET` holds a placeholder or is unset.
+- **Strict Test Payment Isolation & Watermarked Test Receipts (`testPayments` Collection)**:
+  - Stores Razorpay Test Mode transactions strictly in `testPayments/{bookingId}` (client reads for participants only; client writes completely denied in `firestore.rules`) with `verificationType: 'GATEWAY_TEST_SERVER_VERIFIED'`, `environment: 'TEST'`, `isSimulated: true`, and `countsTowardActualEarnings: false`.
+  - **Never overwrites `payments/{bookingId}`**, **never creates `earnings/{bookingId}`**, and **never reduces Cash or Direct UPI outstanding fares**.
+  - `Screen30_Payment.jsx` keeps the Razorpay option completely hidden with zero technical configuration text when `VITE_ENABLE_RAZORPAY_TEST=false`, and shows a clearly badged `TEST MODE` Checkout option (`razorpayApiClient.js` + `razorpayTestService.js`) when explicitly enabled in dedicated local test builds.
+  - Watermarked `RM-TEST-...` (`RideMesh-Test-Receipt-...pdf`) receipts are issued only after trusted backend verification and carry the `"TEST — NOT A REAL PAYMENT"` watermark in UI and exported A4 PDFs.
+- **Android USB ADB Reverse & Debug-Only Loopback Safety (`android/app/src/debug/`)**:
+  - Debug-only `network_security_config.xml` + `AndroidManifest.xml` permit HTTP loopback traffic **exclusively** for `127.0.0.1` and `localhost` over `adb reverse tcp:8787 tcp:8787`, paired with debug-only `FLAG_DEBUGGABLE` mixed-content support in `MainActivity.kt`—leaving release builds (`android/app/src/main/AndroidManifest.xml`) completely restricted.
+
+> **Stage C5 Live Deployment & Sandbox Disclosures:**  
+> - **Live Razorpay Payments Disabled:** Production builds enforce `VITE_ENABLE_RAZORPAY_TEST=false`, and the backend rejects any `rzp_live_*` key. No real money transactions are supported.  
+> - **Local Backend & Webhook Status:** The Stage C5 verification backend runs locally on `http://127.0.0.1:8787` during sandbox QA, and live Razorpay **webhook delivery is not configured** (`webhookConfigured: false` with placeholder `RAZORPAY_WEBHOOK_SECRET`; settlement relies on authenticated server-side `/verify` and `/sync-status` calls).
+
 ---
 
 ## Verification & Test Summary
 
-- **Node Unit & Service Tests (`npm test`):** **59 / 59 passing** across 7 suites (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`, `test/earningsC3.test.js`, `test/transactionsC4.test.js`), covering matching, Indian plate & capacity validation, Stage C1/C2 integer-paise payment & UPI rules, Stage C3 `Asia/Kolkata` aggregations across `>150`/`>50` records, Stage C4 participant isolation, receipt eligibility, `180`-record search/pagination, A4 `%PDF-` output verification, SAF download/cancellation/failure handling, `FileProvider` sharing, and safe-area inset checks.
-- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **25 / 25 checks passing**, verifying unauthenticated denial, role-switch/verification tamper prevention, concurrent seat conservation, Stage C1/C2 payment immutability, fare/UPI destination tampering denial, atomic payment+earnings confirmation, Stage C3 `getAggregateFromServer` (`count` + `sum`), and Stage C4 Passenger/Captain payment cursor pagination, isolation & live `PAID` receipt eligibility transitions.
-- **Physical Device & Runtime Verification (`ridemesh-8acbe`):** User-confirmed **12 / 12 physical-device Stage C4 receipt regression checks** passed (Android SAF PDF export, native sharing, cancellation handling, and safe-area visibility), alongside prior **21 / 21 Stage C2 regression checks** and **11 / 11 Stage A/B live device checks**. Headless Chrome CDP runtime smoke testing passed with `fatalEvents: 0` across Passenger & Captain Home, Tracking, Settlement, Earnings Dashboard (Light & Dark themes), and Digital Receipt (`Screen38_TransactionDetails`).
-- **Production Bundle & Android Build Hygiene:** `npm run build` confirmed `PROD_EMULATOR_URL_HITS=0`, `npx cap sync android` synced Capacitor plugins cleanly, and `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` compiled Kotlin and generated the live-Firebase debug APK cleanly.
+- **Node Unit & Backend Security Tests (`npm test`):** **64 / 64 passing** across 7 suites (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`, `test/earningsC3.test.js`, `test/transactionsC4.test.js`, `test/razorpayC5.test.js`), including Stage C5 Express HTTP server, constant-time HMAC validation, fare manipulation rejection, concurrent order deduplication, uncaptured payment rejection, replay protection, webhook placeholder/out-of-order checks, strict production isolation, and bundle/env hygiene.
+- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **26 / 26 checks passing**, verifying all Stage A–C4 rules plus Check `[26]` (`testPayments` server-write-only, participant-read-only, and `testPaymentByGatewayId` client denial).
+- **Physical Device & Runtime Verification (`ridemesh-8acbe`):** User-confirmed **10 / 10 physical-device Stage C5 Razorpay sandbox tests** passed end-to-end over USB ADB reverse (`adb reverse tcp:8787 tcp:8787`, real Razorpay sandbox capture, server verification, watermarked test receipts, and preserved Cash/Direct UPI/Captain earnings), alongside prior **12 / 12 Stage C4 receipt checks**, **21 / 21 Stage C2 checks**, and **11 / 11 Stage A/B live device checks**. Headless Chrome CDP runtime smoke testing passed with `fatalEvents: 0`.
+- **Production Bundle & Android Build Hygiene:** Default `npm run build` (`VITE_ENABLE_RAZORPAY_TEST=false`) confirmed `PROD_EMULATOR_URL_HITS=0`, `PROD_SECRET_OR_LIVE_HITS=0`, and `PROD_SANDBOX_8787_HITS=0`; `npx cap sync android` and `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` built the Android APK cleanly.
 
 ### Remaining Limitations
-- Client-side Spark-plan cursor backfill (`earningsAnalytics.js`, `transactionService.js`) is safety-bounded (`20` pages = `5,000` documents per collection); accounts exceeding that threshold report explicit completeness flags (`isPartialSummary = true`) rather than silently truncating totals until Cloud Functions (`Blaze` plan) are added in a later stage.
-- Manual Captain confirmation (`CAPTAIN_MANUAL_CONFIRMATION`) cannot verify bank/UPI settlement independently; automated gateway webhook verification (`SERVER_VERIFIED`) and Razorpay live settlement remain inactive while on the Spark Free Plan.
-- Physical-device SAF chooser / external share sheets depend on at least one compatible document provider / sharing app installed on the user's Android device (handled gracefully via `noApp` / cancellation feedback).
+- **Local Verification Backend & Inactive Webhooks:** The Stage C5 payment backend runs locally on the developer workstation rather than hosted HTTPS cloud infrastructure, and webhook delivery remains inactive (`webhookConfigured: false`) without a public endpoint and live webhook secret.
+- **Live Payments Disabled:** Only Razorpay Test Mode (`rzp_test_*`) is implemented; real-money gateway settlement (`rzp_live_*`, `SERVER_VERIFIED` production earnings) is disabled on the Spark Free Plan.
+- **Spark-Plan Cursor Cap & Manual Settlement:** Client-side cursor backfills (`earningsAnalytics.js`, `transactionService.js`) remain safety-bounded (`20` pages = `5,000` documents per collection), Cash and Direct UPI remain manually Captain-confirmed, and Android SAF/Share sheets depend on installed device providers.
 
 ---
 
@@ -184,14 +206,20 @@ flowchart TD
 ```text
 RideMesh/
 ├── android/                                          # Capacitor 8 Android shell + Gradle project
-│   └── app/src/main/
-│       ├── AndroidManifest.xml                       # GPS, audio, FileProvider & Android 11+ UPI <queries>
-│       ├── res/xml/file_paths.xml                    # FileProvider paths (cache/receipts/, files/receipts/)
-│       ├── java/com/ridemesh/app/MainActivity.kt     # BridgeActivity, UpiLauncherPlugin, ReceiptExportPlugin & insets
-│       └── assets/public/                            # Synced Vite production bundle (git-ignored)
+│   └── app/src/
+│       ├── debug/                                    # Debug-only loopback HTTP network_security_config & manifest
+│       └── main/
+│           ├── AndroidManifest.xml                   # GPS, audio, FileProvider & Android 11+ UPI <queries>
+│           ├── res/xml/file_paths.xml                # FileProvider paths (cache/receipts/, files/receipts/)
+│           ├── java/com/ridemesh/app/MainActivity.kt # BridgeActivity, UPI & PDF plugins, insets, debug mixed-content
+│           └── assets/public/                        # Synced Vite production bundle (git-ignored)
 ├── public/ridemesh-logo.png                          # Public web logo & favicon
 ├── scripts/
 │   └── emulatorApproveCaptain.mjs                    # Emulator-only synthetic Captain/Passenger seeder
+├── server/                                           # Stage C5 isolated Node.js/Express Razorpay Test backend
+│   ├── src/                                          # Config, Firebase Admin init, HMAC crypto, Express routes & service
+│   ├── .env.example                                  # Backend placeholder config (zero real credentials)
+│   └── package.json
 ├── src/
 │   ├── assets/                                       # RideMesh logo & Passenger vehicle category icons
 │   │   └── vehicles/                                 # bike.jpg, auto.png, car-go.png, car-xl.png
@@ -205,7 +233,7 @@ RideMesh/
 │   ├── context/RideMeshContext.jsx                   # Shared auth, realtime listeners, trip & routing state
 │   ├── firebase/                                     # Firebase config, Auth, Firestore helpers, aggregates & cursor scans
 │   ├── i18n/                                         # 10-language i18next translations & config
-│   ├── services/                                     # Matching, geo, paymentRules, payment, earnings, transaction & PDF services
+│   ├── services/                                     # Matching, geo, payment, earnings, transaction, PDF & Razorpay client services
 │   ├── styles/captain.css                            # Scoped Forest Green styles for Captain UI
 │   ├── App.jsx                                       # Main router & role/auth guards
 │   └── main.jsx                                      # Vite + Bootstrap + i18n bootstrap
@@ -216,12 +244,13 @@ RideMesh/
 │   ├── paymentC2.test.js                             # Stage C2 Direct UPI, switching & regression unit tests
 │   ├── earningsC3.test.js                            # Stage C3 IST boundaries, >150/>50 accuracy & partial-safety tests
 │   ├── transactionsC4.test.js                        # Stage C4 transactions, PDF receipts, SAF & FileProvider checks
+│   ├── razorpayC5.test.js                            # Stage C5 backend HTTP, HMAC, replay, capture & isolation tests
 │   ├── liveBugsRegression.test.js                    # Active ride tracking, route, UPI & UI regression tests
-│   └── firestoreRules.verify.mjs                     # 25-check Firebase Auth & Firestore Emulator security suite
+│   └── firestoreRules.verify.mjs                     # 26-check Firebase Auth & Firestore Emulator security suite
 ├── .env.emulator                                     # Non-secret emulator mode flags for isolated test builds
 ├── .env.example                                      # Environment variable template (zero credentials)
-├── firestore.rules                                   # Production Stage A/B/C1/C2 Firestore security rules
-├── firestore.indexes.json                            # Production composite indexes (rides, requests, payments, earnings)
+├── firestore.rules                                   # Production Stage A-C5 Firestore rules (incl. server-only testPayments)
+├── firestore.indexes.json                            # Deployed composite indexes (rides, requests, payments, earnings, testPayments)
 ├── storage.rules                                     # Owner-scoped Storage rules (for future Blaze activation)
 ├── firebase.json                                     # Firebase rules, indexes & emulator port config
 ├── capacitor.config.json
@@ -253,10 +282,10 @@ npm run preview
 
 ### 3. Run Automated Tests & Security Verification
 ```bash
-# Unit, payment, earnings, transactions, PDF & regression tests (59/59)
+# Unit, payment, earnings, transactions, PDF, Razorpay C5 & regression tests (64/64)
 npm test
 
-# Firebase Auth + Firestore Emulator security & aggregation suite (25/25)
+# Firebase Auth + Firestore Emulator security & aggregation suite (26/26)
 # Requires local Firestore emulator on 127.0.0.1:8080 and Auth emulator on 127.0.0.1:9099
 node test/firestoreRules.verify.mjs
 ```
@@ -280,7 +309,31 @@ Copy `.env.example` to `.env` and populate your Firebase project (`ridemesh-8acb
 - `VITE_FIREBASE_APP_ID`
 - `VITE_FIREBASE_MEASUREMENT_ID`
 
-*(Keep `VITE_FIREBASE_STORAGE_ENABLED=false` while on the Spark Free Plan.)*
+*(Keep `VITE_FIREBASE_STORAGE_ENABLED=false` and `VITE_ENABLE_RAZORPAY_TEST=false` by default while on the Spark Free Plan.)*
+
+### 6. Local Stage C5 Razorpay Sandbox Backend & USB ADB Setup (Optional QA)
+1. Copy `server/.env.example` to `server/.env` and fill your Razorpay **Test Mode** credentials (`rzp_test_...`) and external Firebase Admin service account JSON path (stored outside the repository):
+   - `RAZORPAY_TEST_MODE=true`
+   - `RAZORPAY_KEY_ID=rzp_test_replace_with_your_test_key_id`
+   - `RAZORPAY_KEY_SECRET=replace_with_your_test_key_secret`
+   - `RAZORPAY_WEBHOOK_SECRET=replace_with_your_webhook_secret`
+   - `FIREBASE_PROJECT_ID=ridemesh-8acbe`
+   - `FIREBASE_SERVICE_ACCOUNT_PATH=...` *(keep the JSON file outside the repo)*
+2. Install and start the local backend (`http://127.0.0.1:8787`):
+   ```powershell
+   npm --prefix server install
+   npm run backend:start
+   ```
+3. Build a dedicated local sandbox Android debug APK over USB ADB reverse (leaving `.env` disabled by default):
+   ```powershell
+   $env:VITE_ENABLE_RAZORPAY_TEST='true'
+   $env:VITE_PAYMENT_API_BASE_URL='http://127.0.0.1:8787'
+   npx vite build
+   npx cap sync android
+   cd android; .\gradlew.bat assembleDebug --no-daemon; cd ..
+   adb reverse tcp:8787 tcp:8787
+   adb install -r android\app\build\outputs\apk\debug\app-debug.apk
+   ```
 
 ---
 

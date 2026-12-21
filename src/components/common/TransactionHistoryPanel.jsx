@@ -37,7 +37,8 @@ const STATUS_OPTIONS = [
 const METHOD_OPTIONS = [
   { id: 'ALL', label: 'All Methods' },
   { id: STAGE_C1_PAYMENT_METHODS.CASH, label: 'Cash' },
-  { id: STAGE_C1_PAYMENT_METHODS.DIRECT_UPI, label: 'Direct UPI' }
+  { id: STAGE_C1_PAYMENT_METHODS.DIRECT_UPI, label: 'Direct UPI' },
+  { id: STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST, label: 'Razorpay Test' }
 ];
 
 const DATE_OPTIONS = [
@@ -507,9 +508,10 @@ export const TransactionHistoryPanel = ({
           {visibleItems.map((tx) => {
             const st = statusBadgeStyle(tx.paymentStatus);
             const isCash = tx.paymentMethod === STAGE_C1_PAYMENT_METHODS.CASH;
+            const isRazorpayTest = tx.paymentMethod === STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST;
             return (
               <div
-                key={tx.bookingId}
+                key={tx.txKey || tx.bookingId}
                 className="rm-card"
                 style={{
                   padding: '13px 14px',
@@ -558,7 +560,7 @@ export const TransactionHistoryPanel = ({
                           borderRadius: 6
                         }}
                       >
-                        TEST
+                        TEST — NOT REAL MONEY
                       </span>
                     )}
                   </div>
@@ -588,7 +590,7 @@ export const TransactionHistoryPanel = ({
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     {isCash ? <Banknote size={12} /> : <Smartphone size={12} />}
-                    {isCash ? 'Cash' : 'Direct UPI'} • {tx.formattedDateTime} IST
+                    {isCash ? 'Cash' : isRazorpayTest ? 'Razorpay Test' : 'Direct UPI'} • {tx.formattedDateTime} IST
                   </span>
                 </div>
 
@@ -604,7 +606,7 @@ export const TransactionHistoryPanel = ({
                   <button
                     type="button"
                     className="rm-btn rm-btn-secondary rm-btn-sm"
-                    onClick={() => onOpenDetails?.(tx.bookingId, 'details')}
+                    onClick={() => onOpenDetails?.(tx.bookingId, 'details', tx.txScope || 'production')}
                     style={{ flex: 1, minWidth: 100, padding: '6px 10px', fontSize: '0.74rem' }}
                   >
                     <span>View Details</span>
@@ -615,15 +617,15 @@ export const TransactionHistoryPanel = ({
                     <button
                       type="button"
                       className="rm-btn rm-btn-primary rm-btn-sm"
-                      onClick={() => onOpenDetails?.(tx.bookingId, 'receipt')}
+                      onClick={() => onOpenDetails?.(tx.bookingId, 'receipt', tx.txScope || 'production')}
                       style={{ flex: 1, minWidth: 100, padding: '6px 10px', fontSize: '0.74rem' }}
                     >
                       <FileText size={14} />
-                      <span>View Receipt</span>
+                      <span>{tx.isSimulated ? 'View Test Receipt' : 'View Receipt'}</span>
                     </button>
                   )}
 
-                  {!isDriver && !tx.receiptEligible && tx.paymentStatus !== PAYMENT_STATES.CANCELLED && onPayNow && (
+                  {!isDriver && !tx.isIsolatedTestTransaction && !tx.receiptEligible && tx.paymentStatus !== PAYMENT_STATES.CANCELLED && onPayNow && (
                     <button
                       type="button"
                       className="rm-btn rm-btn-primary rm-btn-sm"

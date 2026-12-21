@@ -9,7 +9,9 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.webkit.WebSettings
 import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
@@ -476,6 +478,12 @@ class MainActivity : BridgeActivity() {
         registerPlugin(UpiLauncherPlugin::class.java)
         registerPlugin(ReceiptExportPlugin::class.java)
         super.onCreate(savedInstanceState)
+
+        // Allow ADB-reverse loopback HTTP in debug builds ONLY (never enabled in release builds).
+        val isDebugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (isDebugBuild) {
+            bridge?.webView?.settings?.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        }
 
         // Ensure Android gesture/3-button system navigation bars and IME never overlap bottom WebView controls
         // on targetSdk 36 edge-to-edge while keeping top status bar inset forwarded to AndroidStatusBar.jsx.

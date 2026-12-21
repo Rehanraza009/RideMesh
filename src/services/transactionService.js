@@ -67,6 +67,7 @@ export const transactionService = {
     passengerId,
     {
       livePayments = [],
+      liveTestPayments = [],
       liveRequests = [],
       forceRefresh = false,
       pageSize = TX_PAGE_SIZE,
@@ -76,6 +77,7 @@ export const transactionService = {
     if (!passengerId || !isFirebaseConfigured) {
       return {
         paymentDocs: livePayments,
+        testPaymentDocs: liveTestPayments,
         bookingDocs: liveRequests,
         completeness: {
           paymentsComplete: false,
@@ -161,6 +163,23 @@ export const transactionService = {
       }
     }
 
+    let testPaymentDocs = Array.isArray(liveTestPayments) ? liveTestPayments : [];
+    try {
+      const testScanned = await firestoreScanCursorBounded(
+        COLLECTIONS.TEST_PAYMENTS,
+        [{ field: 'passengerId', op: '==', value: passengerId }],
+        { field: 'createdAt', dir: 'desc' },
+        { pageSize, maxPages: 4 }
+      );
+      testPaymentDocs = mergeUniqueDocs(
+        liveTestPayments,
+        testScanned.docs,
+        (d) => d?.bookingId || d?.testPaymentId || d?.id
+      );
+    } catch {
+      testPaymentDocs = Array.isArray(liveTestPayments) ? liveTestPayments : [];
+    }
+
     _passengerTxCache.set(passengerId, {
       paymentsSig,
       bookingsSig,
@@ -171,6 +190,7 @@ export const transactionService = {
 
     return {
       paymentDocs: paymentsScan.docs,
+      testPaymentDocs,
       bookingDocs: bookingsScan.docs,
       completeness: {
         paymentsComplete: Boolean(paymentsScan.isComplete),
@@ -183,26 +203,29 @@ export const transactionService = {
    * Authoritatively load & verify a single transaction bundle directly from Firestore
    * before rendering Transaction Details or generating a Digital Receipt.
    */
-  async fetchAuthorizedTransactionBundle(bookingId, viewerUid, viewerRole = 'passenger') {
+  async fetchAuthorizedTransactionBundle(bookingId, viewerUid, viewerRole = 'passenger', txScope = 'production') {
     if (!bookingId || !viewerUid) {
       throw new Error('Authentication and booking reference are required.');
     }
 
-    const [bookingDoc, paymentDoc, earningDoc] = await Promise.all([
+    const isTestScope = txScope === 'test';
+    const [bookingDoc, paymentDoc, testPaymentDoc, earningDoc] = await Promise.all([
       firestoreGetDoc(COLLECTIONS.RIDE_REQUESTS, bookingId).catch(() => null),
-      firestoreGetDoc(COLLECTIONS.PAYMENTS, bookingId).catch(() => null),
-      viewerRole === 'driver'
+      isTestScope ? Promise.resolve(null) : firestoreGetDoc(COLLECTIONS.PAYMENTS, bookingId).catch(() => null),
+      isTestScope ? firestoreGetDoc(COLLECTIONS.TEST_PAYMENTS, bookingId).catch(() => null) : Promise.resolve(null),
+      !isTestScope && viewerRole === 'driver'
         ? firestoreGetDoc(COLLECTIONS.EARNINGS, bookingId).catch(() => null)
         : Promise.resolve(null)
     ]);
 
-    const rideId = bookingDoc?.rideId || paymentDoc?.rideId || earningDoc?.rideId || null;
+    const activePayDoc = isTestScope ? testPaymentDoc : paymentDoc;
+    const rideId = bookingDoc?.rideId || activePayDoc?.rideId || earningDoc?.rideId || null;
     const rideDoc = rideId ? await firestoreGetDoc(COLLECTIONS.RIDES, rideId).catch(() => null) : null;
 
     // Verify viewer is actually an authorized participant on the stored documents
     const ownerMatches =
       (bookingDoc && (bookingDoc.passengerId === viewerUid || bookingDoc.driverId === viewerUid)) ||
-      (paymentDoc && (paymentDoc.passengerId === viewerUid || paymentDoc.captainId === viewerUid)) ||
+      (activePayDoc && (activePayDoc.passengerId === viewerUid || activePayDoc.captainId === viewerUid)) ||
       (earningDoc && (earningDoc.captainId === viewerUid || earningDoc.driverId === viewerUid));
 
     if (!ownerMatches) {
@@ -212,7 +235,8 @@ export const transactionService = {
     const { transactions } = buildUnifiedTransactions({
       viewerRole,
       viewerUid,
-      paymentDocs: paymentDoc ? [paymentDoc] : [],
+      paymentDocs: !isTestScope && paymentDoc ? [paymentDoc] : [],
+      testPaymentDocs: isTestScope && testPaymentDoc ? [testPaymentDoc] : [],
       bookingDocs: bookingDoc ? [bookingDoc] : [],
       earningDocs: earningDoc ? [earningDoc] : [],
       rideDocs: rideDoc ? [rideDoc] : []
@@ -222,15 +246,16 @@ export const transactionService = {
     const receiptCheck = buildDigitalReceipt({
       bookingId,
       viewerUid,
-      paymentDoc,
+      paymentDoc: activePayDoc,
       bookingDoc,
       earningDoc,
-      rideDoc
+      rideDoc,
+      txScope: isTestScope ? 'test' : 'production'
     });
 
     return {
       transaction,
-      paymentDoc,
+      paymentDoc: activePayDoc,
       bookingDoc,
       earningDoc,
       rideDoc,

@@ -2466,6 +2466,100 @@ async function runVerification() {
       }
     });
 
+    await check('Stage C5: testPayments is server-write-only, participant-read-only, and replay locks are inaccessible to clients', async () => {
+      const testRideId = `c5_ride_${Date.now()}`;
+      const testBookingId = `${testRideId}_${passengerUid}`;
+      const testPayDocPath = `projects/${PROJECT_ID}/databases/(default)/documents/testPayments/${testBookingId}`;
+      const seedResp = await fetch(
+        `http://127.0.0.1:8080/v1/projects/${PROJECT_ID}/databases/(default)/documents/testPayments?documentId=${encodeURIComponent(testBookingId)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer owner'
+          },
+          body: JSON.stringify({
+            fields: {
+              testPaymentId: { stringValue: testBookingId },
+              bookingId: { stringValue: testBookingId },
+              rideId: { stringValue: testRideId },
+              passengerId: { stringValue: passengerUid },
+              captainId: { stringValue: captainUid },
+              amountInPaise: { integerValue: '3300' },
+              currency: { stringValue: 'INR' },
+              paymentMethod: { stringValue: 'RAZORPAY_TEST' },
+              paymentStatus: { stringValue: 'PAID' },
+              verificationType: { stringValue: 'GATEWAY_TEST_SERVER_VERIFIED' },
+              environment: { stringValue: 'TEST' },
+              isSimulated: { booleanValue: true },
+              countsTowardActualEarnings: { booleanValue: false },
+              createdAt: { stringValue: new Date().toISOString() },
+              updatedAt: { stringValue: new Date().toISOString() }
+            }
+          })
+        }
+      );
+      assert.equal(seedResp.ok, true, `Expected emulator admin seed for ${testPayDocPath}`);
+
+      // Booking Passenger and Captain can read & query their isolated testPayments record
+      const passRead = await getDoc(doc(pClient.db, 'testPayments', testBookingId));
+      assert.equal(passRead.exists(), true);
+      assert.equal(passRead.data().verificationType, 'GATEWAY_TEST_SERVER_VERIFIED');
+
+      const capList = await getDocs(
+        query(collection(cClient.db, 'testPayments'), where('captainId', '==', captainUid), orderBy('createdAt', 'desc'))
+      );
+      assert.equal(capList.size >= 1, true);
+
+      // Outsider & anonymous users cannot read/list testPayments
+      await expectDenied(
+        () => getDoc(doc(outsiderClient.db, 'testPayments', testBookingId)),
+        'outsider reading testPayments denied'
+      );
+      await expectDenied(
+        () => getDocs(query(collection(outsiderClient.db, 'testPayments'), where('passengerId', '==', passengerUid))),
+        'outsider listing testPayments denied'
+      );
+
+      // Clients (Passenger, Captain, Outsider) CANNOT create, update, or delete testPayments
+      await expectDenied(
+        () =>
+          setDoc(doc(pClient.db, 'testPayments', 'forged_test_pay'), {
+            testPaymentId: 'forged_test_pay',
+            bookingId: 'forged_test_pay',
+            passengerId: passengerUid,
+            captainId: captainUid,
+            amountInPaise: 3300,
+            paymentStatus: 'PAID',
+            verificationType: 'GATEWAY_TEST_SERVER_VERIFIED',
+            environment: 'TEST'
+          }),
+        'Passenger client create testPayments denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'testPayments', testBookingId), { amountInPaise: 100 }),
+        'Passenger client update testPayments denied'
+      );
+      await expectDenied(
+        () => updateDoc(doc(cClient.db, 'testPayments', testBookingId), { countsTowardActualEarnings: true }),
+        'Captain client update testPayments denied'
+      );
+      await expectDenied(
+        () => deleteDoc(doc(pClient.db, 'testPayments', testBookingId)),
+        'Passenger client delete testPayments denied'
+      );
+
+      // Replay-lock collection testPaymentByGatewayId is completely inaccessible to clients
+      await expectDenied(
+        () => getDoc(doc(pClient.db, 'testPaymentByGatewayId', 'pay_any')),
+        'client read testPaymentByGatewayId denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'testPaymentByGatewayId', 'pay_any'), { bookingId: testBookingId }),
+        'client write testPaymentByGatewayId denied'
+      );
+    });
+
     console.log(`\nALL ${passed} FIRESTORE SECURITY RULE & AUTH EMULATOR CHECKS PASSED!`);
   } finally {
     await Promise.allSettled([

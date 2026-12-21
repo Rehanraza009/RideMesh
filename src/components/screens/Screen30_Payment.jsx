@@ -19,7 +19,9 @@ import {
   ArrowRight,
   RefreshCw,
   Loader2,
-  ExternalLink
+  ExternalLink,
+  CreditCard,
+  FileText
 } from 'lucide-react';
 import {
   paymentService,
@@ -30,8 +32,10 @@ import {
   canPassengerSwitchPaymentMethod,
   computeAuthoritativeAmountInPaise,
   formatInrFromPaise,
+  isRazorpayTestEnabled,
   isValidUpiId
 } from '../../services/paymentService';
+import { razorpayTestService } from '../../services/razorpayTestService';
 import { rideRequestService, REQUEST_STATUS } from '../../services/rideRequestService';
 import { COLLECTIONS, firestoreGetDoc } from '../../firebase/firestore';
 import { launchUpiPaymentIntent, getInstalledUpiApps, UPI_APPS } from '../../services/upiLauncher';
@@ -184,13 +188,18 @@ export const Screen30_Payment = () => {
   const [bookingDoc, setBookingDoc] = useState(null);
   const [rideDoc, setRideDoc] = useState(null);
   const [paymentDoc, setPaymentDoc] = useState(null);
+  const [testPaymentDoc, setTestPaymentDoc] = useState(null);
   const [loadingInitial, setLoadingInitial] = useState(Boolean(resolvedBookingId));
   const [isBusy, setIsBusy] = useState(false);
+  const [rzpBusy, setRzpBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [rzpError, setRzpError] = useState('');
+  const [rzpInfo, setRzpInfo] = useState('');
   const [selectedUpiAppPkg, setSelectedUpiAppPkg] = useState('');
   const [installedUpiInfo, setInstalledUpiInfo] = useState({ supported: false, availableCount: 0, packages: [] });
   const awaitingUpiReturnRef = useRef(false);
+  const razorpayTestUiEnabled = isRazorpayTestEnabled();
 
   useEffect(() => {
     let active = true;
@@ -209,12 +218,15 @@ export const Screen30_Payment = () => {
     if (!resolvedBookingId) {
       setBookingDoc(null);
       setPaymentDoc(null);
+      setTestPaymentDoc(null);
       setLoadingInitial(false);
       return undefined;
     }
 
     setLoadingInitial(true);
     setErrorMsg('');
+    setRzpError('');
+    setRzpInfo('');
 
     const unsubBooking = rideRequestService.subscribeRequest(resolvedBookingId, (docData) => {
       setBookingDoc(docData || null);
@@ -231,11 +243,22 @@ export const Screen30_Payment = () => {
       }
     );
 
+    const unsubTestPayment = razorpayTestUiEnabled
+      ? razorpayTestService.subscribeBookingTestPayment(
+          resolvedBookingId,
+          (testData) => {
+            setTestPaymentDoc(testData || null);
+          },
+          () => {}
+        )
+      : () => {};
+
     return () => {
       if (typeof unsubBooking === 'function') unsubBooking();
       if (typeof unsubPayment === 'function') unsubPayment();
+      if (typeof unsubTestPayment === 'function') unsubTestPayment();
     };
-  }, [resolvedBookingId]);
+  }, [resolvedBookingId, razorpayTestUiEnabled]);
 
   // Fetch parent ride doc once if needed for fallback vehicle / fare verification
   useEffect(() => {
@@ -254,6 +277,17 @@ export const Screen30_Payment = () => {
       active = false;
     };
   }, [bookingDoc?.rideId]);
+
+  // Recover lost Razorpay Test checkout callback automatically on mount / app restart if still PROCESSING
+  const autoSyncedOrderRef = useRef('');
+  useEffect(() => {
+    const orderId = testPaymentDoc?.razorpayOrderId;
+    if (!razorpayTestUiEnabled || !resolvedBookingId || !orderId) return;
+    if (testPaymentDoc?.paymentStatus !== PAYMENT_STATES.PROCESSING) return;
+    if (autoSyncedOrderRef.current === orderId) return;
+    autoSyncedOrderRef.current = orderId;
+    razorpayTestService.syncPaymentStatus({ bookingId: resolvedBookingId }).catch(() => {});
+  }, [razorpayTestUiEnabled, resolvedBookingId, testPaymentDoc?.razorpayOrderId, testPaymentDoc?.paymentStatus]);
 
   // Handle safe return from external Android UPI application:
   // Stay in PROCESSING & prompt Passenger so cancelled attempts are NEVER trapped in AWAITING_CONFIRMATION
@@ -529,6 +563,54 @@ export const Screen30_Payment = () => {
       setErrorMsg(err?.message || 'Unable to switch to Cash right now.');
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  const handleStartRazorpayTest = async () => {
+    if (!resolvedBookingId || !isCompletedBooking || rzpBusy) return;
+    setRzpBusy(true);
+    setRzpError('');
+    setRzpInfo('');
+    try {
+      const outcome = await razorpayTestService.executeCheckoutAndVerify({
+        bookingId: resolvedBookingId,
+        user,
+        routeLabel: formatPassengerRouteLabel(bookingDoc)
+      });
+      if (outcome.verified) {
+        setRzpInfo(outcome.message || 'Razorpay Test payment verified by server (Simulated).');
+      } else if (outcome.cancelled) {
+        setRzpInfo(outcome.message || 'Razorpay Test checkout cancelled.');
+      } else if (outcome.failed) {
+        setRzpError(outcome.message || 'Razorpay Test payment failed.');
+      }
+    } catch (err) {
+      setRzpError(err?.message || 'Unable to complete Razorpay Test payment.');
+    } finally {
+      setRzpBusy(false);
+    }
+  };
+
+  const handleSyncRazorpayTestStatus = async () => {
+    if (!resolvedBookingId || rzpBusy) return;
+    setRzpBusy(true);
+    setRzpError('');
+    setRzpInfo('');
+    try {
+      const res = await razorpayTestService.syncPaymentStatus({ bookingId: resolvedBookingId });
+      if (res?.verified) {
+        setRzpInfo('Server synced captured Razorpay Test payment successfully.');
+      } else if (res?.testPayment?.subStatus === 'AUTHORIZED_UNCAPTURED') {
+        setRzpError('Payment is authorized in sandbox but not captured yet.');
+      } else if (res?.testPayment?.paymentStatus === PAYMENT_STATES.FAILED) {
+        setRzpError(res?.testPayment?.failureReason || 'Latest Razorpay Test attempt failed.');
+      } else {
+        setRzpInfo(`Test Transaction status: ${res?.testPayment?.paymentStatus || 'PENDING'}`);
+      }
+    } catch (err) {
+      setRzpError(err?.message || 'Unable to sync Razorpay Test payment status.');
+    } finally {
+      setRzpBusy(false);
     }
   };
 
@@ -966,24 +1048,189 @@ export const Screen30_Payment = () => {
                   </div>
                 </button>
 
-                {/* Online Gateway Disabled Notice */}
-                <div
-                  style={{
-                    background: 'var(--rm-surface-tint, #EDF8EF)',
-                    border: '1px dashed var(--rm-border, #8EB69B)',
-                    borderRadius: 14,
-                    padding: '10px 14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    color: 'var(--rm-text-muted, #527366)'
-                  }}
-                >
-                  <Lock size={14} />
-                  <span>Online Cards / Razorpay Gateway is currently unavailable (planned for Stage C3).</span>
-                </div>
+                {/* Razorpay Test Mode Option (Completely hidden when disabled; Test-Mode labelled when enabled) */}
+                {razorpayTestUiEnabled && (
+                  <div
+                    data-testid="razorpay-test-section"
+                    style={{
+                      background: 'var(--rm-surface, #FFFFFF)',
+                      border: '1.5px solid #235347',
+                      borderRadius: 16,
+                      padding: '14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                        <CreditCard size={19} color="#235347" style={{ flexShrink: 0 }} />
+                        <div>
+                          <div style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--rm-text-primary, #051F20)' }}>
+                            Online Payment — Razorpay (Test Mode)
+                          </div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--rm-text-muted, #527366)' }}>
+                            Cards, Test UPI, Netbanking • No real money is charged
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: '0.62rem',
+                          fontWeight: 900,
+                          padding: '3px 8px',
+                          borderRadius: 999,
+                          background: '#FEE2E2',
+                          color: '#B91C1C',
+                          border: '1px solid #FCA5A5'
+                        }}
+                      >
+                        TEST MODE
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        background: '#FEF3C7',
+                        border: '1px solid #FCD34D',
+                        borderRadius: 10,
+                        padding: '8px 10px',
+                        fontSize: '0.69rem',
+                        fontWeight: 700,
+                        color: '#92400E',
+                        lineHeight: 1.35
+                      }}
+                    >
+                      Isolated Test Settlement: Verified Razorpay Test payments never charge real money, never create Captain earnings, and never reduce your production Cash or Direct UPI ride fare.
+                    </div>
+
+                    {testPaymentDoc && (
+                      <div
+                        style={{
+                          background: 'var(--rm-surface-tint, #EDF8EF)',
+                          border: '1px solid var(--rm-border, #C8E2CF)',
+                          borderRadius: 12,
+                          padding: '9px 11px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                          fontSize: '0.72rem'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontWeight: 800, color: 'var(--rm-text-muted, #527366)' }}>
+                            Test Transaction Status
+                          </span>
+                          <span
+                            style={{
+                              fontWeight: 900,
+                              color:
+                                testPaymentDoc.paymentStatus === PAYMENT_STATES.PAID
+                                  ? '#15803D'
+                                  : testPaymentDoc.paymentStatus === PAYMENT_STATES.FAILED
+                                    ? '#B91C1C'
+                                    : '#235347'
+                            }}
+                          >
+                            {testPaymentDoc.paymentStatus}
+                            {testPaymentDoc.subStatus === 'AUTHORIZED_UNCAPTURED' ? ' (UNCAPTURED)' : ''}
+                          </span>
+                        </div>
+                        {testPaymentDoc.razorpayOrderId && (
+                          <div style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: 'var(--rm-text-secondary, #527366)', overflowWrap: 'anywhere' }}>
+                            Order: {testPaymentDoc.razorpayOrderId}
+                          </div>
+                        )}
+                        {testPaymentDoc.razorpayPaymentId && (
+                          <div style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: 'var(--rm-text-secondary, #527366)', overflowWrap: 'anywhere' }}>
+                            Payment: {testPaymentDoc.razorpayPaymentId}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {rzpError && (
+                      <div
+                        role="alert"
+                        style={{
+                          background: '#FEF2F2',
+                          border: '1px solid #FECACA',
+                          color: '#B91C1C',
+                          borderRadius: 10,
+                          padding: '8px 10px',
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          overflowWrap: 'anywhere'
+                        }}
+                      >
+                        {rzpError}
+                      </div>
+                    )}
+
+                    {rzpInfo && (
+                      <div
+                        role="status"
+                        style={{
+                          background: '#ECFDF5',
+                          border: '1px solid #A7F3D0',
+                          color: '#047857',
+                          borderRadius: 10,
+                          padding: '8px 10px',
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          overflowWrap: 'anywhere'
+                        }}
+                      >
+                        {rzpInfo}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {testPaymentDoc?.paymentStatus === PAYMENT_STATES.PAID &&
+                      testPaymentDoc?.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED ? (
+                        <button
+                          type="button"
+                          className="rm-btn rm-btn-primary"
+                          onClick={() => openTransactionDetails(resolvedBookingId, 'receipt', 'test')}
+                          style={{ height: 42, borderRadius: 14, fontWeight: 800, fontSize: '0.8rem' }}
+                        >
+                          <FileText size={16} />
+                          <span>View Watermarked Test Receipt (PDF)</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={rzpBusy || !isCompletedBooking || authoritativeAmountInPaise <= 0}
+                          onClick={handleStartRazorpayTest}
+                          className="rm-btn rm-btn-primary"
+                          style={{ height: 42, borderRadius: 14, fontWeight: 800, fontSize: '0.8rem', opacity: !isCompletedBooking || rzpBusy ? 0.6 : 1 }}
+                        >
+                          {rzpBusy ? <Loader2 size={16} className="spin" /> : <CreditCard size={16} />}
+                          <span>
+                            {rzpBusy
+                              ? 'Verifying Test Payment…'
+                              : testPaymentDoc?.paymentStatus === PAYMENT_STATES.FAILED || testPaymentDoc?.paymentStatus === PAYMENT_STATES.CANCELLED
+                                ? `Retry Razorpay Test (${formatInrFromPaise(authoritativeAmountInPaise)})`
+                                : `Pay ${formatInrFromPaise(authoritativeAmountInPaise)} (Razorpay Test Mode)`}
+                          </span>
+                        </button>
+                      )}
+
+                      {testPaymentDoc?.razorpayOrderId && testPaymentDoc?.paymentStatus !== PAYMENT_STATES.PAID && (
+                        <button
+                          type="button"
+                          disabled={rzpBusy}
+                          onClick={handleSyncRazorpayTestStatus}
+                          className="rm-btn rm-btn-secondary"
+                          style={{ height: 38, borderRadius: 12, fontWeight: 700, fontSize: '0.76rem' }}
+                        >
+                          <RefreshCw size={14} />
+                          <span>Sync Test Payment Status</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>

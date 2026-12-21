@@ -21,11 +21,8 @@ import { useRideMesh } from '../../context/RideMeshContext';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { RideMeshLogo } from '../common/RideMeshLogo';
-import {
-  PAYMENT_STATES,
-  STAGE_C1_PAYMENT_METHODS,
-  paymentService
-} from '../../services/paymentService';
+import { paymentService, PAYMENT_STATES, STAGE_C1_PAYMENT_METHODS } from '../../services/paymentService';
+import { razorpayTestService } from '../../services/razorpayTestService';
 import { rideRequestService } from '../../services/rideRequestService';
 import { transactionService } from '../../services/transactionService';
 import { downloadReceiptPdf, shareReceiptPdf } from '../../services/receiptPdfService';
@@ -37,6 +34,7 @@ export const Screen38_TransactionDetails = () => {
     goBack,
     goToScreen,
     selectedTransactionId,
+    selectedTransactionScope = 'production',
     selectedTransactionInitialTab = 'details',
     openPaymentForBooking
   } = useRideMesh();
@@ -74,7 +72,8 @@ export const Screen38_TransactionDetails = () => {
       const res = await transactionService.fetchAuthorizedTransactionBundle(
         bookingId,
         user.uid,
-        activeMode === 'driver' ? 'driver' : 'passenger'
+        activeMode === 'driver' ? 'driver' : 'passenger',
+        selectedTransactionScope
       );
       setBundle(res);
     } catch (err) {
@@ -83,7 +82,7 @@ export const Screen38_TransactionDetails = () => {
     } finally {
       setLoading(false);
     }
-  }, [bookingId, user?.uid, activeMode]);
+  }, [bookingId, user?.uid, activeMode, selectedTransactionScope]);
 
   useEffect(() => {
     loadAuthorizedBundle();
@@ -92,9 +91,14 @@ export const Screen38_TransactionDetails = () => {
   // Real-time payment & booking updates for open Transaction Details
   useEffect(() => {
     if (!bookingId || !user?.uid) return undefined;
-    const unsubPay = paymentService.subscribeBookingPayment(bookingId, () => {
-      loadAuthorizedBundle();
-    });
+    const unsubPay =
+      selectedTransactionScope === 'test'
+        ? razorpayTestService.subscribeBookingTestPayment(bookingId, () => {
+            loadAuthorizedBundle();
+          })
+        : paymentService.subscribeBookingPayment(bookingId, () => {
+            loadAuthorizedBundle();
+          });
     const unsubReq = rideRequestService.subscribeRequest(bookingId, () => {
       loadAuthorizedBundle();
     });
@@ -317,7 +321,7 @@ export const Screen38_TransactionDetails = () => {
                 ['Passenger', tx.passengerName],
                 ['Captain', tx.captainName],
                 ['Vehicle', tx.vehicleLabel],
-                ['Payment Method', tx.paymentMethod === STAGE_C1_PAYMENT_METHODS.CASH ? 'Cash' : 'Direct UPI'],
+                ['Payment Method', tx.paymentMethod === STAGE_C1_PAYMENT_METHODS.CASH ? 'Cash' : tx.paymentMethod === STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST ? 'Razorpay Test (Simulated)' : 'Direct UPI'],
                 ['Payment Status', tx.paymentStatus],
                 ['Verification Type', tx.verificationMeta.label],
                 ['Ride Completed (IST)', tx.completedAt ? `${tx.formattedDateTime} IST` : '—'],

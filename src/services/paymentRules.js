@@ -25,6 +25,7 @@ export const VERIFICATION_TYPES = {
   NONE: 'NONE',
   CAPTAIN_MANUAL_CONFIRMATION: 'CAPTAIN_MANUAL_CONFIRMATION',
   GATEWAY_TEST_UNVERIFIED: 'GATEWAY_TEST_UNVERIFIED',
+  GATEWAY_TEST_SERVER_VERIFIED: 'GATEWAY_TEST_SERVER_VERIFIED',
   SERVER_VERIFIED: 'SERVER_VERIFIED'
 };
 
@@ -325,6 +326,7 @@ export function validatePaymentTransition({
  */
 export function summarizeCaptainEarningsLedger(paymentRecords = [], captainId = '') {
   const seenBookings = new Set();
+  const seenTestBookings = new Set();
   const summary = {
     captainId,
     currency: 'INR',
@@ -340,23 +342,30 @@ export function summarizeCaptainEarningsLedger(paymentRecords = [], captainId = 
 
   for (const record of Array.isArray(paymentRecords) ? paymentRecords : []) {
     if (!record || (captainId && record.captainId !== captainId)) continue;
-    const dedupKey = record.bookingId || record.paymentId;
-    if (!dedupKey || seenBookings.has(dedupKey)) continue;
-    seenBookings.add(dedupKey);
+    const dedupKey = record.bookingId || record.paymentId || record.testPaymentId;
+    if (!dedupKey) continue;
 
     const amount = Number.isInteger(record.amountInPaise) ? record.amountInPaise : rupeesToPaise(record.amount || 0);
     if (!Number.isInteger(amount) || amount <= 0) continue;
 
     const isTestRecord =
+      record.isSimulated === true ||
+      record.sourceCollection === 'testPayments' ||
       record.environment === PAYMENT_ENVIRONMENTS.TEST ||
       record.paymentMethod === STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST ||
-      record.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED;
+      record.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED ||
+      record.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED;
 
     if (isTestRecord) {
+      if (seenTestBookings.has(dedupKey)) continue;
+      seenTestBookings.add(dedupKey);
       summary.simulatedTestVolumeInPaise += amount;
       summary.testCount += 1;
       continue;
     }
+
+    if (seenBookings.has(dedupKey)) continue;
+    seenBookings.add(dedupKey);
 
     if (record.paymentStatus === PAYMENT_STATES.PAID) {
       if (record.verificationType === VERIFICATION_TYPES.CAPTAIN_MANUAL_CONFIRMATION) {

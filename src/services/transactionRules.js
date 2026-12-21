@@ -60,17 +60,19 @@ function stableHexHash(input) {
 /**
  * Deterministic, collision-resistant receipt identity derived from canonical bookingId.
  */
-export function buildReceiptNumber(bookingId) {
+export function buildReceiptNumber(bookingId, { isTest = false } = {}) {
   const clean = String(bookingId || '').trim();
   if (!clean) return '';
   const suffix = clean.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase().padStart(6, 'X');
-  return `RM-RCP-${stableHexHash(clean).slice(0, 6)}-${suffix}`;
+  const prefix = isTest ? 'RM-TEST' : 'RM-RCP';
+  return `${prefix}-${stableHexHash(clean).slice(0, 6)}-${suffix}`;
 }
 
 export function buildReceiptFilename(receipt) {
   const ref = String(receipt?.receiptNumber || buildReceiptNumber(receipt?.bookingId) || 'Receipt')
     .replace(/[^a-zA-Z0-9._-]/g, '-');
-  return `RideMesh-Receipt-${ref}.pdf`;
+  const prefix = receipt?.isSimulated || receipt?.txScope === 'test' ? 'RideMesh-Test-Receipt' : 'RideMesh-Receipt';
+  return `${prefix}-${ref}.pdf`;
 }
 
 function sanitizeVehicleDisplay(vehicle, fallback = 'Registered RideMesh Vehicle') {
@@ -93,24 +95,30 @@ function isSimulatedOrTestRecord(payment, earning) {
   const p = payment || {};
   const e = earning || {};
   return Boolean(
-    p.environment === PAYMENT_ENVIRONMENTS.TEST ||
+    p.sourceCollection === 'testPayments' ||
+      p.environment === PAYMENT_ENVIRONMENTS.TEST ||
       e.environment === PAYMENT_ENVIRONMENTS.TEST ||
       e.isSimulated === true ||
+      p.isSimulated === true ||
       p.paymentMethod === STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST ||
       e.paymentMethod === STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST ||
       p.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED ||
-      e.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED
+      e.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_UNVERIFIED ||
+      p.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED ||
+      e.verificationType === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED
   );
 }
 
 /**
  * Build unified privacy-preserving transactions strictly for `viewerUid` ('passenger' or 'driver').
- * Never exposes private UPI IDs, phone numbers, or other accounts' records.
+ * Keeps isolated Stage C5 `testPaymentDocs` separate from canonical production `paymentDocs`
+ * so test settlements NEVER reduce actual fares or inflate Captain production earnings.
  */
 export function buildUnifiedTransactions({
   viewerRole = 'passenger',
   viewerUid = '',
   paymentDocs = [],
+  testPaymentDocs = [],
   bookingDocs = [],
   earningDocs = [],
   rideDocs = [],
@@ -237,6 +245,9 @@ export function buildUnifiedTransactions({
     const shortRef = formatShortRef(bookingId);
 
     const item = {
+      txKey: bookingId,
+      txScope: 'production',
+      isIsolatedTestTransaction: false,
       bookingId,
       shortRef,
       paymentId: payment?.paymentId || payment?.id || (earning ? bookingId : null),
@@ -265,7 +276,7 @@ export function buildUnifiedTransactions({
       formattedDateTime: formatIstDateTime(sortMs),
       formattedConfirmedDateTime: confirmedAt ? formatIstDateTime(confirmedAt) : '—',
       receiptEligible: isReceiptEligible,
-      receiptNumber: isReceiptEligible ? buildReceiptNumber(bookingId) : null
+      receiptNumber: isReceiptEligible ? buildReceiptNumber(bookingId, { isTest: simulated }) : null
     };
 
     transactions.push(item);
@@ -296,6 +307,82 @@ export function buildUnifiedTransactions({
     } else if (effectiveStatus === PAYMENT_STATES.CANCELLED) {
       cancelledCount += 1;
     }
+  }
+
+  // Append isolated Razorpay Test Mode transactions (testPayments/{bookingId}) separately;
+  // never overwrite production payments or affect production confirmed/pending/earnings totals.
+  const seenTestKeys = new Set();
+  for (const tp of Array.isArray(testPaymentDocs) ? testPaymentDocs : []) {
+    const bookingId = tp?.bookingId || tp?.testPaymentId || tp?.id;
+    if (!bookingId || seenTestKeys.has(bookingId)) continue;
+    const owner = isDriver ? tp.captainId : tp.passengerId;
+    if (viewerUid && owner !== viewerUid) continue;
+    seenTestKeys.add(bookingId);
+
+    const booking = bookingMap.get(bookingId) || null;
+    const ride = rideMap.get(booking?.rideId || tp?.rideId || '') || null;
+    const amountInPaise = Number.isInteger(tp?.amountInPaise) && tp.amountInPaise > 0
+      ? tp.amountInPaise
+      : (booking ? computeAuthoritativeAmountInPaise(booking, ride) : 0);
+    if (!Number.isInteger(amountInPaise) || amountInPaise <= 0) continue;
+
+    const tpStatus = tp.paymentStatus || PAYMENT_STATES.PENDING;
+    const tpVerification = tp.verificationType || VERIFICATION_TYPES.NONE;
+    const confirmedAt = tp.confirmedAt || null;
+    const completedAt = booking?.completedAt || booking?.updatedAt || null;
+    const createdAt = tp.createdAt || booking?.createdAt || new Date().toISOString();
+    const sortIso = confirmedAt || tp.updatedAt || createdAt;
+    const sortMs = Date.parse(sortIso) || Date.parse(createdAt) || 0;
+    const pickup = booking?.pickupPoint || booking?.from || ride?.from || 'Passenger Pickup';
+    const destination = booking?.destination || booking?.to || ride?.to || 'Passenger Drop';
+    const vehicleLabel = sanitizeVehicleDisplay(
+      booking?.vehicle || ride?.vehicle || booking?.vehicleCategory || ride?.vehicleCategory
+    );
+    const isTestReceiptEligible =
+      Boolean(viewerUid) &&
+      tpStatus === PAYMENT_STATES.PAID &&
+      tpVerification === VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED &&
+      (!booking || booking.status === 'COMPLETED') &&
+      (!isDriver ? tp.passengerId === viewerUid : tp.captainId === viewerUid);
+
+    transactions.push({
+      txKey: `test_${bookingId}`,
+      txScope: 'test',
+      isIsolatedTestTransaction: true,
+      bookingId,
+      shortRef: formatShortRef(bookingId),
+      paymentId: tp.razorpayPaymentId || tp.razorpayOrderId || tp.testPaymentId || bookingId,
+      razorpayOrderId: tp.razorpayOrderId || null,
+      razorpayPaymentId: tp.razorpayPaymentId || null,
+      rideId: booking?.rideId || tp.rideId || '',
+      hasPaymentDoc: true,
+      pickup,
+      destination,
+      routeLabel: `${pickup} → ${destination}`,
+      passengerName: booking?.passengerName || 'Passenger',
+      captainName: booking?.driverName || ride?.driverName || 'Assigned Captain',
+      vehicleLabel,
+      paymentMethod: STAGE_C1_PAYMENT_METHODS.RAZORPAY_TEST,
+      paymentStatus: tpStatus,
+      subStatus: tp.subStatus || null,
+      verificationType: tpVerification,
+      verificationMeta: getVerificationMeta(tpVerification),
+      environment: PAYMENT_ENVIRONMENTS.TEST,
+      isSimulated: true,
+      amountInPaise,
+      formattedAmount: formatInrFromPaise(amountInPaise),
+      pdfAmount: formatPdfInrFromPaise(amountInPaise),
+      confirmedAt,
+      completedAt,
+      createdAt,
+      sortTimestampMs: sortMs,
+      istDateKey: getIstDateKey(sortMs),
+      formattedDateTime: formatIstDateTime(sortMs),
+      formattedConfirmedDateTime: confirmedAt ? formatIstDateTime(confirmedAt) : '—',
+      receiptEligible: isTestReceiptEligible,
+      receiptNumber: isTestReceiptEligible ? buildReceiptNumber(bookingId, { isTest: true }) : null
+    });
+    testCount += 1;
   }
 
   transactions.sort((a, b) => b.sortTimestampMs - a.sortTimestampMs);
@@ -441,7 +528,8 @@ export function buildDigitalReceipt({
   paymentDoc,
   bookingDoc = null,
   earningDoc = null,
-  rideDoc = null
+  rideDoc = null,
+  txScope = 'production'
 } = {}) {
   const cleanBookingId = String(bookingId || '').trim();
   if (!cleanBookingId) {
@@ -493,6 +581,18 @@ export function buildDigitalReceipt({
     };
   }
 
+  const isIsolatedTestScope = txScope === 'test' || paymentDoc.sourceCollection === 'testPayments';
+  if (
+    isIsolatedTestScope &&
+    paymentDoc.verificationType !== VERIFICATION_TYPES.GATEWAY_TEST_SERVER_VERIFIED
+  ) {
+    return {
+      eligible: false,
+      reason: 'Razorpay Test receipts are issued only after trusted backend signature and capture verification.',
+      receipt: null
+    };
+  }
+
   const amountInPaise = Number.isInteger(paymentDoc.amountInPaise)
     ? paymentDoc.amountInPaise
     : Number.isInteger(earningDoc?.amountInPaise)
@@ -521,20 +621,25 @@ export function buildDigitalReceipt({
 
   const pickup = bookingDoc?.pickupPoint || bookingDoc?.from || rideDoc?.from || 'Passenger Pickup';
   const destination = bookingDoc?.destination || bookingDoc?.to || rideDoc?.to || 'Passenger Drop';
-  const receiptNumber = buildReceiptNumber(cleanBookingId);
+  const receiptNumber = buildReceiptNumber(cleanBookingId, { isTest: isIsolatedTestScope });
 
   const disclosure = simulated
-    ? `${TEST_RECEIPT_WATERMARK}. Simulated test transaction; not valid for real accounting or earnings.`
+    ? `${TEST_RECEIPT_WATERMARK}. Simulated Razorpay test transaction; does not reduce real fare or count toward Captain earnings.`
     : verificationType === VERIFICATION_TYPES.SERVER_VERIFIED
       ? SERVER_SETTLEMENT_DISCLOSURE
       : MANUAL_SETTLEMENT_DISCLOSURE;
 
   const receipt = {
     receiptNumber,
-    heading: 'RideMesh — Ride Payment Receipt',
+    heading: isIsolatedTestScope
+      ? 'RideMesh — Razorpay Test Payment Receipt'
+      : 'RideMesh — Ride Payment Receipt',
+    txScope: isIsolatedTestScope ? 'test' : 'production',
     bookingId: cleanBookingId,
     bookingShortRef: formatShortRef(cleanBookingId),
-    paymentId: paymentDoc.paymentId || cleanBookingId,
+    paymentId: paymentDoc.razorpayPaymentId || paymentDoc.paymentId || cleanBookingId,
+    razorpayOrderId: paymentDoc.razorpayOrderId || null,
+    razorpayPaymentId: paymentDoc.razorpayPaymentId || null,
     rideId: paymentDoc.rideId || bookingDoc?.rideId || rideDoc?.id || '',
     confirmedAt,
     confirmedAtIst: confirmedAt ? `${formatIstDateTime(confirmedAt)} IST` : '—',
@@ -560,7 +665,7 @@ export function buildDigitalReceipt({
     disclosure,
     isSimulated: simulated,
     watermarkText: simulated ? TEST_RECEIPT_WATERMARK : '',
-    filename: buildReceiptFilename({ receiptNumber, bookingId: cleanBookingId })
+    filename: buildReceiptFilename({ receiptNumber, bookingId: cleanBookingId, isSimulated: simulated, txScope: isIsolatedTestScope ? 'test' : 'production' })
   };
 
   return { eligible: true, reason: '', receipt };

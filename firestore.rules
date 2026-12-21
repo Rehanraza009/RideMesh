@@ -666,6 +666,31 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // 9. Stage C5 Isolated Razorpay Test Mode Collections (Server Admin SDK writes ONLY)
+    match /testPayments/{testPaymentId} {
+      allow get: if isAuthenticated() && (
+        (resource != null && (
+          resource.data.passengerId == request.auth.uid ||
+          resource.data.captainId == request.auth.uid ||
+          isAdmin()
+        )) ||
+        (resource == null && exists(/databases/$(database)/documents/rideRequests/$(testPaymentId)) && (
+          get(/databases/$(database)/documents/rideRequests/$(testPaymentId)).data.passengerId == request.auth.uid ||
+          get(/databases/$(database)/documents/rideRequests/$(testPaymentId)).data.driverId == request.auth.uid
+        ))
+      );
+      allow list: if isAuthenticated() && (
+        resource.data.passengerId == request.auth.uid ||
+        resource.data.captainId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /testPaymentByGatewayId/{gwPaymentId} {
+      allow read, write: if false;
+    }
+
     // Deny all other access by default
     match /{document=**} {
       allow read, write: if false;

@@ -18,6 +18,7 @@ import {
   getIstPeriodBounds
 } from '../services/earningsService';
 import { paymentService } from '../services/paymentService';
+import { razorpayTestService } from '../services/razorpayTestService';
 import {
   transactionService,
   clearPassengerTransactionCache
@@ -400,8 +401,10 @@ export const RideMeshProvider = ({ children }) => {
     }
     setDriverEarningsDataset(null);
     setPassengerPayments([]);
+    setPassengerTestPayments([]);
     setPassengerTransactionsDataset(null);
     setSelectedTransactionId(null);
+    setSelectedTransactionScope('production');
     setRideHistoryInitialTab(null);
     localStorage.removeItem('ridemesh_user_session');
     localStorage.removeItem('ridemesh_role');
@@ -530,10 +533,12 @@ export const RideMeshProvider = ({ children }) => {
   const [driverPaymentsError, setDriverPaymentsError] = useState('');
   const [passengerRequests, setPassengerRequests] = useState([]);
   const [passengerPayments, setPassengerPayments] = useState([]);
+  const [passengerTestPayments, setPassengerTestPayments] = useState([]);
   const [passengerTransactionsDataset, setPassengerTransactionsDataset] = useState(null);
   const [passengerTransactionsLoading, setPassengerTransactionsLoading] = useState(false);
   const [passengerTransactionsError, setPassengerTransactionsError] = useState('');
   const [selectedTransactionId, setSelectedTransactionId] = useState(null);
+  const [selectedTransactionScope, setSelectedTransactionScope] = useState('production');
   const [selectedTransactionInitialTab, setSelectedTransactionInitialTab] = useState('details');
   const [rideHistoryInitialTab, setRideHistoryInitialTab] = useState(null);
   const [realtimeError, setRealtimeError] = useState('');
@@ -830,10 +835,12 @@ export const RideMeshProvider = ({ children }) => {
       setDriverPaymentsError('');
       setPassengerRequests([]);
       setPassengerPayments([]);
+      setPassengerTestPayments([]);
       setPassengerTransactionsDataset(null);
       setPassengerTransactionsLoading(false);
       setPassengerTransactionsError('');
       setSelectedTransactionId(null);
+      setSelectedTransactionScope('production');
       return undefined;
     }
 
@@ -969,6 +976,13 @@ export const RideMeshProvider = ({ children }) => {
             setPassengerTransactionsLoading(false);
             setPassengerTransactionsError(err?.message || 'Unable to sync passenger payment records.');
           }
+        )
+      );
+      unsubs.push(
+        razorpayTestService.subscribePassengerTestPayments(
+          user.uid,
+          (docs) => setPassengerTestPayments(Array.isArray(docs) ? docs : []),
+          () => {}
         )
       );
       unsubs.push(
@@ -1382,6 +1396,7 @@ export const RideMeshProvider = ({ children }) => {
       try {
         const dataset = await transactionService.fetchPassengerTransactionsDataset(user.uid, {
           livePayments: passengerPayments,
+          liveTestPayments: passengerTestPayments,
           liveRequests: passengerRequests,
           forceRefresh
         });
@@ -1394,7 +1409,7 @@ export const RideMeshProvider = ({ children }) => {
         setPassengerTransactionsLoading(false);
       }
     },
-    [authInitialized, user?.uid, activeMode, passengerPayments, passengerRequests]
+    [authInitialized, user?.uid, activeMode, passengerPayments, passengerTestPayments, passengerRequests]
   );
 
   useEffect(() => {
@@ -1405,6 +1420,7 @@ export const RideMeshProvider = ({ children }) => {
     transactionService
       .fetchPassengerTransactionsDataset(user.uid, {
         livePayments: passengerPayments,
+        liveTestPayments: passengerTestPayments,
         liveRequests: passengerRequests,
         forceRefresh: false
       })
@@ -1419,7 +1435,7 @@ export const RideMeshProvider = ({ children }) => {
     return () => {
       active = false;
     };
-  }, [authInitialized, user?.uid, activeMode, passengerPayments, passengerRequests]);
+  }, [authInitialized, user?.uid, activeMode, passengerPayments, passengerTestPayments, passengerRequests]);
 
   const openPaymentForBooking = useCallback(
     (bookingId) => {
@@ -1441,9 +1457,10 @@ export const RideMeshProvider = ({ children }) => {
     }
   }, [activeMode]);
 
-  const openTransactionDetails = useCallback((bookingId, initialTab = 'details') => {
+  const openTransactionDetails = useCallback((bookingId, initialTab = 'details', txScope = 'production') => {
     if (!bookingId) return;
     setSelectedTransactionId(bookingId);
+    setSelectedTransactionScope(txScope === 'test' ? 'test' : 'production');
     setSelectedTransactionInitialTab(initialTab === 'receipt' ? 'receipt' : 'details');
     setHistory((prev) => [...prev, 38]);
     setCurrentScreen(38);
@@ -1565,12 +1582,15 @@ export const RideMeshProvider = ({ children }) => {
         driverEarningsSummary,
         passengerRequests,
         passengerPayments,
+        passengerTestPayments,
         passengerTransactionsDataset,
         passengerTransactionsLoading,
         passengerTransactionsError,
         refreshPassengerTransactions,
         selectedTransactionId,
         setSelectedTransactionId,
+        selectedTransactionScope,
+        setSelectedTransactionScope,
         selectedTransactionInitialTab,
         setSelectedTransactionInitialTab,
         rideHistoryInitialTab,
