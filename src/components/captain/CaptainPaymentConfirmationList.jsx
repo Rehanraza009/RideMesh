@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -57,6 +57,7 @@ export const CaptainPaymentConfirmationList = ({
   const [confirmTarget, setConfirmTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [submittingId, setSubmittingId] = useState('');
+  const submittingLockRef = useRef(false);
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
@@ -131,7 +132,8 @@ export const CaptainPaymentConfirmationList = ({
   }, [driverRequests, paymentsByBooking, rideIdFilter, showAlreadyPaid]);
 
   const handleConfirmPayment = async () => {
-    if (!confirmTarget || !isApproved) return;
+    if (!confirmTarget || !isApproved || submittingId || submittingLockRef.current) return;
+    submittingLockRef.current = true;
     const { bookingId, paymentMethod } = confirmTarget;
     setSubmittingId(bookingId);
     setActionError('');
@@ -147,12 +149,14 @@ export const CaptainPaymentConfirmationList = ({
     } catch (err) {
       setActionError(err?.message || 'Unable to confirm payment receipt.');
     } finally {
+      submittingLockRef.current = false;
       setSubmittingId('');
     }
   };
 
   const handleMarkNotReceived = async () => {
-    if (!rejectTarget || !isApproved) return;
+    if (!rejectTarget || !isApproved || submittingId || submittingLockRef.current) return;
+    submittingLockRef.current = true;
     const { bookingId } = rejectTarget;
     setSubmittingId(bookingId);
     setActionError('');
@@ -168,6 +172,7 @@ export const CaptainPaymentConfirmationList = ({
     } catch (err) {
       setActionError(err?.message || 'Unable to update reconciliation status.');
     } finally {
+      submittingLockRef.current = false;
       setSubmittingId('');
     }
   };

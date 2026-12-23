@@ -745,6 +745,16 @@ export function createRazorpayBackendService({
     if (!cleanBookingId || !actorUid) {
       throw new HttpApiError(400, 'INVALID_INPUT', 'bookingId and authenticated user are required.');
     }
+    const hasVerifyInFlight = Array.from(inFlightVerifyLocks.keys()).some((k) =>
+      k.startsWith(`${cleanBookingId}:`)
+    );
+    if (hasVerifyInFlight) {
+      throw new HttpApiError(
+        409,
+        'VERIFICATION_IN_PROGRESS',
+        'Payment verification is currently in progress. Please sync status before cancelling.'
+      );
+    }
     const targetStatus = outcome === 'FAILED' ? 'FAILED' : 'CANCELLED';
     const testPaymentRef = db.collection(TEST_PAYMENTS_COLLECTION).doc(cleanBookingId);
     const nowIso = new Date(now()).toISOString();
@@ -760,6 +770,13 @@ export function createRazorpayBackendService({
       }
       if (current.paymentStatus === 'PAID') {
         throw new HttpApiError(409, 'ALREADY_PAID_TEST', 'Completed test payments cannot be cancelled.');
+      }
+      if (current.subStatus === 'AUTHORIZED_UNCAPTURED') {
+        throw new HttpApiError(
+          409,
+          'PAYMENT_AUTHORIZED_UNCAPTURED',
+          'Payment is authorized in sandbox. Sync status instead of cancelling.'
+        );
       }
       const next = {
         ...current,

@@ -199,6 +199,8 @@ export const Screen30_Payment = () => {
   const [selectedUpiAppPkg, setSelectedUpiAppPkg] = useState('');
   const [installedUpiInfo, setInstalledUpiInfo] = useState({ supported: false, availableCount: 0, packages: [] });
   const awaitingUpiReturnRef = useRef(false);
+  const actionLockRef = useRef(false);
+  const rzpLockRef = useRef(false);
   const razorpayTestUiEnabled = isRazorpayTestEnabled();
 
   useEffect(() => {
@@ -369,6 +371,7 @@ export const Screen30_Payment = () => {
   const statusMeta = statusMetadata(effectiveStatus, effectiveMethod);
 
   const handleSelectMethod = async (nextMethod) => {
+    if (isBusy || actionLockRef.current) return;
     setErrorMsg('');
     setInfoMsg('');
     if (!resolvedBookingId || !isCompletedBooking) return;
@@ -378,6 +381,7 @@ export const Screen30_Payment = () => {
       return;
     }
 
+    actionLockRef.current = true;
     setIsBusy(true);
     try {
       if (!paymentDoc) {
@@ -392,12 +396,14 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setErrorMsg(err?.message || 'Unable to switch payment method right now.');
     } finally {
+      actionLockRef.current = false;
       setIsBusy(false);
     }
   };
 
   const handleConfirmCashHandover = async () => {
-    if (!resolvedBookingId || !isCompletedBooking) return;
+    if (!resolvedBookingId || !isCompletedBooking || isBusy || actionLockRef.current) return;
+    actionLockRef.current = true;
     setIsBusy(true);
     setErrorMsg('');
     setInfoMsg('');
@@ -414,12 +420,13 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setErrorMsg(err?.message || 'Failed to update cash settlement status.');
     } finally {
+      actionLockRef.current = false;
       setIsBusy(false);
     }
   };
 
   const handleLaunchDirectUpi = async () => {
-    if (!resolvedBookingId || !isCompletedBooking) return;
+    if (!resolvedBookingId || !isCompletedBooking || isBusy || actionLockRef.current) return;
     if (!hasValidCaptainUpi) {
       setErrorMsg('Captain UPI ID is missing or invalid. Ask your Captain to add it or switch to Cash.');
       return;
@@ -429,6 +436,7 @@ export const Screen30_Payment = () => {
       return;
     }
 
+    actionLockRef.current = true;
     setIsBusy(true);
     setErrorMsg('');
     setInfoMsg('');
@@ -487,12 +495,14 @@ export const Screen30_Payment = () => {
       awaitingUpiReturnRef.current = false;
       setErrorMsg(err?.message || 'Unable to start Direct UPI payment.');
     } finally {
+      actionLockRef.current = false;
       setIsBusy(false);
     }
   };
 
   const handleMarkUpiTransferDone = async () => {
-    if (!resolvedBookingId) return;
+    if (!resolvedBookingId || isBusy || actionLockRef.current) return;
+    actionLockRef.current = true;
     setIsBusy(true);
     setErrorMsg('');
     try {
@@ -504,12 +514,14 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setErrorMsg(err?.message || 'Could not update confirmation status.');
     } finally {
+      actionLockRef.current = false;
       setIsBusy(false);
     }
   };
 
   const handleMarkFailedOrCancel = async () => {
-    if (!resolvedBookingId) return;
+    if (!resolvedBookingId || isBusy || actionLockRef.current) return;
+    actionLockRef.current = true;
     setIsBusy(true);
     setErrorMsg('');
     awaitingUpiReturnRef.current = false;
@@ -521,12 +533,14 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setErrorMsg(err?.message || 'Unable to update failed status.');
     } finally {
+      actionLockRef.current = false;
       setIsBusy(false);
     }
   };
 
   const handleRetryPayment = async () => {
-    if (!resolvedBookingId) return;
+    if (!resolvedBookingId || isBusy || actionLockRef.current) return;
+    actionLockRef.current = true;
     setIsBusy(true);
     setErrorMsg('');
     setInfoMsg('');
@@ -535,12 +549,14 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setErrorMsg(err?.message || 'Unable to reset payment for retry.');
     } finally {
+      actionLockRef.current = false;
       setIsBusy(false);
     }
   };
 
   const handleSwitchToCashAction = async () => {
-    if (!resolvedBookingId || !isCompletedBooking || isBusy) return;
+    if (!resolvedBookingId || !isCompletedBooking || isBusy || actionLockRef.current) return;
+    actionLockRef.current = true;
     setErrorMsg('');
     setInfoMsg('');
     setIsBusy(true);
@@ -562,16 +578,31 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setErrorMsg(err?.message || 'Unable to switch to Cash right now.');
     } finally {
+      actionLockRef.current = false;
       setIsBusy(false);
     }
   };
 
   const handleStartRazorpayTest = async () => {
-    if (!resolvedBookingId || !isCompletedBooking || rzpBusy) return;
+    if (!resolvedBookingId || !isCompletedBooking || rzpBusy || rzpLockRef.current) return;
+    rzpLockRef.current = true;
     setRzpBusy(true);
     setRzpError('');
     setRzpInfo('');
     try {
+      if (testPaymentDoc?.razorpayOrderId && testPaymentDoc?.paymentStatus !== PAYMENT_STATES.PAID) {
+        const preSync = await razorpayTestService.syncPaymentStatus({ bookingId: resolvedBookingId });
+        if (preSync?.verified) {
+          setRzpInfo('Server synced an already-captured Razorpay Test payment.');
+          return;
+        }
+        if (preSync?.testPayment?.subStatus === 'AUTHORIZED_UNCAPTURED') {
+          setRzpError(
+            'Payment is already authorized in sandbox and awaiting capture. Tap Sync Test Status shortly instead of retrying.'
+          );
+          return;
+        }
+      }
       const outcome = await razorpayTestService.executeCheckoutAndVerify({
         bookingId: resolvedBookingId,
         user,
@@ -587,12 +618,14 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setRzpError(err?.message || 'Unable to complete Razorpay Test payment.');
     } finally {
+      rzpLockRef.current = false;
       setRzpBusy(false);
     }
   };
 
   const handleSyncRazorpayTestStatus = async () => {
-    if (!resolvedBookingId || rzpBusy) return;
+    if (!resolvedBookingId || rzpBusy || rzpLockRef.current) return;
+    rzpLockRef.current = true;
     setRzpBusy(true);
     setRzpError('');
     setRzpInfo('');
@@ -610,6 +643,7 @@ export const Screen30_Payment = () => {
     } catch (err) {
       setRzpError(err?.message || 'Unable to sync Razorpay Test payment status.');
     } finally {
+      rzpLockRef.current = false;
       setRzpBusy(false);
     }
   };
@@ -697,7 +731,7 @@ export const Screen30_Payment = () => {
                       Captain: {b.driverName || 'Captain'} • Ref #{formatShortBookingRef(b.id)} • {pInfo?.paymentStatus || 'PENDING'}
                     </div>
                   </div>
-                  <div style={{ fontSize: '1rem', fontWeight: 900, color: '#235347', flexShrink: 0 }}>
+                  <div style={{ fontSize: '1rem', fontWeight: 900, color: 'var(--rm-green-text, #235347)', flexShrink: 0 }}>
                     ₹{b.estimatedCost || 0}
                   </div>
                 </button>
@@ -800,7 +834,7 @@ export const Screen30_Payment = () => {
                     Booking Ref: #{formatShortBookingRef(resolvedBookingId)}
                   </div>
                 </div>
-                <div style={{ fontSize: '1.9rem', fontWeight: 900, color: '#235347', lineHeight: 1, flexShrink: 0 }}>
+                <div style={{ fontSize: '1.9rem', fontWeight: 900, color: 'var(--rm-green-text, #235347)', lineHeight: 1, flexShrink: 0 }}>
                   {formatInrFromPaise(authoritativeAmountInPaise)}
                 </div>
               </div>
@@ -1126,10 +1160,10 @@ export const Screen30_Payment = () => {
                               fontWeight: 900,
                               color:
                                 testPaymentDoc.paymentStatus === PAYMENT_STATES.PAID
-                                  ? '#15803D'
+                                  ? 'var(--rm-success, #15803D)'
                                   : testPaymentDoc.paymentStatus === PAYMENT_STATES.FAILED
-                                    ? '#B91C1C'
-                                    : '#235347'
+                                    ? 'var(--rm-danger, #B91C1C)'
+                                    : 'var(--rm-green-text, #235347)'
                             }}
                           >
                             {testPaymentDoc.paymentStatus}
@@ -1241,7 +1275,7 @@ export const Screen30_Payment = () => {
       {bookingDoc && (
         <div
           style={{
-            padding: '12px 18px calc(18px + env(safe-area-inset-bottom, 0px)) 18px',
+            padding: '12px 18px calc(22px + env(safe-area-inset-bottom, 12px)) 18px',
             background: 'var(--rm-surface, #FFFFFF)',
             borderTop: '1px solid var(--rm-border, #C8E2CF)',
             display: 'flex',

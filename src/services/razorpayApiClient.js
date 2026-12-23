@@ -33,12 +33,18 @@ export async function callRazorpayBackend(
     apiBaseUrl = null,
     authUser = null,
     fetchImpl = null,
-    envObj = null
+    envObj = null,
+    timeoutMs = 15000
   } = {}
 ) {
   const fetcher = fetchImpl || (typeof fetch === 'function' ? fetch : null);
   if (!fetcher) {
     throw new Error('Network fetch client is unavailable in this environment.');
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const err = new Error('No internet connection. Please reconnect and try again.');
+    err.code = 'OFFLINE';
+    throw err;
   }
 
   const baseUrl = (apiBaseUrl || getPaymentBackendBaseUrl(envObj)).replace(/\/+$/, '');
@@ -53,17 +59,35 @@ export async function callRazorpayBackend(
       headers.Authorization = `Bearer ${token}`;
     }
 
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer =
+      controller && timeoutMs > 0
+        ? setTimeout(() => {
+            controller.abort();
+          }, timeoutMs)
+        : null;
+
     let response;
     try {
       response = await fetcher(`${baseUrl}${endpointPath}`, {
         method,
         headers,
+        ...(controller ? { signal: controller.signal } : {}),
         ...(body !== null ? { body: JSON.stringify(body) } : {})
       });
-    } catch {
+    } catch (netErr) {
+      if (netErr?.name === 'AbortError') {
+        const timeoutErr = new Error(
+          'Payment verification request timed out. Check your connection and tap Sync Test Payment Status.'
+        );
+        timeoutErr.code = 'NETWORK_TIMEOUT';
+        throw timeoutErr;
+      }
       throw new Error(
         `Cannot reach payment backend at ${baseUrl}. Ensure the Stage C5 server is running and reachable.`
       );
+    } finally {
+      if (timer) clearTimeout(timer);
     }
 
     let data = null;
