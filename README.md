@@ -9,7 +9,7 @@
 
 [![Capacitor Android](https://img.shields.io/badge/Android-Capacitor%208%20%2B%20Kotlin-0B2B26?style=for-the-badge&logo=android)](https://github.com/Rehanraza009/RideMesh)
 [![Leaflet OSM](https://img.shields.io/badge/Maps-Leaflet%20%2B%20OpenStreetMap-235347?style=for-the-badge&logo=openstreetmap)](https://github.com/Rehanraza009/RideMesh)
-[![Unit Tests](https://img.shields.io/badge/Node%20Tests-68%2F68%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
+[![Unit Tests](https://img.shields.io/badge/Node%20Tests-79%2F79%20Passing-163832?style=for-the-badge&logo=node.js)](https://github.com/Rehanraza009/RideMesh)
 [![Firebase](https://img.shields.io/badge/Backend-Firebase%20Auth%20%2B%20Firestore%20(Spark)-8EB69B?style=for-the-badge&logo=firebase)](https://github.com/Rehanraza009/RideMesh)
 
 </div>
@@ -56,18 +56,24 @@ flowchart TD
         MATCH["Multi-Factor Ride Matching Engine & SmartShare Split"]
         BOOK["Atomic Firestore Booking, Lifecycle & Seat Transaction Service"]
         PAY["Stage C1-C6 Payments, Earnings, Digital Receipts & Isolated Razorpay Test"]
+        TRACK["Stage D1 Foreground GPS Tracking, Quota Policy & Live Vehicle Markers"]
+        OTP_CLIENT["Stage D1 Hosted Dynamic 4-Digit OTP Client (Cold-Start Retries)"]
         CAP["Captain Rules & Registration Validation (Plate, Capacity & Access State)"]
         GEO["OpenStreetMap Nominatim + OSRM + Canonical Corridor Alignment"]
     end
 
-    subgraph L4["Backend Services (Firebase Spark Plan + Local Test Backend)"]
+    subgraph L4["Backend Services (Firebase Spark Plan + Hosted OTP & Local Test Backends)"]
         FIREBASE["Firebase Authentication + Cloud Firestore + Hardened Security Rules & Indexes"]
-        RZP_BE["Node.js/Express Razorpay Test Backend (Firebase Admin + HMAC-SHA256 + Razorpay SDK)"]
+        OTP_BE["Render Free OTP Backend (/api/otp/* — Crypto randomInt + HMAC-SHA256 + AES-256-GCM)"]
+        RZP_BE["Node.js/Express Razorpay Test Backend (Local QA Only — Disabled by Default)"]
     end
 
     L1 --> L2
     L2 --> L3
     L3 --> L4
+    TRACK --> FIREBASE
+    OTP_CLIENT --> OTP_BE
+    OTP_BE --> FIREBASE
     PAY --> RZP_BE
 ```
 
@@ -199,19 +205,41 @@ flowchart TD
 > - **Sandbox-Only Razorpay Mode:** Razorpay Checkout (`RAZORPAY_TEST`) is strictly isolated to local QA (`testPayments`, `"TEST — NOT A REAL PAYMENT"` receipts), requires explicit opt-in (`VITE_ENABLE_RAZORPAY_TEST=true`) and local backend + ADB reverse (`http://127.0.0.1:8787`), does not touch production `payments`/`earnings`, and disables real-money **Live Mode** (`rzp_live_*` rejected).  
 > - **Infrastructure & Spark Plan Scope:** No public HTTPS payment server or live webhook endpoint is deployed (`webhookConfigured: false`); Android builds are debug-signed APKs for local QA.
 
+### Stage D1 — Foreground Real-Time GPS Tracking & Hosted Dynamic 4-Digit OTP
+- **Adaptive Foreground GPS Tracking (`src/services/locationService.js`, `src/services/trackingRules.js`, `src/services/trackingCoordinator.js`, `src/services/rideTrackingService.js`, `src/hooks/useRideTracking.js`):**
+  - Captures live coordinates in the active WebView/Capacitor foreground session with quota-aware throttling (`15 s` moving publish cadence, `>= 20 m` movement threshold, `60 s` stationary heartbeat, `10 s` hard floor, `1000 m` accuracy cutoff, `80 m` low-accuracy indicator, `60 s` future skew clamp, and `75 s` / `150 s` delayed/offline freshness thresholds).
+  - Isolates shared and simultaneous rides cleanly: Captains publish to `rideTracking/{rideId}` only while at least one booking holds an eligible status (`CONFIRMED`, `ARRIVING`, `ARRIVED`, `IN_PROGRESS`), so cancelling/completing one co-passenger never breaks live tracking for remaining passengers and simultaneous rides never cross-publish.
+  - Cleans up GPS watchers, Firestore listeners, timers, and local tracking buffers cleanly on ride termination, logout, or account switch.
+- **Route Corrections & Live Vehicle Experience (`src/components/common/VehicleMarkerIcons.js`, `src/components/common/GoogleMapView.jsx`, `Screen15_ActiveRideTracking.jsx`, `Screen22_DriverDashboard.jsx`):**
+  - Resolved Captain-side pickup/drop swap & ride completed summary mismatches and added throttled OSRM route recalculation (`45 s` cooldown, `150 m` minimum movement, `120 s` error backoff) alongside real-time pickup distance/ETA readouts and custom Leaflet SVG vehicle icons (`Bike`, `Auto`, `Car Go`, `Car XL`).
+- **Hosted Cryptographic Dynamic 4-Digit OTP Backend (`server/src/otpApp.js`, `server/src/otpBackendService.js`, `server/src/otpCrypto.js`, `server/src/otpIndex.js`, `src/services/otpApiClient.js`, `render.yaml`):**
+  - Deployed as an isolated Node.js/Express Web Service on **Render Free Tier** (`https://ridemesh-otp-backend.onrender.com`) exposing strictly `/api/otp/*` (`GET /api/otp/health`, `POST /api/otp/issue`, `POST /api/otp/replace`, `GET /api/otp/passenger/:bookingId`, `POST /api/otp/verify`) with zero Razorpay routes mounted.
+  - Generates unbiased 4-digit OTPs (preserving leading zeros) via Node `crypto.randomInt(0, 10000)`, binds HKDF-SHA-256 subkeys to `{bookingId, bookingGeneration, rideId, passengerId, captainId}`, verifies via `crypto.timingSafeEqual` over HMAC-SHA-256 digests, and stores Passenger recovery ciphertexts using AES-256-GCM with booking AAD inside server-only Firestore `rideOtps` documents.
+  - Enforces `bookingGeneration` invalidation on cancel/rebook, `5` failed attempt lockouts (`300 s`), `21600 s` (6h) TTL, replacement cooldowns (`30 s`, max `5`), strict CORS allowlist, `Cache-Control: no-store`, IP + `(user, booking)` rate limits, idempotent verification (`idempotencyKey`), and Render free-tier cold-start retry tolerance (`25 s` timeout + automatic retry).
+- **Least-Privilege IAM & Deployed Firestore Isolation (`firestore.rules`):**
+  - Dedicated Render Firebase Admin service account scoped strictly to `Cloud Datastore User` (`roles/datastore.user`) and `Firebase Authentication Viewer`, enabling token revocation checks and Firestore OTP transactions without admin-wide privileges.
+  - Deployed Stage D1 `firestore.rules` restrict `rideTracking` reads to active ride participants only (preventing historical coordinate exposure after completion/cancellation) and lock `rideOtps` from all client reads/writes.
+
 ---
 
 ## Verification & Test Summary
 
-- **Node Unit & Backend Security Tests (`npm test`):** **68 / 68 passing** across 9 test files (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`, `test/earningsC3.test.js`, `test/transactionsC4.test.js`, `test/razorpayC5.test.js`, `test/stageC6Regression.test.js`), verifying offline/timeout aborts, checkout dismissal recovery, backend single-flight/verify-vs-cancel locks, historical fare immutability, malformed fare rejection, Dark Mode tokens, safe-area padding, and synchronous double-tap locks.
-- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **26 / 26 checks passing**, verifying Stage A–C6 security rules (participant-only reads, immutable financial fields, server-only `testPayments`, and denied client writes to `testPaymentByGatewayId`).
-- **Android Gradle Unit Tests & Physical Device QA (`ridemesh-8acbe`):** Android `testDebugUnitTest` passes alongside user-confirmed **23 / 23 Stage C6 physical-device checks** (13 default APK + 10 Razorpay sandbox APK), **10 / 10 targeted Stage C6 concurrency/security checks** on the rebuilt APKs, and prior Stage A–C5 physical-device checklists, plus Headless Chrome CDP smoke verification (`fatalEvents: 0`).
-- **Production Bundle & Android Build Hygiene:** Default `npm run build` (`VITE_ENABLE_RAZORPAY_TEST=false`) verified `DEFAULT_EMU_HITS=0`, `DEFAULT_SECRET_LIVE_HITS=0`, and `DEFAULT_127_8787_HITS=0`; dedicated sandbox debug build verified opt-in ADB-reverse URL (`SANDBOX_127_8787_HITS=1`, zero emulator/live secrets) before restoring default production assets.
+- **Node Unit & Backend Security Tests (`npm test`):** **79 / 79 passing** across 11 test files (`test/matching.test.js`, `test/captainStage1.test.js`, `test/paymentC1.test.js`, `test/paymentC2.test.js`, `test/liveBugsRegression.test.js`, `test/earningsC3.test.js`, `test/transactionsC4.test.js`, `test/razorpayC5.test.js`, `test/stageC6Regression.test.js`, `test/trackingD1.test.js`, `test/otpD1.test.js`), verifying GPS policy/quota/staleness, shared-ride tracking isolation, OSRM cooldowns, OTP cryptography, attempt lockouts, expiry, `bookingGeneration` invalidation, cold-start retries, payment locks, and UI tokens.
+- **Firebase Auth & Firestore Emulator Security Suite (`node test/firestoreRules.verify.mjs`):** **29 / 29 checks passing**, verifying Stage A–D1 security rules (participant-only `rideTracking` reads, blocked historical GPS reads on completed rides, server-only `rideOtps` lockdown, immutable financial fields, and server-only `testPayments`).
+- **Physical-Device Stage D1 QA (`ridemesh-8acbe` + Hosted Render OTP):** **45 / 45 user-confirmed checks passing** (`12/12` basic functionality & GPS, `17/17` OTP verification & security, `5/5` network & recovery, `11/11` ride completion & payments), building upon all Stage A–C6 regression checklists.
+- **Live Backend Probes, Cross-Booking Isolation & Headless Smoke:** Hosted `GET /api/otp/health` returned HTTP `200` (`ok: true`, `firebaseAdminReady: true`, `otpCryptoConfigured: true`, `sparkPlanCompatible: true`); live cross-booking isolation check returned `HTTP 403 UNAUTHORIZED_PASSENGER` (`hasOtp: false`); Headless Chrome CDP smoke verification recorded `fatalEvents: 0`.
+- **Production Bundle & Android Build Hygiene:** Default production Vite build (`VITE_ENABLE_RAZORPAY_TEST=false`, `VITE_FIREBASE_STORAGE_ENABLED=false`, `VITE_OTP_API_BASE_URL=https://ridemesh-otp-backend.onrender.com`) verified zero emulator leakage, zero private keys, and disabled local Razorpay fallback (`isRazorpayTestEnabled` requires `VITE_ENABLE_RAZORPAY_TEST === 'true'`). Android `assembleDebug` and `testDebugUnitTest` pass cleanly.
 
 ### Remaining Limitations
-- **Local Verification Backend & Inactive Webhooks:** The payment verification server runs locally on the developer workstation over `adb reverse` during QA rather than hosted HTTPS infrastructure, and webhook delivery remains inactive (`webhookConfigured: false`) without a public endpoint and live webhook secret.
-- **Live Payments Disabled:** Only Razorpay Test Mode (`rzp_test_*`) is implemented; real-money gateway settlement (`rzp_live_*`, `SERVER_VERIFIED` production earnings) is disabled on the Spark Free Plan.
-- **Spark-Plan Cursor Cap, Manual Settlement & Release Signing:** Client-side cursor backfills (`earningsAnalytics.js`, `transactionService.js`) remain safety-bounded (`20` pages = `5,000` documents per collection), Cash and Direct UPI remain manually Captain-confirmed, Android SAF/Share sheets depend on installed device providers, and Play Store release signing/App Check require dedicated production keys before public release.
+- **Render Free Tier Cold Starts:** Because the OTP backend runs on Render's Free Web Service, instances spin down after ~15 minutes of inactivity and may add ~20–30 s latency on the first request after idle (mitigated via automatic client retry and connecting states).
+- **Foreground GPS Tracking Only:** Live GPS publishing operates while the app is open in the foreground/WebView; native Android background service tracking when the screen is off or app is swiped away is not yet implemented.
+- **Firebase Spark Plan Quotas & Client Cursor Caps:** Operates within Firebase Spark Free Plan daily read/write/delete limits, public OSRM routing rate limits (throttled client-side), and safety-bounded `20`-page (`5,000`-document) cursor scans for earnings/transaction analytics.
+- **OTP Backend Dependency Maintenance:** `server/` carries documented moderate transitive `npm audit` advisories in upstream dependencies (no critical runtime exposure identified during Stage D1 audit; schedule dependency upgrades before commercial launch).
+- **Play Store Release Signing & App Check Missing:** Android builds are debug-signed APKs for QA (`app-debug.apk`); production keystore signing, R8/ProGuard hardening, and Firebase App Check are not yet enabled.
+- **Manual Confirmation for Cash & Direct UPI:** Offline Cash and Direct UPI settlements remain Captain-confirmed (`UNVERIFIED_MANUAL` / `DIRECT_UPI`), without automated bank or NPCI settlement verification.
+- **Live Real-Money Gateway & Webhooks Disabled:** Razorpay Test Mode (`rzp_test_*`) is disabled by default (`VITE_ENABLE_RAZORPAY_TEST=false`); live gateway settlement (`rzp_live_*`) and hosted payment webhooks (`webhookConfigured: false`) are inactive.
+- **Storage Disabled on Spark & Manual Captain KYC:** Firebase Storage remains disabled (`VITE_FIREBASE_STORAGE_ENABLED=false`); document uploads/RTO Parivahan API verification and Blaze-backed storage remain inactive.
+- **Stage D1 QA Scope (Not Full Production Launch):** Stage D1 completes live foreground GPS tracking and hosted dynamic OTP security; push notifications (FCM), native background tracking, automated disputes, and SLA-backed paid hosting remain out of scope until Stage D2+.
 
 ---
 
@@ -228,26 +256,30 @@ RideMesh/
 │           ├── java/com/ridemesh/app/MainActivity.kt # BridgeActivity, UPI & PDF plugins, insets, debug mixed-content
 │           └── assets/public/                        # Synced Vite production bundle (git-ignored)
 ├── public/ridemesh-logo.png                          # Public web logo & favicon
+├── render.yaml                                       # Render Free Web Service Blueprint for isolated OTP backend
 ├── scripts/
 │   └── emulatorApproveCaptain.mjs                    # Emulator-only synthetic Captain/Passenger seeder
-├── server/                                           # Stage C5 isolated Node.js/Express Razorpay Test backend
-│   ├── src/                                          # Config, Firebase Admin init, HMAC crypto, Express routes & service
-│   ├── .env.example                                  # Backend placeholder config (zero real credentials)
+├── server/                                           # Isolated backends (Render OTP /api/otp/* + local Razorpay Test)
+│   ├── src/                                          # otpApp, otpBackendService, otpCrypto, otpIndex, payment & Firebase Admin
+│   ├── .env.example                                  # Razorpay local test backend config template (zero secrets)
+│   ├── otp.env.example                               # Render OTP backend config template (zero secrets)
 │   └── package.json
 ├── src/
 │   ├── assets/                                       # RideMesh logo & Passenger vehicle category icons
 │   │   └── vehicles/                                 # bike.jpg, auto.png, car-go.png, car-xl.png
 │   ├── components/
 │   │   ├── captain/                                  # Captain headers, earnings dashboard & payment confirmations
-│   │   ├── common/                                   # Bottom nav, Leaflet OSM map, Logo, TransactionHistoryPanel, AndroidStatusBar
+│   │   ├── common/                                   # Bottom nav, Leaflet OSM map, VehicleMarkerIcons, Logo, Receipts UI
 │   │   ├── passenger/                                # Location search, trip, vehicle & SmartShare UI
 │   │   └── screens/
 │   │       ├── captain/                              # Stage 1 Captain onboarding & verification screens
 │   │       └── Screen1..Screen38                     # Splash, Auth, Tracking, Settlement, Captain & Digital Receipt views
 │   ├── context/RideMeshContext.jsx                   # Shared auth, realtime listeners, trip & routing state
 │   ├── firebase/                                     # Firebase config, Auth, Firestore helpers, aggregates & cursor scans
+│   ├── hooks/
+│   │   └── useRideTracking.js                        # Foreground Captain/Passenger GPS lifecycle & cleanup hook
 │   ├── i18n/                                         # 10-language i18next translations & config
-│   ├── services/                                     # Matching, geo, payment, earnings, transaction, PDF & Razorpay client services
+│   ├── services/                                     # Matching, geo, GPS tracking, OTP API, payments, earnings & PDF receipts
 │   ├── styles/captain.css                            # Scoped Forest Green styles for Captain UI
 │   ├── App.jsx                                       # Main router & role/auth guards
 │   └── main.jsx                                      # Vite + Bootstrap + i18n bootstrap
@@ -261,10 +293,12 @@ RideMesh/
 │   ├── razorpayC5.test.js                            # Stage C5 backend HTTP, HMAC, replay, capture & isolation tests
 │   ├── stageC6Regression.test.js                     # Stage C6 timeouts, concurrency locks, historical immutability & UI tokens
 │   ├── liveBugsRegression.test.js                    # Active ride tracking, route, UPI & UI regression tests
-│   └── firestoreRules.verify.mjs                     # 26-check Firebase Auth & Firestore Emulator security suite
+│   ├── trackingD1.test.js                            # Stage D1 GPS cadence, clock skew, staleness & shared-ride tests
+│   ├── otpD1.test.js                                 # Stage D1 OTP crypto, lockouts, rebooking, CORS & retry client tests
+│   └── firestoreRules.verify.mjs                     # 29-check Firebase Auth & Firestore Emulator security suite
 ├── .env.emulator                                     # Non-secret emulator mode flags for isolated test builds
 ├── .env.example                                      # Environment variable template (zero credentials)
-├── firestore.rules                                   # Production Stage A-C5 Firestore rules (incl. server-only testPayments)
+├── firestore.rules                                   # Production Stage A-D1 rules (tracking isolation + server-only rideOtps)
 ├── firestore.indexes.json                            # Deployed composite indexes (rides, requests, payments, earnings, testPayments)
 ├── storage.rules                                     # Owner-scoped Storage rules (for future Blaze activation)
 ├── firebase.json                                     # Firebase rules, indexes & emulator port config
@@ -297,10 +331,10 @@ npm run preview
 
 ### 3. Run Automated Tests & Security Verification
 ```bash
-# Unit, payment, earnings, transactions, PDF, Razorpay & Stage C6 regression tests (68/68)
+# Unit, GPS tracking, OTP crypto, payment, earnings, receipts & C6 regression tests (79/79)
 npm test
 
-# Firebase Auth + Firestore Emulator security & aggregation suite (26/26)
+# Firebase Auth + Firestore Emulator security & Stage D1 rules suite (29/29)
 # Requires local Firestore emulator on 127.0.0.1:8080 and Auth emulator on 127.0.0.1:9099
 node test/firestoreRules.verify.mjs
 ```
@@ -323,10 +357,21 @@ Copy `.env.example` to `.env` and populate your Firebase project (`ridemesh-8acb
 - `VITE_FIREBASE_MESSAGING_SENDER_ID`
 - `VITE_FIREBASE_APP_ID`
 - `VITE_FIREBASE_MEASUREMENT_ID`
+- `VITE_OTP_API_BASE_URL` *(Public Render HTTPS base URL, e.g. `https://ridemesh-otp-backend.onrender.com`; never secrets)*
 
 *(Keep `VITE_FIREBASE_STORAGE_ENABLED=false` and `VITE_ENABLE_RAZORPAY_TEST=false` by default while on the Spark Free Plan.)*
 
-### 6. Local Stage C5 Razorpay Sandbox Backend & USB ADB Setup (Optional QA)
+### 6. Hosted Stage D1 OTP Backend Configuration (Render Free Web Service)
+The dynamic 4-digit OTP backend runs independently using `render.yaml` (`rootDir: server`, `npm run start:otp`) and connects to `ridemesh-8acbe` with a least-privilege Firebase Admin service account (`Cloud Datastore User` + `Firebase Authentication Viewer`).
+1. Generate two independent 32+ byte random secrets locally and configure them directly in **Render Dashboard → Environment** (never commit secrets or service account JSON files):
+   - `FIREBASE_PROJECT_ID=ridemesh-8acbe`
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` *(secret)*
+   - `OTP_HMAC_SECRET` *(distinct 64-hex random secret)*
+   - `OTP_ENCRYPTION_KEY` *(distinct 64-hex random secret)*
+   - See `server/otp.env.example` for default policy limits (`OTP_MAX_ATTEMPTS=5`, `OTP_LOCKOUT_SECONDS=300`, `OTP_TTL_SECONDS=21600`, `ALLOWED_ORIGINS`).
+2. Verify readiness at `https://<your-render-service>.onrender.com/api/otp/health` (`ok: true`, `firebaseAdminReady: true`, `otpCryptoConfigured: true`).
+
+### 7. Local Stage C5 Razorpay Sandbox Backend & USB ADB Setup (Optional QA)
 1. Copy `server/.env.example` to `server/.env` and fill your Razorpay **Test Mode** credentials (`rzp_test_...`) and external Firebase Admin service account JSON path (stored outside the repository):
    - `RAZORPAY_TEST_MODE=true`
    - `RAZORPAY_KEY_ID=rzp_test_replace_with_your_test_key_id`
