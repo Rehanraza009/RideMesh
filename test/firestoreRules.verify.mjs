@@ -33,6 +33,9 @@ import {
 } from 'firebase/firestore';
 import { runRideMatching, formatLocalTime12h } from '../src/services/matchingEngine.js';
 import { resolveCoordinates } from '../src/services/geoUtils.js';
+import { initFirebaseAdmin } from '../server/src/firebaseAdmin.js';
+import { loadOtpBackendConfig } from '../server/src/config.js';
+import { createOtpBackendService } from '../server/src/otpBackendService.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'ridemesh-8acbe';
 
@@ -66,11 +69,48 @@ async function expectDenied(fn, label) {
 }
 
 async function runVerification() {
+  process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
+  process.env.FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
+  const adminInit = initFirebaseAdmin({ firebaseProjectId: PROJECT_ID });
+  if (!adminInit.ready) {
+    throw new Error(`Firestore emulator verification requires Admin SDK: ${adminInit.error}`);
+  }
+  const otpEmulatorService = createOtpBackendService({
+    db: adminInit.db,
+    fieldValue: adminInit.fieldValue,
+    config: loadOtpBackendConfig({
+      NODE_ENV: 'test',
+      FIREBASE_PROJECT_ID: PROJECT_ID,
+      OTP_HMAC_SECRET: 'e1f2a3b4c5d6e1f2a3b4c5d6e1f2a3b4c5d6e1f2a3b4c5d6e1f2a3b4c5d6e1f2',
+      OTP_ENCRYPTION_KEY: '9a8b7c6d5e4f9a8b7c6d5e4f9a8b7c6d5e4f9a8b7c6d5e4f9a8b7c6d5e4f9a8b',
+      OTP_MAX_ATTEMPTS: '5',
+      OTP_LOCKOUT_SECONDS: '300'
+    })
+  });
+
   const pClient = makeClient('passenger_client');
   const cClient = makeClient('captain_client');
   const anonClient = makeClient('anon_client');
   const outsiderClient = makeClient('outsider_client');
   const pendingCapClient = makeClient('pending_cap_client');
+
+  async function verifyBookingViaServerOtp(requestId, passengerUidArg, captainUidArg) {
+    const reqRef = doc(cClient.db, 'rideRequests', requestId);
+    const snap = await getDoc(reqRef);
+    const curStatus = String(snap.data()?.status || '').toUpperCase();
+    if (curStatus === 'ACCEPTED' || curStatus === 'ARRIVING') {
+      await setDoc(reqRef, { status: 'ARRIVED', arrivedAt: new Date().toISOString() }, { merge: true });
+    }
+    const issued = await otpEmulatorService.issueOrGetPassengerOtp({
+      bookingId: requestId,
+      actorUid: passengerUidArg
+    });
+    return otpEmulatorService.verifyOtpAndStartBooking({
+      bookingId: requestId,
+      actorUid: captainUidArg,
+      otp: issued.otp
+    });
+  }
 
   let passed = 0;
   const check = async (name, fn) => {
@@ -637,7 +677,18 @@ async function runVerification() {
           'invalid ACCEPTED -> DECLINED transition'
         );
 
-        await setDoc(doc(cClient.db, 'rideRequests', winnerId), { status: 'IN_PROGRESS' }, { merge: true });
+        // Captain cannot bypass server OTP to enter IN_PROGRESS or skip directly to COMPLETED from ACCEPTED/ARRIVED
+        await expectDenied(
+          () => setDoc(doc(cClient.db, 'rideRequests', winnerId), { status: 'IN_PROGRESS' }, { merge: true }),
+          'captain direct client IN_PROGRESS transition denied without server OTP'
+        );
+        await expectDenied(
+          () => setDoc(doc(cClient.db, 'rideRequests', winnerId), { status: 'COMPLETED' }, { merge: true }),
+          'captain skipping ACCEPTED -> COMPLETED without server OTP denied'
+        );
+
+        const winnerData = (await getDoc(doc(cClient.db, 'rideRequests', winnerId))).data();
+        await verifyBookingViaServerOtp(winnerId, winnerData.passengerId, captainUid);
         await setDoc(doc(cClient.db, 'rideRequests', winnerId), { status: 'COMPLETED' }, { merge: true });
         await setDoc(doc(cClient.db, 'rides', approvedRideId), { status: 'COMPLETED' }, { merge: true });
 
@@ -983,6 +1034,7 @@ async function runVerification() {
             seatsRequested: 1,
             estimatedCost: 33,
             status: 'PENDING',
+            bookingGeneration: Number(rSnap.data()?.bookingGeneration || 1) + 1,
             createdAt: rSnap.data()?.createdAt || new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             serverUpdatedAt: serverTimestamp()
@@ -1011,6 +1063,7 @@ async function runVerification() {
         seatsRequested: 1,
         estimatedCost: 33,
         status: 'PENDING',
+        bookingGeneration: 3,
         updatedAt: new Date().toISOString(),
         serverUpdatedAt: serverTimestamp()
       }, { merge: false });
@@ -1078,9 +1131,12 @@ async function runVerification() {
         'passenger completing rides doc prematurely denied'
       );
 
-      // Captain starts ride (IN_PROGRESS); Passenger STILL cannot complete it prematurely
-      await setDoc(doc(cClient.db, 'rideRequests', bgReqId), { status: 'IN_PROGRESS' }, { merge: true });
-      await setDoc(doc(cClient.db, 'rides', bgRideId), { status: 'IN_PROGRESS' }, { merge: true });
+      // Direct client IN_PROGRESS bypass rejected; server OTP verification starts ride atomically
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'rides', bgRideId), { status: 'IN_PROGRESS' }, { merge: true }),
+        'captain direct rides doc IN_PROGRESS bypass denied'
+      );
+      await verifyBookingViaServerOtp(bgReqId, passengerUid, captainUid);
 
       await expectDenied(
         () => setDoc(doc(pClient.db, 'rideRequests', bgReqId), { status: 'COMPLETED' }, { merge: true }),
@@ -1290,7 +1346,8 @@ async function runVerification() {
       await expectDenied(() => deleteDoc(doc(pClient.db, 'payments', bgReqId)), 'passenger deleting payment denied');
       await expectDenied(() => deleteDoc(doc(cClient.db, 'payments', bgReqId)), 'captain deleting payment denied');
 
-      // Concurrent payment creation: complete c1PendingReqId then fire 2 parallel creations -> strictly 1 succeeds
+      // Concurrent payment creation: complete c1PendingReqId (after OTP start) then fire 2 parallel creations -> strictly 1 succeeds
+      await verifyBookingViaServerOtp(c1PendingReqId, passengerUid, captainUid);
       await setDoc(doc(cClient.db, 'rideRequests', c1PendingReqId), { status: 'COMPLETED' }, { merge: true });
       await setDoc(doc(cClient.db, 'rides', c1AcceptedRideRef.id), { status: 'COMPLETED' }, { merge: true });
       c1CashReqId = c1PendingReqId;
@@ -1685,6 +1742,7 @@ async function runVerification() {
         });
         tx.update(doc(cClient.db, 'rideRequests', c1TestReqId), { status: 'ACCEPTED' });
       });
+      await verifyBookingViaServerOtp(c1TestReqId, passengerUid, captainUid);
       await setDoc(doc(cClient.db, 'rideRequests', c1TestReqId), { status: 'COMPLETED' }, { merge: true });
       await setDoc(doc(cClient.db, 'rides', legacyRideRef.id), { status: 'COMPLETED' }, { merge: true });
 
@@ -2167,14 +2225,20 @@ async function runVerification() {
       assert.equal(acceptedSnap.data().pickupPoint, 'Jamia Millia Islamia');
       assert.equal(acceptedSnap.data().captainFrom, 'Okhla Vihar Metro');
 
-      // Sequential Captain lifecycle transitions: ARRIVING -> ARRIVED -> IN_PROGRESS -> COMPLETED
-      for (const nextStatus of ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED']) {
+      // Sequential Captain lifecycle transitions: ARRIVING -> ARRIVED -> (Server OTP) IN_PROGRESS -> COMPLETED
+      for (const nextStatus of ['ARRIVING', 'ARRIVED']) {
         await setDoc(doc(cClient.db, 'rides', corridorRideRef.id), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
         await setDoc(doc(cClient.db, 'rideRequests', jamiaReqId), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
         const passView = await getDoc(doc(pClient.db, 'rideRequests', jamiaReqId));
         assert.equal(passView.data().status, nextStatus);
         assert.equal(passView.data().from, 'Jamia Millia Islamia');
       }
+      await verifyBookingViaServerOtp(jamiaReqId, passengerUid, captainUid);
+      await setDoc(doc(cClient.db, 'rideRequests', jamiaReqId), { status: 'COMPLETED', updatedAt: new Date().toISOString() }, { merge: true });
+      await setDoc(doc(cClient.db, 'rides', corridorRideRef.id), { status: 'COMPLETED', updatedAt: new Date().toISOString() }, { merge: true });
+      const jamiaCompView = await getDoc(doc(pClient.db, 'rideRequests', jamiaReqId));
+      assert.equal(jamiaCompView.data().status, 'COMPLETED');
+      assert.equal(jamiaCompView.data().from, 'Jamia Millia Islamia');
 
       // Backward transition after IN_PROGRESS/COMPLETED must stay denied by rules
       await expectDenied(
@@ -2295,10 +2359,13 @@ async function runVerification() {
         });
         tx.update(qRef, { status: 'ACCEPTED', acceptedAt: new Date().toISOString() });
       });
-      for (const nextStatus of ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED']) {
+      for (const nextStatus of ['ARRIVING', 'ARRIVED']) {
         await setDoc(doc(cClient.db, 'rides', c3ConfirmRideRef.id), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
         await setDoc(doc(cClient.db, 'rideRequests', c3ReqId), { status: nextStatus, updatedAt: new Date().toISOString() }, { merge: true });
       }
+      await verifyBookingViaServerOtp(c3ReqId, passengerUid, captainUid);
+      await setDoc(doc(cClient.db, 'rideRequests', c3ReqId), { status: 'COMPLETED', updatedAt: new Date().toISOString() }, { merge: true });
+      await setDoc(doc(cClient.db, 'rides', c3ConfirmRideRef.id), { status: 'COMPLETED', updatedAt: new Date().toISOString() }, { merge: true });
       const c3Now = new Date().toISOString();
       await setDoc(doc(pClient.db, 'payments', c3ReqId), {
         paymentId: c3ReqId,
@@ -2558,6 +2625,490 @@ async function runVerification() {
         () => setDoc(doc(pClient.db, 'testPaymentByGatewayId', 'pay_any'), { bookingId: testBookingId }),
         'client write testPaymentByGatewayId denied'
       );
+    });
+
+    // 27. Stage D1: Canonical Real-Time GPS Tracking Authorization, Validation & Shared-Ride Isolation
+    let d1RideId = '';
+    await check('Stage D1: restricts live GPS publishing to verified ride Captain and reads to active booked Passengers only', async () => {
+      const outsiderUid = outsiderClient.auth.currentUser?.uid || '';
+      assert.ok(outsiderUid, 'Expected signed-in outsider UID');
+
+      const d1RideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        vehicleCategory: 'cab',
+        vehicle: 'Hyundai i20',
+        from: 'Botanical Garden Metro Station',
+        to: 'Noida Sector 62',
+        fromCoords: { lat: 28.5644, lng: 77.3344 },
+        toCoords: { lat: 28.628, lng: 77.3649 },
+        totalSeats: 3,
+        availableSeats: 3,
+        occupiedSeats: 0,
+        seatsLeft: 3,
+        pricePerPassenger: 60,
+        cost: 60,
+        status: 'SCHEDULED',
+        createdAt: new Date().toISOString()
+      });
+      d1RideId = d1RideRef.id;
+
+      // Captain CANNOT publish tracking while ride is still SCHEDULED (not accepted/active)
+      const nowCaptured = Date.now();
+      await expectDenied(
+        () =>
+          setDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+            rideId: d1RideId,
+            captainId: captainUid,
+            latitude: 28.5644,
+            longitude: 77.3344,
+            accuracy: 12,
+            heading: 45,
+            speed: 7.5,
+            capturedAt: nowCaptured,
+            trackingActive: true,
+            updatedAt: serverTimestamp()
+          }),
+        'captain tracking denied while ride is SCHEDULED'
+      );
+
+      // Passenger requests ride (PENDING) -> still CANNOT read rideTracking
+      const pReqId = `${d1RideId}_${passengerUid}`;
+      await setDoc(doc(pClient.db, 'rideRequests', pReqId), {
+        rideId: d1RideId,
+        passengerId: passengerUid,
+        passengerName: 'Aarav',
+        driverId: captainUid,
+        from: 'Botanical Garden Metro Station',
+        pickupPoint: 'Botanical Garden Metro Station',
+        destination: 'Noida Sector 62',
+        seatsRequested: 1,
+        estimatedCost: 60,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      await expectDenied(
+        () => getDoc(doc(pClient.db, 'rideTracking', d1RideId)),
+        'PENDING passenger denied reading rideTracking'
+      );
+
+      // Captain atomically accepts Passenger -> ride becomes CONFIRMED
+      await runTransaction(cClient.db, async (tx) => {
+        const rideSnap = await tx.get(doc(cClient.db, 'rides', d1RideId));
+        const rData = rideSnap.data();
+        tx.update(doc(cClient.db, 'rideRequests', pReqId), {
+          status: 'ACCEPTED',
+          acceptedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        });
+        tx.update(doc(cClient.db, 'rides', d1RideId), {
+          availableSeats: rData.availableSeats - 1,
+          seatsLeft: rData.availableSeats - 1,
+          occupiedSeats: rData.occupiedSeats + 1,
+          status: 'CONFIRMED',
+          lastBookingRequestId: pReqId,
+          updatedAt: new Date().toISOString()
+        });
+      });
+
+      // Captain CAN publish valid tracking doc with serverTimestamp()
+      await setDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+        rideId: d1RideId,
+        captainId: captainUid,
+        latitude: 28.565,
+        longitude: 77.335,
+        accuracy: 15,
+        heading: 80,
+        speed: 9.0,
+        capturedAt: nowCaptured + 5000,
+        trackingActive: true,
+        updatedAt: serverTimestamp()
+      });
+
+      // Booked Passenger reads the single shared rideTracking doc; unauthenticated, outsider, and list queries denied
+      const pTrackSnap = await getDoc(doc(pClient.db, 'rideTracking', d1RideId));
+      assert.equal(pTrackSnap.exists(), true);
+      assert.equal(pTrackSnap.data().latitude, 28.565);
+
+      await expectDenied(
+        () => getDoc(doc(anonClient.db, 'rideTracking', d1RideId)),
+        'unauthenticated user reading rideTracking denied'
+      );
+      await expectDenied(
+        () => getDoc(doc(outsiderClient.db, 'rideTracking', d1RideId)),
+        'unrelated authenticated user reading rideTracking denied'
+      );
+      await expectDenied(
+        () => getDocs(collection(pClient.db, 'rideTracking')),
+        'broad collection list on rideTracking denied'
+      );
+
+      // Passenger CANNOT publish/overwrite Captain coordinates; Captain cannot inject PII, bad coords, stale timestamp, or fake updatedAt
+      await expectDenied(
+        () =>
+          setDoc(doc(pClient.db, 'rideTracking', d1RideId), {
+            rideId: d1RideId,
+            captainId: passengerUid,
+            latitude: 28.57,
+            longitude: 77.34,
+            accuracy: 10,
+            capturedAt: nowCaptured + 10000,
+            trackingActive: true,
+            updatedAt: serverTimestamp()
+          }),
+        'passenger writing rideTracking denied'
+      );
+      await expectDenied(
+        () =>
+          updateDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+            latitude: 95,
+            capturedAt: nowCaptured + 20000,
+            updatedAt: serverTimestamp()
+          }),
+        'invalid latitude (>90) denied'
+      );
+      await expectDenied(
+        () =>
+          updateDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+            latitude: 28.57,
+            capturedAt: nowCaptured + 20000,
+            passengerDestination: 'Secret Home',
+            updatedAt: serverTimestamp()
+          }),
+        'unexpected PII field in rideTracking denied'
+      );
+      await expectDenied(
+        () =>
+          updateDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+            latitude: 28.57,
+            capturedAt: nowCaptured + 1000,
+            updatedAt: serverTimestamp()
+          }),
+        'out-of-order capturedAt denied'
+      );
+      await expectDenied(
+        () =>
+          updateDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+            latitude: 28.57,
+            capturedAt: Date.now() + 600000,
+            updatedAt: serverTimestamp()
+          }),
+        'excessively future capturedAt (+10m) poisoning denied'
+      );
+      await expectDenied(
+        () =>
+          updateDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+            latitude: 28.57,
+            capturedAt: nowCaptured + 25000,
+            updatedAt: new Date().toISOString()
+          }),
+        'client-forged updatedAt string (non-serverTimestamp) denied'
+      );
+      await expectDenied(
+        () =>
+          setDoc(doc(pendingCapClient.db, 'rideTracking', d1RideId), {
+            rideId: d1RideId,
+            captainId: pendingCapClient.auth.currentUser.uid,
+            latitude: 28.57,
+            longitude: 77.34,
+            accuracy: 10,
+            capturedAt: nowCaptured + 30000,
+            trackingActive: true,
+            updatedAt: serverTimestamp()
+          }),
+        'pending captain hijacking rideTracking denied'
+      );
+
+      // Shared ride: Second Passenger (outsider) joins ride -> can read while ACCEPTED, then cancelled -> IMMEDIATELY DENIED
+      const outReqId = `${d1RideId}_${outsiderUid}`;
+      await setDoc(doc(outsiderClient.db, 'rideRequests', outReqId), {
+        rideId: d1RideId,
+        passengerId: outsiderUid,
+        passengerName: 'Second Rider',
+        driverId: captainUid,
+        from: 'Botanical Garden Metro Station',
+        pickupPoint: 'Botanical Garden Metro Station',
+        destination: 'Noida Sector 62',
+        seatsRequested: 1,
+        estimatedCost: 60,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      await runTransaction(cClient.db, async (tx) => {
+        const rideSnap = await tx.get(doc(cClient.db, 'rides', d1RideId));
+        const rData = rideSnap.data();
+        tx.update(doc(cClient.db, 'rideRequests', outReqId), {
+          status: 'ACCEPTED',
+          acceptedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        });
+        tx.update(doc(cClient.db, 'rides', d1RideId), {
+          availableSeats: rData.availableSeats - 1,
+          seatsLeft: rData.availableSeats - 1,
+          occupiedSeats: rData.occupiedSeats + 1,
+          status: 'CONFIRMED',
+          lastBookingRequestId: outReqId,
+          updatedAt: new Date().toISOString()
+        });
+      });
+
+      const outReadAccepted = await getDoc(doc(outsiderClient.db, 'rideTracking', d1RideId));
+      assert.equal(outReadAccepted.exists(), true);
+
+      // Cancel Second Passenger atomically -> subsequent read must fail
+      await runTransaction(outsiderClient.db, async (tx) => {
+        const rideSnap = await tx.get(doc(outsiderClient.db, 'rides', d1RideId));
+        const rData = rideSnap.data();
+        tx.update(doc(outsiderClient.db, 'rideRequests', outReqId), {
+          status: 'CANCELLED',
+          cancelReason: 'Changed plan',
+          updatedAt: new Date().toISOString()
+        });
+        tx.update(doc(outsiderClient.db, 'rides', d1RideId), {
+          availableSeats: rData.availableSeats + 1,
+          seatsLeft: rData.availableSeats + 1,
+          occupiedSeats: rData.occupiedSeats - 1,
+          lastBookingRequestId: outReqId,
+          updatedAt: new Date().toISOString()
+        });
+      });
+      await expectDenied(
+        () => getDoc(doc(outsiderClient.db, 'rideTracking', d1RideId)),
+        'cancelled passenger denied subsequent rideTracking read'
+      );
+
+      // Shared ride independence: first Passenger (pClient) remains eligible and Captain continues publishing
+      await updateDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+        latitude: 28.571,
+        longitude: 77.341,
+        capturedAt: Date.now() + 10000,
+        trackingActive: true,
+        updatedAt: serverTimestamp()
+      });
+      const pStillReads = await getDoc(doc(pClient.db, 'rideTracking', d1RideId));
+      assert.equal(pStillReads.exists(), true);
+      assert.equal(pStillReads.data().latitude, 28.571);
+    });
+
+    // 28. Stage D1: Post-Completion/Cancellation Write Denial, Failed-Cleanup Cut-off & Captain Cleanup
+    await check('Stage D1: denies location publishing and passenger reads after COMPLETED/CANCELLED (even if cleanup fails) and permits Captain cleanup', async () => {
+      await verifyBookingViaServerOtp(`${d1RideId}_${passengerUid}`, passengerUid, captainUid);
+      await updateDoc(doc(cClient.db, 'rides', d1RideId), {
+        status: 'COMPLETED',
+        updatedAt: new Date().toISOString()
+      });
+
+      // Captain can no longer publish coordinates after completion
+      await expectDenied(
+        () =>
+          updateDoc(doc(cClient.db, 'rideTracking', d1RideId), {
+            latitude: 28.628,
+            longitude: 77.3649,
+            capturedAt: Date.now() + 15000,
+            trackingActive: true,
+            updatedAt: serverTimestamp()
+          }),
+        'captain location update after COMPLETED denied'
+      );
+
+      // Passenger can no longer read rideTracking after COMPLETED (even before cleanup/delete)
+      await expectDenied(
+        () => getDoc(doc(pClient.db, 'rideTracking', d1RideId)),
+        'passenger reading rideTracking after COMPLETED denied'
+      );
+
+      // Simulate CANCELLED ride where tracking cleanup failed (rideTracking doc remains present):
+      const cancelRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Verified Captain',
+        vehicleCategory: 'cab',
+        vehicle: 'Hyundai i20',
+        from: 'Pari Chowk Metro Station',
+        to: 'Noida Sector 62',
+        fromCoords: { lat: 28.4744, lng: 77.504 },
+        toCoords: { lat: 28.628, lng: 77.3649 },
+        totalSeats: 2,
+        availableSeats: 2,
+        occupiedSeats: 0,
+        seatsLeft: 2,
+        pricePerPassenger: 80,
+        cost: 80,
+        status: 'SCHEDULED',
+        createdAt: new Date().toISOString()
+      });
+      const cancelRideId = cancelRideRef.id;
+      const cReqId = `${cancelRideId}_${passengerUid}`;
+      await setDoc(doc(pClient.db, 'rideRequests', cReqId), {
+        rideId: cancelRideId,
+        passengerId: passengerUid,
+        passengerName: 'Aarav',
+        driverId: captainUid,
+        from: 'Pari Chowk Metro Station',
+        pickupPoint: 'Pari Chowk Metro Station',
+        destination: 'Noida Sector 62',
+        seatsRequested: 1,
+        estimatedCost: 80,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      await runTransaction(cClient.db, async (tx) => {
+        const rSnap = await tx.get(doc(cClient.db, 'rides', cancelRideId));
+        const rD = rSnap.data();
+        tx.update(doc(cClient.db, 'rideRequests', cReqId), {
+          status: 'ACCEPTED',
+          acceptedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        });
+        tx.update(doc(cClient.db, 'rides', cancelRideId), {
+          availableSeats: rD.availableSeats - 1,
+          seatsLeft: rD.availableSeats - 1,
+          occupiedSeats: rD.occupiedSeats + 1,
+          status: 'CONFIRMED',
+          lastBookingRequestId: cReqId,
+          updatedAt: new Date().toISOString()
+        });
+      });
+      await setDoc(doc(cClient.db, 'rideTracking', cancelRideId), {
+        rideId: cancelRideId,
+        captainId: captainUid,
+        latitude: 28.48,
+        longitude: 77.51,
+        accuracy: 10,
+        capturedAt: Date.now() + 5000,
+        trackingActive: true,
+        updatedAt: serverTimestamp()
+      });
+      // Ride transitions to CANCELLED without deleting rideTracking/{cancelRideId}
+      await updateDoc(doc(cClient.db, 'rides', cancelRideId), {
+        status: 'CANCELLED',
+        updatedAt: new Date().toISOString()
+      });
+      await expectDenied(
+        () => getDoc(doc(pClient.db, 'rideTracking', cancelRideId)),
+        'accepted passenger denied reading historical rideTracking after CANCELLED even if cleanup failed'
+      );
+      await expectDenied(
+        () =>
+          updateDoc(doc(cClient.db, 'rideTracking', cancelRideId), {
+            latitude: 28.49,
+            capturedAt: Date.now() + 20000,
+            updatedAt: serverTimestamp()
+          }),
+        'captain location write after CANCELLED denied'
+      );
+
+      // Passenger cannot delete rideTracking; owning Captain CAN delete for data minimization cleanup
+      await expectDenied(
+        () => deleteDoc(doc(pClient.db, 'rideTracking', d1RideId)),
+        'passenger deleting rideTracking denied'
+      );
+      await deleteDoc(doc(cClient.db, 'rideTracking', d1RideId));
+      await deleteDoc(doc(cClient.db, 'rideTracking', cancelRideId));
+      const deletedSnap = await getDoc(doc(cClient.db, 'rideTracking', d1RideId));
+      assert.equal(deletedSnap.exists(), false);
+    });
+
+    await check('Stage D1 OTP: denies client bookingOtps access, blocks IN_PROGRESS bypass & isolates shared bookings', async () => {
+      const otpRideRef = await addDoc(collection(cClient.db, 'rides'), {
+        driverId: captainUid,
+        driverName: 'Vikram Singh',
+        vehicleCategory: 'cab',
+        availableSeats: 2,
+        totalSeats: 2,
+        occupiedSeats: 0,
+        pricePerPassenger: 80,
+        status: 'SCHEDULED',
+        from: 'Pari Chowk',
+        to: 'Noida Sector 62',
+        createdAt: new Date().toISOString()
+      });
+      const sharedRideId = otpRideRef.id;
+      const b1Id = `${sharedRideId}_${passengerUid}`;
+      const b2Id = `${sharedRideId}_${outsiderUid}`;
+
+      await setDoc(doc(pClient.db, 'rideRequests', b1Id), {
+        rideId: sharedRideId,
+        passengerId: passengerUid,
+        driverId: captainUid,
+        seatsRequested: 1,
+        estimatedCost: 80,
+        bookingGeneration: 1,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      await setDoc(doc(outsiderClient.db, 'rideRequests', b2Id), {
+        rideId: sharedRideId,
+        passengerId: outsiderUid,
+        driverId: captainUid,
+        seatsRequested: 1,
+        estimatedCost: 80,
+        bookingGeneration: 1,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+
+      for (const reqId of [b1Id, b2Id]) {
+        await runTransaction(cClient.db, async (tx) => {
+          const rRef = doc(cClient.db, 'rides', sharedRideId);
+          const qRef = doc(cClient.db, 'rideRequests', reqId);
+          const rSnap = await tx.get(rRef);
+          tx.update(rRef, {
+            availableSeats: rSnap.data().availableSeats - 1,
+            seatsLeft: rSnap.data().availableSeats - 1,
+            occupiedSeats: rSnap.data().occupiedSeats + 1,
+            status: 'CONFIRMED',
+            lastBookingRequestId: reqId
+          });
+          tx.update(qRef, { status: 'ACCEPTED', acceptedAt: new Date().toISOString() });
+        });
+        await setDoc(doc(cClient.db, 'rideRequests', reqId), { status: 'ARRIVED', arrivedAt: new Date().toISOString() }, { merge: true });
+      }
+
+      const otp1 = await otpEmulatorService.issueOrGetPassengerOtp({ bookingId: b1Id, actorUid: passengerUid });
+      const otp2 = await otpEmulatorService.issueOrGetPassengerOtp({ bookingId: b2Id, actorUid: outsiderUid });
+      assert.equal(/^\d{4}$/.test(otp1.otp), true);
+      assert.equal(/^\d{4}$/.test(otp2.otp), true);
+
+      for (const clientDb of [pClient.db, cClient.db, outsiderClient.db]) {
+        await expectDenied(
+          () => getDoc(doc(clientDb, 'bookingOtps', b1Id)),
+          'direct client read of bookingOtps denied'
+        );
+        await expectDenied(
+          () => setDoc(doc(clientDb, 'bookingOtps', b1Id), { failedAttempts: 0 }, { merge: true }),
+          'direct client write to bookingOtps denied'
+        );
+      }
+
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'rideRequests', b1Id), { status: 'IN_PROGRESS', otpVerified: true }, { merge: true }),
+        'captain direct otpVerified/IN_PROGRESS tamper denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'rideRequests', b1Id), { status: 'IN_PROGRESS' }, { merge: true }),
+        'passenger direct IN_PROGRESS tamper denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'rides', sharedRideId), { status: 'IN_PROGRESS', otpVerifiedCount: 1 }, { merge: true }),
+        'captain direct rides IN_PROGRESS/otpVerifiedCount tamper denied'
+      );
+
+      await otpEmulatorService.verifyOtpAndStartBooking({
+        bookingId: b1Id,
+        actorUid: captainUid,
+        otp: otp1.otp
+      });
+      const b1After = await getDoc(doc(pClient.db, 'rideRequests', b1Id));
+      const b2After = await getDoc(doc(outsiderClient.db, 'rideRequests', b2Id));
+      assert.equal(b1After.data().status, 'IN_PROGRESS');
+      assert.equal(b1After.data().otpVerified, true);
+      assert.equal(b2After.data().status, 'ARRIVED');
+      assert.notEqual(b2After.data().otpVerified, true);
     });
 
     console.log(`\nALL ${passed} FIRESTORE SECURITY RULE & AUTH EMULATOR CHECKS PASSED!`);

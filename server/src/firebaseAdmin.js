@@ -14,6 +14,7 @@ export function initFirebaseAdmin(config) {
       app: existing,
       auth: existing.auth(),
       db: existing.firestore(),
+      fieldValue: admin.firestore.FieldValue,
       mode: process.env.FIRESTORE_EMULATOR_HOST ? 'emulator' : 'service-account'
     };
   }
@@ -27,7 +28,14 @@ export function initFirebaseAdmin(config) {
         credential: admin.credential.cert(parsed),
         projectId: parsed.project_id || projectId
       });
-      return { ready: true, app, auth: app.auth(), db: app.firestore(), mode: 'service-account-json' };
+      return {
+        ready: true,
+        app,
+        auth: app.auth(),
+        db: app.firestore(),
+        fieldValue: admin.firestore.FieldValue,
+        mode: 'service-account-json'
+      };
     }
 
     if (config?.firebaseServiceAccountPath) {
@@ -43,12 +51,26 @@ export function initFirebaseAdmin(config) {
         credential: admin.credential.cert(parsed),
         projectId: parsed.project_id || projectId
       });
-      return { ready: true, app, auth: app.auth(), db: app.firestore(), mode: 'service-account-file' };
+      return {
+        ready: true,
+        app,
+        auth: app.auth(),
+        db: app.firestore(),
+        fieldValue: admin.firestore.FieldValue,
+        mode: 'service-account-file'
+      };
     }
 
     if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) {
       const app = admin.initializeApp({ projectId });
-      return { ready: true, app, auth: app.auth(), db: app.firestore(), mode: 'emulator' };
+      return {
+        ready: true,
+        app,
+        auth: app.auth(),
+        db: app.firestore(),
+        fieldValue: admin.firestore.FieldValue,
+        mode: 'emulator'
+      };
     }
 
     if (process.env.GOOGLE_APPLICATION_CREDENTIALS && fs.existsSync(process.env.GOOGLE_APPLICATION_CREDENTIALS)) {
@@ -56,7 +78,14 @@ export function initFirebaseAdmin(config) {
         credential: admin.credential.applicationDefault(),
         projectId
       });
-      return { ready: true, app, auth: app.auth(), db: app.firestore(), mode: 'adc' };
+      return {
+        ready: true,
+        app,
+        auth: app.auth(),
+        db: app.firestore(),
+        fieldValue: admin.firestore.FieldValue,
+        mode: 'adc'
+      };
     }
 
     return {

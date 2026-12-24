@@ -9,7 +9,17 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { OSM_TILE_CONFIG } from '../../config/maps';
 import { resolveCoordinates, estimateRoadDistanceKm, estimateDrivingMinutes } from '../../services/geoUtils';
-import { Plus, Minus, Compass } from 'lucide-react';
+import {
+  computeMovementBearingDegrees,
+  distanceBetweenCoordsMeters,
+  isValidCoordinatePair,
+  lerpCoordinate
+} from '../../services/trackingRules';
+import {
+  buildVehicleLeafletIcon,
+  normalizeMarkerVehicleType
+} from './VehicleMarkerIcons';
+import { Plus, Minus, Compass, LocateFixed } from 'lucide-react';
 
 // In-memory route cache so duplicate origin/destination renders reuse OSRM geometry
 const osrmRouteCache = new Map();
@@ -52,12 +62,23 @@ function buildHubIcon(label, isSelected) {
   });
 }
 
-function buildCarIcon() {
+function buildCarIcon(heading = null, isLive = true) {
+  const rotation = typeof heading === 'number' && Number.isFinite(heading) ? heading : 0;
+  const ringBg = isLive ? '#0B2B26' : '#475569';
+  const border = isLive ? '#35D6B0' : '#CBD5E1';
+  const pulseSpan = isLive
+    ? `<span style="position:absolute;inset:-6px;border-radius:50%;background:rgba(53,214,176,0.28);"></span>`
+    : '';
   return L.divIcon({
     className: 'rm-osm-car-marker',
-    html: `<div style="width:28px;height:28px;border-radius:50%;background:#0B2B26;border:2.5px solid #DAF1DE;display:flex;align-items:center;justify-content:center;color:#DAF1DE;font-size:13px;font-weight:900;box-shadow:0 4px 12px rgba(5,31,32,0.45);">C</div>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14]
+    html: `<div style="position:relative;width:32px;height:32px;display:flex;align-items:center;justify-content:center;">
+      ${pulseSpan}
+      <div style="width:30px;height:30px;border-radius:50%;background:${ringBg};border:2.5px solid ${border};display:flex;align-items:center;justify-content:center;color:#DAF1DE;font-size:13px;font-weight:900;box-shadow:0 4px 12px rgba(5,31,32,0.45);transform:rotate(${rotation}deg);">
+        ▲
+      </div>
+    </div>`,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16]
   });
 }
 
@@ -88,14 +109,31 @@ export const GoogleMapView = ({
   fromCoords = null,
   toCoords = null,
   distanceKm = null,
-  durationMin = null
+  durationMin = null,
+  badgeLabel = null,
+  captainLocation = null,
+  vehicleCategory = '',
+  vehicleLabel = '',
+  approachRouteCoords = null,
+  approachTargetKind = 'pickup',
+  followCaptain = false,
+  onFollowChange = null
 }) => {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const tileLayerRef = useRef(null);
   const overlayLayerRef = useRef(null);
+  const captainMarkerRef = useRef(null);
+  const captainAccuracyCircleRef = useRef(null);
+  const approachPolylineRef = useRef(null);
+  const animFrameRef = useRef(null);
+  const animatedPosRef = useRef(null);
+  const stableHeadingRef = useRef(0);
+  const currentZoomRef = useRef(zoom);
   const onLocationChangeRef = useRef(onLocationChange);
   onLocationChangeRef.current = onLocationChange;
+  const onFollowChangeRef = useRef(onFollowChange);
+  onFollowChangeRef.current = onFollowChange;
   const userInteractedRef = useRef(false);
   const programmaticMoveRef = useRef(false);
   const lastCenteredKeyRef = useRef('');
@@ -107,6 +145,11 @@ export const GoogleMapView = ({
   const [routeGeometry, setRouteGeometry] = useState([]);
   const [liveRouteStats, setLiveRouteStats] = useState(null);
   const [usingFallbackTiles, setUsingFallbackTiles] = useState(false);
+
+  const markerVehicleType = useMemo(
+    () => normalizeMarkerVehicleType(vehicleCategory, vehicleLabel),
+    [vehicleCategory, vehicleLabel]
+  );
 
   const effectiveFrom = fromLocation || origin || null;
   const effectiveTo = toLocation || destination || null;
@@ -124,16 +167,18 @@ export const GoogleMapView = ({
     if (fromCoords?.lat && fromCoords?.lng) return fromCoords;
     if (effectiveFrom) return resolveCoordinates(effectiveFrom);
     if (driverRoute?.fromCoords) return driverRoute.fromCoords;
-    return resolveCoordinates('Galgotias University');
-  }, [hasRouteRequest, fromCoords, effectiveFrom, driverRoute]);
+    if (mode === 'home-driver') return resolveCoordinates('Galgotias University');
+    return null;
+  }, [hasRouteRequest, fromCoords, effectiveFrom, driverRoute, mode]);
 
   const resolvedDest = useMemo(() => {
     if (!hasRouteRequest) return null;
     if (toCoords?.lat && toCoords?.lng) return toCoords;
     if (effectiveTo) return resolveCoordinates(effectiveTo);
     if (driverRoute?.toCoords) return driverRoute.toCoords;
-    return resolveCoordinates('Noida Sector 62');
-  }, [hasRouteRequest, toCoords, effectiveTo, driverRoute]);
+    if (mode === 'home-driver') return resolveCoordinates('Noida Sector 62');
+    return null;
+  }, [hasRouteRequest, toCoords, effectiveTo, driverRoute, mode]);
 
   const effectiveGps = useMemo(() => {
     if (userLocation?.lat && userLocation?.lng) return userLocation;
@@ -185,15 +230,35 @@ export const GoogleMapView = ({
     map.on('dragstart zoomstart', () => {
       if (!programmaticMoveRef.current) {
         userInteractedRef.current = true;
+        if (onFollowChangeRef.current) {
+          onFollowChangeRef.current(false);
+        }
       }
     });
 
     map.on('moveend', () => {
       const c = map.getCenter();
+      currentZoomRef.current = map.getZoom();
       const updated = { lat: Number(c.lat.toFixed(5)), lng: Number(c.lng.toFixed(5)) };
       setMapCenter(updated);
       if (mode === 'picker' && onLocationChangeRef.current) {
         onLocationChangeRef.current(updated);
+      }
+    });
+
+    map.on('zoomend', () => {
+      currentZoomRef.current = map.getZoom();
+      if (captainMarkerRef.current && animatedPosRef.current) {
+        const isLiveNow = Boolean(captainMarkerRef.current.options?.__rmIsLive);
+        const typeNow = captainMarkerRef.current.options?.__rmVehicleType || markerVehicleType;
+        captainMarkerRef.current.setIcon(
+          buildVehicleLeafletIcon(L, {
+            vehicleType: typeNow,
+            heading: stableHeadingRef.current,
+            isLive: isLiveNow,
+            zoom: currentZoomRef.current
+          })
+        );
       }
     });
 
@@ -213,6 +278,10 @@ export const GoogleMapView = ({
     }
 
     return () => {
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
       if (resizeObserver) resizeObserver.disconnect();
       try {
         map.stop();
@@ -224,6 +293,10 @@ export const GoogleMapView = ({
       mapRef.current = null;
       tileLayerRef.current = null;
       overlayLayerRef.current = null;
+      captainMarkerRef.current = null;
+      captainAccuracyCircleRef.current = null;
+      approachPolylineRef.current = null;
+      animatedPosRef.current = null;
     };
   }, []);
 
@@ -378,12 +451,7 @@ export const GoogleMapView = ({
         L.marker(devTarget, { icon: buildCircleIcon('#EF4444', '#FEE2E2', 13, true) }).addTo(overlay);
       }
 
-      // Live tracking moving car pin along OSRM polyline
-      if (mode === 'tracking' && polyCoords.length >= 2) {
-        const ratio = Math.max(0, Math.min(1, (carProgress || 0) / 100));
-        const idx = Math.min(polyCoords.length - 1, Math.floor(ratio * (polyCoords.length - 1)));
-        L.marker(polyCoords[idx], { icon: buildCarIcon() }).addTo(overlay);
-      }
+      // Live tracking Captain GPS marker is managed smoothly in dedicated effect below (zero dummy carProgress simulation)
     }
 
     // Dynamic corridor pickup points
@@ -441,6 +509,183 @@ export const GoogleMapView = ({
     onSelectPickup
   ]);
 
+  // 4b. Smooth live Captain vehicle marker animation, heading rotation & approach route polyline
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return undefined;
+
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+
+    const hasValidCaptain =
+      mode === 'tracking' &&
+      captainLocation &&
+      isValidCoordinatePair(Number(captainLocation.lat), Number(captainLocation.lng));
+
+    if (!hasValidCaptain) {
+      if (captainMarkerRef.current) {
+        try { captainMarkerRef.current.remove(); } catch { }
+        captainMarkerRef.current = null;
+      }
+      if (captainAccuracyCircleRef.current) {
+        try { captainAccuracyCircleRef.current.remove(); } catch { }
+        captainAccuracyCircleRef.current = null;
+      }
+      if (approachPolylineRef.current) {
+        try { approachPolylineRef.current.remove(); } catch { }
+        approachPolylineRef.current = null;
+      }
+      animatedPosRef.current = null;
+      return undefined;
+    }
+
+    const lat = Number(captainLocation.lat);
+    const lng = Number(captainLocation.lng);
+    const targetPos = { lat, lng };
+    const isLive = captainLocation.isLive === true;
+    const acc = Number(captainLocation.accuracy);
+    const speed = Number(captainLocation.speed);
+    const rawHeading = captainLocation.heading;
+    const prevPos = animatedPosRef.current;
+    const movedMeters = prevPos ? distanceBetweenCoordsMeters(prevPos, targetPos) : 0;
+
+    // Stationary anti-jitter: only update bearing when reliable movement >= 5m or moving speed >= 1 m/s
+    let nextHeading = stableHeadingRef.current;
+    if (isLive) {
+      const reliableAccuracy = !Number.isFinite(acc) || acc <= 100;
+      if (
+        typeof rawHeading === 'number' &&
+        Number.isFinite(rawHeading) &&
+        rawHeading >= 0 &&
+        rawHeading <= 360 &&
+        (!Number.isFinite(speed) || speed >= 1.0) &&
+        (movedMeters >= 5 || !prevPos)
+      ) {
+        nextHeading = rawHeading;
+      } else if (prevPos && movedMeters >= 5 && reliableAccuracy) {
+        nextHeading = computeMovementBearingDegrees(prevPos, targetPos, stableHeadingRef.current, 5);
+      }
+      stableHeadingRef.current = nextHeading;
+    }
+
+    const icon = buildVehicleLeafletIcon(L, {
+      vehicleType: markerVehicleType,
+      heading: nextHeading,
+      isLive,
+      zoom: map.getZoom ? map.getZoom() : currentZoomRef.current
+    });
+
+    if (!captainMarkerRef.current) {
+      captainMarkerRef.current = L.marker([lat, lng], {
+        icon,
+        zIndexOffset: 600,
+        __rmIsLive: isLive,
+        __rmVehicleType: markerVehicleType
+      })
+        .bindTooltip(isLive ? 'Captain Live Location' : 'Captain Last Known GPS')
+        .addTo(map);
+      animatedPosRef.current = targetPos;
+    } else {
+      captainMarkerRef.current.options.__rmIsLive = isLive;
+      captainMarkerRef.current.options.__rmVehicleType = markerVehicleType;
+      captainMarkerRef.current.setIcon(icon);
+      captainMarkerRef.current.setTooltipContent(isLive ? 'Captain Live Location' : 'Captain Last Known GPS');
+
+      // Stop animation cleanly if GPS is stale/paused/offline or jump is implausibly large
+      if (!isLive || !prevPos || movedMeters < 2 || movedMeters > 2500) {
+        captainMarkerRef.current.setLatLng([lat, lng]);
+        animatedPosRef.current = targetPos;
+      } else {
+        const startPos = { ...prevPos };
+        const durationMs = 850;
+        const startTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const step = (nowTs) => {
+          if (!captainMarkerRef.current) return;
+          const elapsed = (nowTs || Date.now()) - startTs;
+          const rawRatio = Math.max(0, Math.min(1, elapsed / durationMs));
+          const eased = 1 - Math.pow(1 - rawRatio, 3);
+          const cur = lerpCoordinate(startPos, targetPos, eased);
+          captainMarkerRef.current.setLatLng([cur.lat, cur.lng]);
+          animatedPosRef.current = cur;
+          if (rawRatio < 1) {
+            animFrameRef.current = requestAnimationFrame(step);
+          } else {
+            animFrameRef.current = null;
+          }
+        };
+        animFrameRef.current = requestAnimationFrame(step);
+      }
+    }
+
+    // Accuracy circle when approximate (> 30m)
+    if (Number.isFinite(acc) && acc > 30 && acc <= 1000) {
+      if (!captainAccuracyCircleRef.current) {
+        captainAccuracyCircleRef.current = L.circle([lat, lng], {
+          radius: acc,
+          color: isLive ? '#10B981' : '#94A3B8',
+          fillColor: isLive ? '#35D6B0' : '#CBD5E1',
+          fillOpacity: 0.14,
+          weight: 1,
+          interactive: false
+        }).addTo(map);
+      } else {
+        captainAccuracyCircleRef.current.setLatLng([lat, lng]);
+        captainAccuracyCircleRef.current.setRadius(acc);
+      }
+    } else if (captainAccuracyCircleRef.current) {
+      try { captainAccuracyCircleRef.current.remove(); } catch { }
+      captainAccuracyCircleRef.current = null;
+    }
+
+    // Approach route polyline (Captain -> Pickup or Destination)
+    if (Array.isArray(approachRouteCoords) && approachRouteCoords.length >= 2) {
+      const styleOpts = {
+        color: approachTargetKind === 'destination' ? '#059669' : '#2563EB',
+        weight: 4.5,
+        opacity: isLive ? 0.88 : 0.45,
+        dashArray: approachTargetKind === 'destination' ? undefined : '7, 6'
+      };
+      if (!approachPolylineRef.current) {
+        approachPolylineRef.current = L.polyline(approachRouteCoords, styleOpts).addTo(map);
+      } else {
+        approachPolylineRef.current.setLatLngs(approachRouteCoords);
+        approachPolylineRef.current.setStyle(styleOpts);
+      }
+    } else if (approachPolylineRef.current) {
+      try { approachPolylineRef.current.remove(); } catch { }
+      approachPolylineRef.current = null;
+    }
+
+    if (followCaptain && !userInteractedRef.current) {
+      programmaticMoveRef.current = true;
+      map.panTo([lat, lng], { animate: true });
+      setTimeout(() => {
+        programmaticMoveRef.current = false;
+      }, 250);
+    }
+
+    return () => {
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+    };
+  }, [
+    mode,
+    captainLocation?.lat,
+    captainLocation?.lng,
+    captainLocation?.heading,
+    captainLocation?.speed,
+    captainLocation?.accuracy,
+    captainLocation?.isLive,
+    markerVehicleType,
+    approachRouteCoords,
+    approachTargetKind,
+    followCaptain
+  ]);
+
   const handleZoomIn = (e) => {
     if (e) e.stopPropagation();
     userInteractedRef.current = true;
@@ -462,10 +707,19 @@ export const GoogleMapView = ({
   const handleRecenter = (e) => {
     if (e) e.stopPropagation();
     userInteractedRef.current = false;
-    const target = effectiveGps || OSM_TILE_CONFIG.defaultCenter;
+    const hasCaptainPos =
+      mode === 'tracking' &&
+      captainLocation &&
+      isValidCoordinatePair(Number(captainLocation.lat), Number(captainLocation.lng));
+    const target = hasCaptainPos
+      ? { lat: Number(captainLocation.lat), lng: Number(captainLocation.lng) }
+      : (effectiveGps || OSM_TILE_CONFIG.defaultCenter);
     if (mapRef.current) {
       programmaticMoveRef.current = true;
-      if (hasRouteRequest && resolvedOrigin && resolvedDest) {
+      if (hasCaptainPos) {
+        mapRef.current.panTo([target.lat, target.lng], { animate: true });
+        if (onFollowChangeRef.current) onFollowChangeRef.current(true);
+      } else if (hasRouteRequest && resolvedOrigin && resolvedDest) {
         mapRef.current.fitBounds(
           L.latLngBounds([
             [resolvedOrigin.lat, resolvedOrigin.lng],
@@ -478,10 +732,31 @@ export const GoogleMapView = ({
       }
       setTimeout(() => {
         programmaticMoveRef.current = false;
-      }, 0);
+      }, 250);
     }
     setMapCenter(target);
     if (onLocationChangeRef.current) onLocationChangeRef.current(target);
+  };
+
+  const handleToggleFollow = (e) => {
+    if (e) e.stopPropagation();
+    const nextFollow = !followCaptain;
+    userInteractedRef.current = !nextFollow;
+    if (onFollowChangeRef.current) {
+      onFollowChangeRef.current(nextFollow);
+    }
+    if (
+      nextFollow &&
+      mapRef.current &&
+      captainLocation &&
+      isValidCoordinatePair(Number(captainLocation.lat), Number(captainLocation.lng))
+    ) {
+      programmaticMoveRef.current = true;
+      mapRef.current.panTo([Number(captainLocation.lat), Number(captainLocation.lng)], { animate: true });
+      setTimeout(() => {
+        programmaticMoveRef.current = false;
+      }, 250);
+    }
   };
 
   const displayDistance = distanceKm || liveRouteStats?.distanceKm;
@@ -554,28 +829,29 @@ export const GoogleMapView = ({
       )}
 
       {/* Top-Left Compact Journey Info Badge */}
-      {hasRouteRequest && displayDistance ? (
+      {hasRouteRequest && (badgeLabel || displayDistance) ? (
         <div
           style={{
             position: 'absolute',
             top: controlsTopOffset,
             left: 12,
             zIndex: 28,
-            background: 'rgba(255, 255, 255, 0.94)',
+            background: 'var(--rm-surface, rgba(255, 255, 255, 0.94))',
             backdropFilter: 'blur(8px)',
-            border: '1px solid rgba(35, 83, 71, 0.28)',
+            border: '1px solid var(--rm-border, rgba(35, 83, 71, 0.28))',
             borderRadius: 12,
             padding: '5px 10px',
             display: 'flex',
             alignItems: 'center',
             gap: 6,
+            maxWidth: 'calc(100% - 76px)',
             boxShadow: '0 3px 10px rgba(5, 31, 32, 0.14)',
             pointerEvents: 'none'
           }}
         >
-          <div style={{ width: 7, height: 7, borderRadius: '50%', background: '#10B981' }} />
-          <span style={{ fontSize: '0.72rem', fontWeight: '800', color: '#051F20' }}>
-            {displayDistance} km • ~{displayDuration} min
+          <div style={{ width: 7, height: 7, borderRadius: '50%', background: '#10B981', flexShrink: 0 }} />
+          <span style={{ fontSize: '0.72rem', fontWeight: '800', color: 'var(--rm-text-primary, #051F20)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {badgeLabel || `${displayDistance} km • ~${displayDuration} min`}
           </span>
         </div>
       ) : (
@@ -585,9 +861,9 @@ export const GoogleMapView = ({
             top: controlsTopOffset,
             left: 12,
             zIndex: 28,
-            background: 'rgba(255, 255, 255, 0.92)',
+            background: 'var(--rm-surface, rgba(255, 255, 255, 0.92))',
             backdropFilter: 'blur(8px)',
-            border: '1px solid rgba(35, 83, 71, 0.25)',
+            border: '1px solid var(--rm-border, rgba(35, 83, 71, 0.25))',
             borderRadius: 10,
             padding: '4px 8px',
             display: 'flex',
@@ -598,7 +874,7 @@ export const GoogleMapView = ({
           }}
         >
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981' }} />
-          <span style={{ fontSize: '0.64rem', fontWeight: '700', color: '#051F20' }}>
+          <span style={{ fontSize: '0.64rem', fontWeight: '700', color: 'var(--rm-text-primary, #051F20)' }}>
             {usingFallbackTiles ? 'OSM Map' : 'OpenStreetMap'} • {mapCenter.lat.toFixed(4)}, {mapCenter.lng.toFixed(4)}
           </span>
         </div>
@@ -626,12 +902,12 @@ export const GoogleMapView = ({
             width: 34,
             height: 34,
             borderRadius: 10,
-            background: 'rgba(255,255,255,0.95)',
-            border: '1px solid #C8E2CF',
+            background: 'var(--rm-surface, rgba(255,255,255,0.95))',
+            border: '1px solid var(--rm-border, #C8E2CF)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: '#051F20',
+            color: 'var(--rm-text-primary, #051F20)',
             boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
             cursor: 'pointer'
           }}
@@ -647,12 +923,12 @@ export const GoogleMapView = ({
             width: 34,
             height: 34,
             borderRadius: 10,
-            background: 'rgba(255,255,255,0.95)',
-            border: '1px solid #C8E2CF',
+            background: 'var(--rm-surface, rgba(255,255,255,0.95))',
+            border: '1px solid var(--rm-border, #C8E2CF)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: '#051F20',
+            color: 'var(--rm-text-primary, #051F20)',
             boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
             cursor: 'pointer'
           }}
@@ -668,20 +944,44 @@ export const GoogleMapView = ({
             width: 34,
             height: 34,
             borderRadius: 10,
-            background: 'rgba(255,255,255,0.95)',
-            border: '1px solid #C8E2CF',
+            background: 'var(--rm-surface, rgba(255,255,255,0.95))',
+            border: '1px solid var(--rm-border, #C8E2CF)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: '#235347',
+            color: 'var(--rm-primary, #235347)',
             boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
             cursor: 'pointer'
           }}
           aria-label="Current Location"
-          title="Recenter to GPS"
+          title="Recenter Map"
         >
           <Compass size={15} />
         </button>
+
+        {mode === 'tracking' && onFollowChange && (
+          <button
+            type="button"
+            onClick={handleToggleFollow}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: followCaptain ? 'var(--rm-primary, #235347)' : 'var(--rm-surface, rgba(255,255,255,0.95))',
+              border: followCaptain ? '1px solid var(--rm-primary, #235347)' : '1px solid var(--rm-border, #C8E2CF)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: followCaptain ? '#FFFFFF' : 'var(--rm-text-primary, #051F20)',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
+              cursor: 'pointer'
+            }}
+            aria-label={followCaptain ? 'Following Captain' : 'Follow Captain'}
+            title={followCaptain ? 'Following Captain (tap to pause)' : 'Follow Captain'}
+          >
+            <LocateFixed size={15} />
+          </button>
+        )}
       </div>
     </div>
   );

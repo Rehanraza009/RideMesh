@@ -10,6 +10,7 @@ import {
   getDocs,
   setDoc,
   addDoc,
+  deleteDoc,
   query,
   where,
   orderBy,
@@ -36,6 +37,7 @@ export const COLLECTIONS = {
   VEHICLES: 'vehicles',
   RIDES: 'rides',
   RIDE_REQUESTS: 'rideRequests',
+  RIDE_TRACKING: 'rideTracking',
   PAYMENTS: 'payments',
   TEST_PAYMENTS: 'testPayments',
   CHATS: 'chats',
@@ -276,6 +278,21 @@ export const firestoreListenQuery = (
 export const firestoreDocRef = (colName, docId) => {
   if (!isFirebaseConfigured || !db) return null;
   return doc(db, colName, docId);
+};
+
+export const firestoreDeleteDoc = async (colName, docId) => {
+  if (!docId) return false;
+  if (ensureLiveFirestoreOrDevFallback()) {
+    const docRef = doc(db, colName, docId);
+    await deleteDoc(docRef);
+    return true;
+  }
+  try {
+    localStorage.removeItem(`rm_${colName}_${docId}`);
+  } catch {
+    // ignore storage errors
+  }
+  return true;
 };
 
 export const firestoreServerTimestamp = () => serverTimestamp();

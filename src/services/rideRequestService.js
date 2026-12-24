@@ -17,6 +17,8 @@ import { auth, isFirebaseConfigured } from '../firebase/config';
 import { isCaptainApproved } from './captainRules';
 import { notificationService } from './notificationService';
 import { isValidUpiId, STAGE_C1_PAYMENT_METHODS } from './paymentRules';
+import { stopAndCleanupRideTracking } from './rideTrackingService';
+import { stopForegroundGpsWatch } from './locationService';
 
 function normalizeBookingPaymentMethod(method) {
   const upper = String(method || '').trim().toUpperCase();
@@ -57,7 +59,7 @@ export const rideRequestService = {
     const seatsRequested = Math.max(1, Number(requestData.seatsRequested || requestData.seats || 1));
 
     const deterministicId = `${rideId}_${passengerId}`;
-    const buildPayload = (rideDoc, createdAtOverride = null) => {
+    const buildPayload = (rideDoc, createdAtOverride = null, nextGeneration = 1) => {
       const unitFare = Number(rideDoc.pricePerPassenger ?? rideDoc.cost ?? 0);
       const nowIso = new Date().toISOString();
       const passengerFrom = String(requestData.from || requestData.pickupPoint || rideDoc.from || '').trim();
@@ -97,6 +99,7 @@ export const rideRequestService = {
         date: rideDoc.date || requestData.date || 'Today',
         time: rideDoc.departureTime || rideDoc.time || requestData.time || '',
         status: REQUEST_STATUS.PENDING,
+        bookingGeneration: Math.max(1, Number(nextGeneration || 1)),
         createdAt: createdAtOverride || nowIso,
         updatedAt: nowIso
       };
@@ -134,8 +137,11 @@ export const rideRequestService = {
           throw new Error('This ride booking is already completed.');
         }
 
-        const payload = buildPayload(ride, existingData?.createdAt || null);
-        // Full document replacement (no merge) strips any stale acceptedAt/cancelledAt/completedAt/cancelReason fields on rebook
+        const nextGeneration = existingData
+          ? Math.max(2, Number(existingData.bookingGeneration || 1) + 1)
+          : 1;
+        const payload = buildPayload(ride, existingData?.createdAt || null, nextGeneration);
+        // Full document replacement (no merge) strips any stale acceptedAt/cancelledAt/completedAt/cancelReason/otpVerified fields on rebook
         tx.set(reqRef, {
           ...payload,
           serverCreatedAt: existingData?.serverCreatedAt || firestoreServerTimestamp(),
@@ -161,7 +167,10 @@ export const rideRequestService = {
       if (existingSnap && existingSnap.status === REQUEST_STATUS.COMPLETED) {
         throw new Error('This ride booking is already completed.');
       }
-      const payload = buildPayload(ride, existingSnap?.createdAt || null);
+      const nextGeneration = existingSnap
+        ? Math.max(2, Number(existingSnap.bookingGeneration || 1) + 1)
+        : 1;
+      const payload = buildPayload(ride, existingSnap?.createdAt || null, nextGeneration);
       request = await firestoreSetDoc(COLLECTIONS.RIDE_REQUESTS, deterministicId, payload, false);
     }
 
@@ -374,7 +383,7 @@ export const rideRequestService = {
   },
 
   // Captain updates live progression stage across ride + accepted passenger bookings
-  async advanceRideLifecycle({ rideId, nextStatus, driverId }) {
+  async advanceRideLifecycle({ rideId, nextStatus, driverId, targetBookingId = null }) {
     const actorUid = isFirebaseConfigured ? auth?.currentUser?.uid : driverId;
     if (!actorUid || (driverId && actorUid !== driverId)) {
       throw new Error('Unauthorized: Captain session mismatch.');
@@ -421,15 +430,21 @@ export const rideRequestService = {
       COMPLETED: ['IN_PROGRESS'],
       CANCELLED: ['SCHEDULED', 'CONFIRMED', 'ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS']
     };
+    const isSharedPassengerApproachUpdate =
+      currentRideStatus === 'IN_PROGRESS' && (nextStatus === 'ARRIVING' || nextStatus === 'ARRIVED');
     const validPredecessors = allowedFromByTarget[nextStatus] || [];
-    if (!validPredecessors.includes(currentRideStatus)) {
+    if (!validPredecessors.includes(currentRideStatus) && !isSharedPassengerApproachUpdate) {
       if (nextStatus === 'IN_PROGRESS') {
-        throw new Error('Confirm "At Pickup" (ARRIVED) before starting the ride.');
+        throw new Error('Confirm "At Pickup" (ARRIVED) before verifying the Passenger OTP.');
       }
       if (nextStatus === 'COMPLETED') {
-        throw new Error('Start the ride (IN_PROGRESS) before marking it completed.');
+        throw new Error('Verify at least one Passenger OTP to start the ride before marking it completed.');
       }
       throw new Error(`Cannot change ride from ${currentRideStatus} to ${nextStatus}.`);
+    }
+
+    if (nextStatus === 'IN_PROGRESS') {
+      throw new Error('Ride start requires server verification of the Passenger 4-digit OTP.');
     }
 
     // Query strictly by single indexed field driverId (avoids requiring composite rideId+driverId index on live Firestore)
@@ -445,11 +460,25 @@ export const rideRequestService = {
       COMPLETED: 6
     };
     const targetRank = lifecycleRank[nextStatus] || 99;
-    const activePassengerReqs = (driverOwnedReqs || []).filter(
+    const rideScopedReqs = (driverOwnedReqs || []).filter((r) => r.rideId === rideId);
+
+    if (nextStatus === 'COMPLETED') {
+      const unstartedBoarded = rideScopedReqs.filter((r) =>
+        ['ACCEPTED', 'ARRIVING', 'ARRIVED'].includes(r.status)
+      );
+      if (unstartedBoarded.length > 0) {
+        throw new Error(
+          `${unstartedBoarded.length} accepted booking(s) have not started via Passenger OTP yet. Verify OTP or cancel unboarded booking(s) before completing the ride.`
+        );
+      }
+    }
+
+    const activePassengerReqs = rideScopedReqs.filter(
       (r) =>
-        r.rideId === rideId &&
         ['ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status) &&
-        (nextStatus === 'CANCELLED' || (lifecycleRank[r.status] || 0) < targetRank)
+        (!targetBookingId || r.id === targetBookingId) &&
+        (nextStatus === 'CANCELLED' ||
+          (nextStatus === 'COMPLETED' ? r.status === 'IN_PROGRESS' : (lifecycleRank[r.status] || 0) < targetRank))
     );
 
     const captainUpiId =
@@ -457,10 +486,15 @@ export const rideRequestService = {
     const captainUpiName = driverProfile?.upiPayeeName || driverProfile?.fullName || driverProfile?.name || null;
     const nowIso = new Date().toISOString();
 
-    await firestoreSetDoc(COLLECTIONS.RIDES, rideId, {
-      status: nextStatus,
-      updatedAt: nowIso
-    });
+    // Shared rides: never downgrade an already-IN_PROGRESS parent ride when advancing another booking to ARRIVING/ARRIVED
+    const shouldKeepInProgressRide =
+      currentRideStatus === 'IN_PROGRESS' && (nextStatus === 'ARRIVING' || nextStatus === 'ARRIVED');
+    if (!shouldKeepInProgressRide) {
+      await firestoreSetDoc(COLLECTIONS.RIDES, rideId, {
+        status: nextStatus,
+        updatedAt: nowIso
+      });
+    }
 
     await Promise.all(
       activePassengerReqs.map((r) =>
@@ -475,6 +509,11 @@ export const rideRequestService = {
         })
       )
     );
+
+    if (nextStatus === 'COMPLETED' || nextStatus === 'CANCELLED') {
+      stopForegroundGpsWatch('captain_active_ride');
+      await stopAndCleanupRideTracking(rideId).catch(() => {});
+    }
 
     return { success: true, status: nextStatus, updatedRequests: activePassengerReqs.length };
   },

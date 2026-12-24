@@ -27,6 +27,11 @@ import { runRideMatching } from '../services/matchingEngine';
 import { optimizePickupPoints } from '../services/pickupOptimizer';
 import { calculateRouteSummary } from '../services/geoUtils';
 import { RIDE_STATES, validateStateTransition } from '../services/rideLifecycle';
+import { useCaptainGpsPublisher } from '../hooks/useRideTracking';
+import { isCaptainApproved } from '../services/captainRules';
+import { isEligibleCaptainTrackingStatus } from '../services/trackingRules';
+import { stopAllForegroundGpsWatches } from '../services/locationService';
+import { clearAllTrackingCaches } from '../services/rideTrackingService';
 import i18n, { applyLanguageDocumentAttrs } from '../i18n';
 import { stopSpeaking } from '../services/voiceService';
 
@@ -394,11 +399,19 @@ export const RideMeshProvider = ({ children }) => {
     try {
       await authService.logout();
     } catch { }
+    stopAllForegroundGpsWatches();
+    clearAllTrackingCaches();
     if (user?.uid) {
       localStorage.removeItem(`ridemesh_active_payment_${user.uid}`);
       clearCaptainEarningsCache(user.uid);
       clearPassengerTransactionCache(user.uid);
     }
+    setDeviceLocation({
+      latitude: 28.4744,
+      longitude: 77.5040,
+      accuracy: 10,
+      permissionGranted: false
+    });
     setDriverEarningsDataset(null);
     setPassengerPayments([]);
     setPassengerTestPayments([]);
@@ -868,11 +881,19 @@ export const RideMeshProvider = ({ children }) => {
             const list = Array.isArray(rides) ? rides : [];
             setDriverRides(list);
 
-            const activeCaptainRide = list.find((r) =>
-              ['SCHEDULED', 'CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status)
-            );
+            const statusPriority = {
+              IN_PROGRESS: 5,
+              ARRIVED: 4,
+              ARRIVING: 3,
+              CONFIRMED: 2,
+              SCHEDULED: 1
+            };
+            const eligibleCaptainRides = list
+              .filter((r) => ['SCHEDULED', 'CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status))
+              .sort((a, b) => (statusPriority[b.status] || 0) - (statusPriority[a.status] || 0));
+            const activeCaptainRide = eligibleCaptainRides[0] || null;
             setHasActiveRide(Boolean(activeCaptainRide));
-            setConfirmedRide(activeCaptainRide || null);
+            setConfirmedRide(activeCaptainRide);
 
             const upcoming = list
               .filter((r) => ['SCHEDULED', 'CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status))
@@ -1123,6 +1144,54 @@ export const RideMeshProvider = ({ children }) => {
       );
     }
   }, []);
+
+  // Stage D1: Single Foreground Captain GPS Publisher for Eligible Active Ride
+  const captainActiveBookingCount = useMemo(() => {
+    if (!confirmedRide?.id) return 0;
+    return (driverRequests || []).filter(
+      (r) =>
+        r.rideId === confirmedRide.id &&
+        ['ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(r.status)
+    ).length;
+  }, [confirmedRide?.id, driverRequests]);
+
+  const captainTrackingEnabled = Boolean(
+    authInitialized &&
+      user?.uid &&
+      activeMode === 'driver' &&
+      isCaptainApproved(user) &&
+      confirmedRide?.id &&
+      isEligibleCaptainTrackingStatus(confirmedRide?.status) &&
+      (captainActiveBookingCount > 0 ||
+        Number(confirmedRide?.occupiedSeats || 0) > 0 ||
+        ['ARRIVING', 'ARRIVED', 'IN_PROGRESS'].includes(
+          String(confirmedRide?.status || '').toUpperCase()
+        ))
+  );
+
+  const handleCaptainGpsFix = useCallback((sample) => {
+    if (!sample) return;
+    setDeviceLocation({
+      latitude: sample.latitude,
+      longitude: sample.longitude,
+      accuracy: sample.accuracy ?? 15,
+      permissionGranted: true
+    });
+  }, []);
+
+  // Clear per-account tracking watchers/caches cleanly if authenticated UID switches
+  useEffect(() => {
+    stopAllForegroundGpsWatches();
+    clearAllTrackingCaches();
+  }, [user?.uid]);
+
+  const captainTracking = useCaptainGpsPublisher({
+    enabled: captainTrackingEnabled,
+    rideId: confirmedRide?.id || '',
+    captainId: user?.uid || '',
+    rideStatus: confirmedRide?.status || '',
+    onValidFix: handleCaptainGpsFix
+  });
 
   // Real-time Chat Messages
   const [chatMessages, setChatMessages] = useState([]);
@@ -1617,6 +1686,7 @@ export const RideMeshProvider = ({ children }) => {
         deviceLocation,
         setDeviceLocation,
         requestDeviceLocation,
+        captainTracking,
         chatMessages,
         sendChatMessage,
         rideHistory,

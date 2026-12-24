@@ -56,10 +56,10 @@ service cloud.firestore {
 
     function isValidRideStatusTransition(oldStatus, newStatus) {
       return newStatus == oldStatus
-        || (oldStatus == 'SCHEDULED' && newStatus in ['CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
-        || (oldStatus == 'CONFIRMED' && newStatus in ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
-        || (oldStatus == 'ARRIVING' && newStatus in ['ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
-        || (oldStatus == 'ARRIVED' && newStatus in ['IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
+        || (oldStatus == 'SCHEDULED' && newStatus in ['CONFIRMED', 'ARRIVING', 'ARRIVED', 'CANCELLED'])
+        || (oldStatus == 'CONFIRMED' && newStatus in ['ARRIVING', 'ARRIVED', 'CANCELLED'])
+        || (oldStatus == 'ARRIVING' && newStatus in ['ARRIVED', 'CANCELLED'])
+        || (oldStatus == 'ARRIVED' && newStatus in ['CANCELLED'])
         || (oldStatus == 'IN_PROGRESS' && newStatus in ['COMPLETED', 'CANCELLED']);
     }
 
@@ -214,6 +214,8 @@ service cloud.firestore {
         && isSafePublicRideData(request.resource.data)
         && !(resource.data.status in ['COMPLETED', 'CANCELLED'])
         && isValidRideStatusTransition(resource.data.status, request.resource.data.status)
+        && request.resource.data.get('otpVerifiedCount', 0) == resource.data.get('otpVerifiedCount', 0)
+        && request.resource.data.get('startedBookingIds', []) == resource.data.get('startedBookingIds', [])
         && request.resource.data.get('vehicleCategory', '') == resource.data.get('vehicleCategory', '')
         && request.resource.data.get('availableSeats', 0) >= 0
         && request.resource.data.get('occupiedSeats', 0) >= 0
@@ -269,8 +271,10 @@ service cloud.firestore {
         && !reqData.keys().hasAny([
           'acceptedAt', 'cancelledAt', 'completedAt',
           'declinedAt', 'cancelReason', 'startedAt', 'arrivedAt', 'arrivingAt',
-          'captainUpiId', 'captainUpiName'
+          'captainUpiId', 'captainUpiName',
+          'otpVerified', 'otpVerifiedAt', 'otpVerifiedGeneration'
         ])
+        && (!('bookingGeneration' in reqData) || (reqData.bookingGeneration is int && reqData.bookingGeneration >= 1))
         && (!('paymentMethod' in reqData) || reqData.paymentMethod in ['CASH', 'DIRECT_UPI'])
         && reqData.get('seatsRequested', 1) >= 1
         && reqData.get('seatsRequested', 1) <= 7
@@ -334,12 +338,16 @@ service cloud.firestore {
         && resource.data.passengerId == request.auth.uid
         && resource.data.status in ['CANCELLED', 'DECLINED']
         && request.resource.data.rideId == resource.data.rideId
+        && request.resource.data.get('bookingGeneration', 1) is int
+        && request.resource.data.get('bookingGeneration', 1) > resource.data.get('bookingGeneration', 1)
         && isValidNewOrRebookedRequest(requestId, resource.data.rideId, request.resource.data, request.auth.uid);
 
       // Passenger cancellations (PENDING directly; ACCEPTED/ARRIVING/ARRIVED only with atomic seat restoration)
       allow update: if isAuthenticated()
         && resource.data.passengerId == request.auth.uid
         && hasImmutableRequestIdentity()
+        && request.resource.data.get('bookingGeneration', 1) == resource.data.get('bookingGeneration', 1)
+        && request.resource.data.get('otpVerified', false) == resource.data.get('otpVerified', false)
         && request.resource.data.get('captainUpiId', null) == resource.data.get('captainUpiId', null)
         && request.resource.data.get('captainUpiName', null) == resource.data.get('captainUpiName', null)
         && request.resource.data.status == 'CANCELLED'
@@ -355,6 +363,10 @@ service cloud.firestore {
       allow update: if isVerifiedCaptain()
         && resource.data.driverId == request.auth.uid
         && hasImmutableRequestIdentity()
+        && request.resource.data.get('bookingGeneration', 1) == resource.data.get('bookingGeneration', 1)
+        && request.resource.data.get('otpVerified', false) == resource.data.get('otpVerified', false)
+        && request.resource.data.get('otpVerifiedAt', null) == resource.data.get('otpVerifiedAt', null)
+        && request.resource.data.get('otpVerifiedGeneration', null) == resource.data.get('otpVerifiedGeneration', null)
         && (
           request.resource.data.get('captainUpiId', null) == null
           || request.resource.data.get('captainUpiId', '') == ''
@@ -375,10 +387,13 @@ service cloud.firestore {
             && request.resource.data.status == 'CANCELLED'
             && hasRestoredRideSeats(resource.data.rideId, resource.data.get('seatsRequested', 1))
           )
-          || (resource.data.status == 'ACCEPTED' && request.resource.data.status in ['ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED'])
-          || (resource.data.status == 'ARRIVING' && request.resource.data.status in ['ARRIVED', 'IN_PROGRESS', 'COMPLETED'])
-          || (resource.data.status == 'ARRIVED' && request.resource.data.status in ['IN_PROGRESS', 'COMPLETED'])
-          || (resource.data.status == 'IN_PROGRESS' && request.resource.data.status in ['COMPLETED', 'CANCELLED'])
+          || (resource.data.status == 'ACCEPTED' && request.resource.data.status in ['ARRIVING', 'ARRIVED'])
+          || (resource.data.status == 'ARRIVING' && request.resource.data.status == 'ARRIVED')
+          || (
+            resource.data.status == 'IN_PROGRESS'
+            && resource.data.get('otpVerified', false) == true
+            && request.resource.data.status in ['COMPLETED', 'CANCELLED']
+          )
           || (resource.data.status == 'COMPLETED' && request.resource.data.status == 'COMPLETED')
         );
 
@@ -688,6 +703,80 @@ service cloud.firestore {
     }
 
     match /testPaymentByGatewayId/{gwPaymentId} {
+      allow read, write: if false;
+    }
+
+    // 10. Stage D1 Canonical Real-Time GPS Tracking (One doc per active ride)
+    function isTrackingEligibleRideStatus(status) {
+      return status in ['CONFIRMED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'];
+    }
+
+    function isRideCaptainForTracking(rideId) {
+      return exists(/databases/$(database)/documents/rides/$(rideId))
+        && get(/databases/$(database)/documents/rides/$(rideId)).data.driverId == request.auth.uid;
+    }
+
+    function isEligiblePassengerForTracking(rideId) {
+      return exists(/databases/$(database)/documents/rides/$(rideId))
+        && isTrackingEligibleRideStatus(get(/databases/$(database)/documents/rides/$(rideId)).data.status)
+        && exists(/databases/$(database)/documents/rideRequests/$(rideId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/rideRequests/$(rideId + '_' + request.auth.uid)).data.passengerId == request.auth.uid
+        && get(/databases/$(database)/documents/rideRequests/$(rideId + '_' + request.auth.uid)).data.rideId == rideId
+        && get(/databases/$(database)/documents/rideRequests/$(rideId + '_' + request.auth.uid)).data.status in ['ACCEPTED', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS'];
+    }
+
+    function isValidTrackingWritePayload(rideId, data, prev) {
+      return data.keys().hasOnly([
+          'rideId',
+          'captainId',
+          'latitude',
+          'longitude',
+          'accuracy',
+          'heading',
+          'speed',
+          'capturedAt',
+          'updatedAt',
+          'trackingActive'
+        ])
+        && data.rideId == rideId
+        && data.captainId == request.auth.uid
+        && (prev == null || data.captainId == prev.captainId)
+        && (prev == null || data.rideId == prev.rideId)
+        && data.latitude is number
+        && data.latitude >= -90
+        && data.latitude <= 90
+        && data.longitude is number
+        && data.longitude >= -180
+        && data.longitude <= 180
+        && !(data.latitude == 0 && data.longitude == 0)
+        && (!('accuracy' in data) || data.accuracy == null || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 1000))
+        && (!('heading' in data) || data.heading == null || (data.heading is number && data.heading >= 0 && data.heading <= 360))
+        && (!('speed' in data) || data.speed == null || (data.speed is number && data.speed >= 0 && data.speed <= 200))
+        && data.capturedAt is number
+        && data.capturedAt > 0
+        && data.capturedAt <= request.time.toMillis() + 60000
+        && data.capturedAt >= request.time.toMillis() - 3600000
+        && (prev == null || data.capturedAt > prev.get('capturedAt', 0) || (data.trackingActive == false && data.capturedAt >= prev.get('capturedAt', 0)))
+        && data.trackingActive is bool
+        && data.updatedAt == request.time;
+    }
+
+    match /rideTracking/{rideId} {
+      allow get: if isAuthenticated() && (
+        isRideCaptainForTracking(rideId) ||
+        isEligiblePassengerForTracking(rideId) ||
+        isAdmin()
+      );
+      allow list: if false;
+      allow create, update: if isVerifiedCaptain()
+        && isRideCaptainForTracking(rideId)
+        && isTrackingEligibleRideStatus(get(/databases/$(database)/documents/rides/$(rideId)).data.status)
+        && isValidTrackingWritePayload(rideId, request.resource.data, resource == null ? null : resource.data);
+      allow delete: if isVerifiedCaptain() && isRideCaptainForTracking(rideId);
+    }
+
+    // 11. Protected Dynamic Ride OTP Verification State (Firebase Admin SDK only)
+    match /bookingOtps/{bookingId} {
       allow read, write: if false;
     }
 
