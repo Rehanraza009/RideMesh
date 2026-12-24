@@ -1,0 +1,44 @@
+# ==============================================================================
+# Render Blueprint — RideMesh Isolated OTP Verification Service (Free Tier)
+# Connects to Firebase ridemesh-8acbe via Admin SDK while keeping Firebase on Spark.
+# Never mounts Stage C5 Razorpay endpoints or stores OTP state on local disk.
+# ==============================================================================
+services:
+  - type: web
+    name: ridemesh-otp-backend
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install --omit=dev
+    startCommand: npm run start:otp
+    healthCheckPath: /api/otp/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FIREBASE_PROJECT_ID
+        value: ridemesh-8acbe
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: OTP_HMAC_SECRET
+        sync: false
+      - key: OTP_ENCRYPTION_KEY
+        sync: false
+      - key: OTP_MAX_ATTEMPTS
+        value: "5"
+      - key: OTP_LOCKOUT_SECONDS
+        value: "300"
+      - key: OTP_TTL_SECONDS
+        value: "21600"
+      - key: OTP_REPLACE_COOLDOWN_SECONDS
+        value: "30"
+      - key: OTP_MAX_REPLACEMENTS
+        value: "5"
+      - key: ALLOWED_ORIGINS
+        value: capacitor://localhost,http://localhost,https://localhost
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "60000"
+      - key: RATE_LIMIT_MAX_REQUESTS
+        value: "60"
+      - key: OTP_USER_BOOKING_RATE_LIMIT_MAX
+        value: "20"

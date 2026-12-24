@@ -64,7 +64,8 @@ export const Screen22_DriverDashboard = () => {
     driverPaymentsError = '',
     driverEarningsSummary = null,
     realtimeError,
-    updateUserPersonalInfo
+    updateUserPersonalInfo,
+    captainTracking
   } = useRideMesh();
 
   const [accountState, setAccountState] = useState(null);
@@ -594,9 +595,18 @@ export const Screen22_DriverDashboard = () => {
               </span>
             </div>
 
-            <div style={{ fontSize: '1.02rem', fontWeight: '800', marginBottom: 12 }}>
+            <div style={{ fontSize: '1.02rem', fontWeight: '800', marginBottom: 8 }}>
               {confirmedRide.from} → {confirmedRide.to}
             </div>
+            {captainTracking?.enabled && (
+              <div style={{ fontSize: '0.72rem', fontWeight: '700', color: captainTracking?.gpsError ? '#FEF08A' : '#BBF7D0', marginBottom: 10 }}>
+                {captainTracking?.gpsError
+                  ? `GPS Attention: ${captainTracking.gpsError.message}`
+                  : captainTracking?.latestSample
+                    ? `Foreground GPS active (±${captainTracking.latestSample.accuracy ?? '?'} m)`
+                    : 'Acquiring foreground GPS fix...'}
+              </div>
+            )}
 
             <div style={{ display: 'flex', gap: 8 }}>
               <button

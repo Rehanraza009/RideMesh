@@ -13,9 +13,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.webkit.WebSettings
 import android.content.pm.ResolveInfo
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.view.View
@@ -24,6 +26,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.graphics.Insets
+import androidx.core.location.LocationManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.getcapacitor.BridgeActivity
@@ -34,6 +37,8 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -468,6 +473,147 @@ class ReceiptExportPlugin : Plugin() {
     }
 }
 
+@CapacitorPlugin(
+    name = "DeviceLocation",
+    permissions = [
+        Permission(
+            strings = [
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ],
+            alias = "location"
+        )
+    ]
+)
+class DeviceLocationPlugin : Plugin() {
+    private val prefsName = "ridemesh_location_prefs"
+    private val requestedKey = "location_requested_once"
+
+    private fun buildStatusObject(): JSObject {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        val requestedBefore = prefs.getBoolean(requestedKey, false)
+        val act = activity
+        val showFineRationale = act != null && ActivityCompat.shouldShowRequestPermissionRationale(
+            act,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        )
+        val showCoarseRationale = act != null && ActivityCompat.shouldShowRequestPermissionRationale(
+            act,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+
+        val anyGranted = fineGranted || coarseGranted
+        val permanentlyDenied = !anyGranted && requestedBefore && !showFineRationale && !showCoarseRationale
+
+        val permissionState = when {
+            fineGranted -> "granted"
+            coarseGranted -> "approximate"
+            permanentlyDenied -> "permanently_denied"
+            requestedBefore -> "denied"
+            else -> "prompt"
+        }
+
+        val accuracyTier = when {
+            fineGranted -> "precise"
+            coarseGranted -> "approximate"
+            else -> "none"
+        }
+
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val locationServicesEnabled = if (lm != null) {
+            try {
+                LocationManagerCompat.isLocationEnabled(lm)
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            false
+        }
+        val gpsProviderEnabled = try {
+            lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) ?: false
+        } catch (_: Exception) {
+            false
+        }
+        val networkProviderEnabled = try {
+            lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ?: false
+        } catch (_: Exception) {
+            false
+        }
+
+        return JSObject().apply {
+            put("permissionState", permissionState)
+            put("accuracyTier", accuracyTier)
+            put("fineGranted", fineGranted)
+            put("coarseGranted", coarseGranted)
+            put("permanentlyDenied", permanentlyDenied)
+            put("locationServicesEnabled", locationServicesEnabled)
+            put("gpsProviderEnabled", gpsProviderEnabled)
+            put("networkProviderEnabled", networkProviderEnabled)
+            put("platform", "android")
+        }
+    }
+
+    @PluginMethod
+    fun checkStatus(call: PluginCall) {
+        call.resolve(buildStatusObject())
+    }
+
+    @PluginMethod
+    fun requestPermission(call: PluginCall) {
+        val current = buildStatusObject()
+        if (current.optBoolean("fineGranted", false)) {
+            call.resolve(current)
+            return
+        }
+        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(requestedKey, true)
+            .apply()
+        requestPermissionForAlias("location", call, "handleLocationPermissionResult")
+    }
+
+    @PermissionCallback
+    private fun handleLocationPermissionResult(call: PluginCall) {
+        call.resolve(buildStatusObject())
+    }
+
+    @PluginMethod
+    fun openAppSettings(call: PluginCall) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (e: Exception) {
+            call.reject("Unable to open app settings: ${e.message}")
+        }
+    }
+
+    @PluginMethod
+    fun openLocationSettings(call: PluginCall) {
+        try {
+            val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (e: Exception) {
+            call.reject("Unable to open device location settings: ${e.message}")
+        }
+    }
+}
+
 /**
  * Main Android entry point running Capacitor BridgeActivity.
  * Loads the built React + Vite + Bootstrap + i18next web bundle from assets/public/
@@ -477,6 +623,7 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(UpiLauncherPlugin::class.java)
         registerPlugin(ReceiptExportPlugin::class.java)
+        registerPlugin(DeviceLocationPlugin::class.java)
         super.onCreate(savedInstanceState)
 
         // Allow ADB-reverse loopback HTTP in debug builds ONLY (never enabled in release builds).

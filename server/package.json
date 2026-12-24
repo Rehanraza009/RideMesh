@@ -6,7 +6,9 @@
   "description": "Isolated Stage C5 Razorpay Test Mode verification backend for RideMesh (Spark Plan compatible)",
   "scripts": {
     "start": "node src/index.js",
+    "start:otp": "node src/otpIndex.js",
     "dev": "node --watch src/index.js",
+    "dev:otp": "node --watch src/otpIndex.js",
     "test": "node --test test/**/*.test.js"
   },
   "dependencies": {
@@ -15,7 +17,6 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "firebase-admin": "^13.1.0",
-    "razorpay": "^2.9.6",
-    "ridemesh-android": "file:.."
+    "razorpay": "^2.9.6"
   }
 }

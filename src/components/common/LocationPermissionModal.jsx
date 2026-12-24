@@ -8,8 +8,14 @@
 // ==============================================================================
 import React, { useState } from 'react';
 import { useRideMesh } from '../../context/RideMeshContext';
-import { Navigation, MapPin, ShieldAlert, CheckCircle2, X, Compass, AlertCircle } from 'lucide-react';
+import { Navigation, MapPin, ShieldAlert, CheckCircle2, X, Compass, AlertCircle, Settings } from 'lucide-react';
 import { VERIFIED_PLACES } from '../../config/maps';
+import {
+  LOCATION_PERMISSION_STATES,
+  openDeviceAppSettings,
+  openDeviceLocationSettings,
+  requestForegroundLocationPermission
+} from '../../services/locationService';
 
 export const LocationPermissionModal = () => {
   const {
@@ -21,17 +27,36 @@ export const LocationPermissionModal = () => {
   } = useRideMesh();
 
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const [permanentlyDenied, setPermanentlyDenied] = useState(false);
+  const [gpsDisabled, setGpsDisabled] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [showDemoSelector, setShowDemoSelector] = useState(false);
 
   if (!isLocationPermissionModalOpen) return null;
 
-  const handleAllow = () => {
+  const handleAllow = async () => {
     setRequesting(true);
+    try {
+      const perm = await requestForegroundLocationPermission();
+      setPermanentlyDenied(Boolean(perm?.permanentlyDenied));
+      setGpsDisabled(perm?.locationServicesEnabled === false);
+      if (
+        perm?.permissionState !== LOCATION_PERMISSION_STATES.GRANTED &&
+        perm?.permissionState !== LOCATION_PERMISSION_STATES.APPROXIMATE
+      ) {
+        setRequesting(false);
+        setPermissionDenied(true);
+        return;
+      }
+    } catch {
+      // Proceed to direct geolocation check below
+    }
+
     if ('geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           setRequesting(false);
+          setPermissionDenied(false);
           const newLoc = {
             latitude: Number(pos.coords.latitude.toFixed(5)),
             longitude: Number(pos.coords.longitude.toFixed(5)),
@@ -49,6 +74,7 @@ export const LocationPermissionModal = () => {
         (err) => {
           setRequesting(false);
           console.warn('[RideMesh] Geolocation denied or unavailable:', err.message);
+          if (err?.code === 2) setGpsDisabled(true);
           setPermissionDenied(true);
         },
         { enableHighAccuracy: true, timeout: 10000 }
@@ -244,6 +270,54 @@ export const LocationPermissionModal = () => {
               >
                 Enable Location
               </button>
+
+              {permanentlyDenied && (
+                <button
+                  type="button"
+                  onClick={() => openDeviceAppSettings()}
+                  style={{
+                    height: 42,
+                    borderRadius: 12,
+                    background: '#EFF6FF',
+                    border: '1px solid #BFDBFE',
+                    color: '#1D4ED8',
+                    fontSize: '0.84rem',
+                    fontWeight: '800',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Settings size={15} />
+                  <span>Open App Settings</span>
+                </button>
+              )}
+
+              {gpsDisabled && (
+                <button
+                  type="button"
+                  onClick={() => openDeviceLocationSettings()}
+                  style={{
+                    height: 42,
+                    borderRadius: 12,
+                    background: '#FEF2F2',
+                    border: '1px solid #FECACA',
+                    color: '#B91C1C',
+                    fontSize: '0.84rem',
+                    fontWeight: '800',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <MapPin size={15} />
+                  <span>Turn On Device GPS</span>
+                </button>
+              )}
 
               {/* Developer Demo Location Option (Section 39) */}
               <button
