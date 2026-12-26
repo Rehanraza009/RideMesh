@@ -9,13 +9,13 @@
 ### Corridor-First Ride-Sharing & Multi-Modal Carpooling for India
 
 <p>
-  <a href="#-features--visual-experience">Features</a> &nbsp;•&nbsp;
-  <a href="#-multi-modal-fleet">Fleet</a> &nbsp;•&nbsp;
-  <a href="#-technology-stack">Tech Stack</a> &nbsp;•&nbsp;
-  <a href="#-system-architecture">Architecture</a> &nbsp;•&nbsp;
-  <a href="#-stage-roadmap--deep-dives">Stages A–D1</a> &nbsp;•&nbsp;
-  <a href="#-verification--test-scorecard">Verification</a> &nbsp;•&nbsp;
-  <a href="#-getting-started">Quick Start</a>
+  <a href="#features--visual-experience">Features</a> &nbsp;•&nbsp;
+  <a href="#multi-modal-fleet">Fleet</a> &nbsp;•&nbsp;
+  <a href="#technology-stack">Tech Stack</a> &nbsp;•&nbsp;
+  <a href="#system-architecture">Architecture</a> &nbsp;•&nbsp;
+  <a href="#stage-roadmap--deep-dives">Stages A–D1</a> &nbsp;•&nbsp;
+  <a href="#verification--test-scorecard">Verification</a> &nbsp;•&nbsp;
+  <a href="#getting-started">Quick Start</a>
 </p>
 
 [![Checkpoint](https://img.shields.io/badge/Release-v0.4.0--stage--d1-051F20?style=for-the-badge&logo=github&logoColor=DAF1DE)](https://github.com/Rehanraza009/RideMesh/releases/tag/v0.4.0-stage-d1)
