@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 130" width="1200" height="130" role="img" aria-label="RideMesh — Indian Urban Mobility Ecosystem">
+  <defs>
+    <linearGradient id="footGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#051F20" />
+      <stop offset="50%" stop-color="#0B2B26" />
+      <stop offset="100%" stop-color="#163832" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="1192" height="122" rx="18" fill="url(#footGrad)" stroke="#235347" stroke-width="1.5" />
+  <path d="M 4 98 C 280 56, 520 122, 860 76 C 1020 54, 1120 74, 1196 62 L 1196 108 Q 1196 126 1178 126 L 22 126 Q 4 126 4 108 Z" fill="#235347" fill-opacity="0.28" />
+  <text x="600" y="54" text-anchor="middle" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#DAF1DE">RideMesh — Built for the Indian Urban Mobility Ecosystem</text>
+  <text x="600" y="84" text-anchor="middle" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#8EB69B">Forest Green Identity • Corridor Carpooling • Greater Noida – Noida – Delhi NCR</text>
+</svg>

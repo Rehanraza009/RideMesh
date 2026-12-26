@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="RideMesh — Smart Rides. Better Connections.">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#051F20" />
+      <stop offset="52%" stop-color="#0B2B26" />
+      <stop offset="100%" stop-color="#163832" />
+    </linearGradient>
+    <linearGradient id="routeGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#235347" />
+      <stop offset="55%" stop-color="#8EB69B" />
+      <stop offset="100%" stop-color="#DAF1DE" />
+    </linearGradient>
+    <linearGradient id="glowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8EB69B" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#DAF1DE" stop-opacity="0.06" />
+    </linearGradient>
+    <pattern id="gridPattern" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#8EB69B" stroke-width="0.6" stroke-opacity="0.10" />
+    </pattern>
+  </defs>
+
+  <!-- Main Banner Card -->
+  <rect x="4" y="4" width="1192" height="312" rx="22" fill="url(#bgGrad)" stroke="#235347" stroke-width="2" />
+  <rect x="4" y="4" width="1192" height="312" rx="22" fill="url(#gridPattern)" />
+
+  <!-- Subtle Radial Accents -->
+  <circle cx="960" cy="155" r="210" fill="url(#glowGrad)" />
+  <circle cx="1060" cy="70" r="110" fill="#235347" fill-opacity="0.28" />
+
+  <!-- Stylized Corridor Route Mesh (Right Side) -->
+  <path d="M 690 250 C 770 250, 790 120, 880 120 C 960 120, 965 215, 1045 205 C 1105 198, 1130 110, 1152 78" fill="none" stroke="#235347" stroke-width="10" stroke-linecap="round" opacity="0.55" />
+  <path d="M 690 250 C 770 250, 790 120, 880 120 C 960 120, 965 215, 1045 205 C 1105 198, 1130 110, 1152 78" fill="none" stroke="url(#routeGrad)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 8" />
+  <path d="M 740 76 C 815 76, 835 160, 880 120" fill="none" stroke="#8EB69B" stroke-width="2" stroke-opacity="0.55" stroke-dasharray="5 5" />
+  <path d="M 880 120 C 920 185, 970 262, 1060 255" fill="none" stroke="#8EB69B" stroke-width="2" stroke-opacity="0.45" stroke-dasharray="5 5" />
+
+  <!-- Route Nodes -->
+  <circle cx="690" cy="250" r="8" fill="#051F20" stroke="#8EB69B" stroke-width="3" />
+  <circle cx="740" cy="76" r="6" fill="#0B2B26" stroke="#8EB69B" stroke-width="2.5" />
+  <circle cx="880" cy="120" r="11" fill="#235347" stroke="#DAF1DE" stroke-width="3" />
+  <circle cx="880" cy="120" r="4" fill="#DAF1DE" />
+  <circle cx="1045" cy="205" r="9" fill="#163832" stroke="#8EB69B" stroke-width="3" />
+  <circle cx="1060" cy="255" r="6" fill="#0B2B26" stroke="#8EB69B" stroke-width="2" />
+  <circle cx="1152" cy="78" r="13" fill="#DAF1DE" fill-opacity="0.22" />
+  <circle cx="1152" cy="78" r="7" fill="#DAF1DE" />
+
+  <!-- Top Pill Tag -->
+  <rect x="56" y="44" width="318" height="30" rx="15" fill="#163832" stroke="#8EB69B" stroke-opacity="0.45" stroke-width="1" />
+  <circle cx="74" cy="59" r="4.5" fill="#8EB69B" />
+  <text x="88" y="64" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#DAF1DE" letter-spacing="0.6">STAGE D1 CHECKPOINT • v0.4.0-stage-d1</text>
+
+  <!-- Main Heading -->
+  <text x="56" y="138" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="60" font-weight="800" fill="#FFFFFF" letter-spacing="-1">Ride<tspan fill="#8EB69B">Mesh</tspan></text>
+
+  <!-- Tagline -->
+  <text x="58" y="178" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#DAF1DE">Smart Rides. Better Connections.</text>
+  <text x="58" y="210" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="400" fill="#8EB69B">Intelligent Corridor Carpooling • Foreground Live GPS • Hosted Dynamic 4-Digit OTP</text>
+
+  <!-- Feature Pills Bottom Row -->
+  <rect x="56" y="238" width="166" height="34" rx="8" fill="#235347" stroke="#8EB69B" stroke-opacity="0.35" />
+  <text x="139" y="260" text-anchor="middle" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#DAF1DE">Capacitor 8 Android</text>
+
+  <rect x="234" y="238" width="168" height="34" rx="8" fill="#163832" stroke="#8EB69B" stroke-opacity="0.35" />
+  <text x="318" y="260" text-anchor="middle" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#DAF1DE">Leaflet + OSM Routing</text>
+
+  <rect x="414" y="238" width="180" height="34" rx="8" fill="#163832" stroke="#8EB69B" stroke-opacity="0.35" />
+  <text x="504" y="260" text-anchor="middle" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#DAF1DE">Firebase Spark + Render</text>
+</svg>
