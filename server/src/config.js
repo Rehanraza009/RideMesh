@@ -111,3 +111,25 @@ export function loadOtpBackendConfig(env = process.env) {
     userBookingRateLimitMax: Math.max(5, Number(env.OTP_USER_BOOKING_RATE_LIMIT_MAX || 20))
   };
 }
+
+export function loadNotificationBackendConfig(env = process.env) {
+  const otpBase = loadOtpBackendConfig(env);
+  return {
+    firebaseProjectId: otpBase.firebaseProjectId,
+    notificationServiceAccountJson: String(env.FCM_FIREBASE_SERVICE_ACCOUNT_JSON || '').trim(),
+    notificationServiceAccountPath: String(env.FCM_FIREBASE_SERVICE_ACCOUNT_PATH || '').trim(),
+    notificationsEnabled: String(env.ENABLE_PUSH_NOTIFICATIONS || 'false').trim().toLowerCase() === 'true',
+    maxActiveDevicesPerUser: Math.max(1, Math.min(10, Number(env.NOTIFICATION_MAX_DEVICES_PER_USER || 5))),
+    dispatchLeaseMs: Math.max(5000, Number(env.NOTIFICATION_LEASE_MS || 30000)),
+    dispatchMaxAttempts: Math.max(1, Math.min(8, Number(env.NOTIFICATION_MAX_RETRIES || 4))),
+    dispatchBaseBackoffMs: Math.max(1000, Number(env.NOTIFICATION_BASE_BACKOFF_MS || 15000)),
+    nearbyThresholdMeters: 250,
+    gpsMaxStalenessMs: 75000,
+    gpsMaxAccuracyMeters: 80,
+    reconcileLimit: 10,
+    allowedOrigins: otpBase.allowedOrigins,
+    rateLimitWindowMs: otpBase.rateLimitWindowMs,
+    rateLimitMaxRequests: Math.max(10, Number(env.NOTIFICATION_RATE_LIMIT_MAX || 60)),
+    userActionRateLimitMax: Math.max(5, Number(env.NOTIFICATION_USER_RATE_LIMIT_MAX || 30))
+  };
+}

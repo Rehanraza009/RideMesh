@@ -151,6 +151,7 @@ service cloud.firestore {
         && request.resource.data.get('captainDocumentsReviewed', resource.data.get('captainDocumentsReviewed', false)) == resource.data.get('captainDocumentsReviewed', false)
         && request.resource.data.get('rating', null) == resource.data.get('rating', null)
         && request.resource.data.get('totalRides', 0) == resource.data.get('totalRides', 0)
+        && request.resource.data.get('notificationsEnabled', null) == resource.data.get('notificationsEnabled', null)
         && (
           request.resource.data.get('upiId', null) == null
           || request.resource.data.get('upiId', '') == ''
@@ -170,6 +171,11 @@ service cloud.firestore {
       // Admins may review/approve/reject Captain verification or maintain user records
       allow update: if isAdmin();
       allow delete: if false;
+
+      // Stage D2.3 Protected Push Device Registry (Admin SDK ONLY; zero client writes or cross-user reads)
+      match /pushDevices/{deviceId} {
+        allow read, write: if false;
+      }
     }
 
     // 2. Vehicles Collection
@@ -417,13 +423,20 @@ service cloud.firestore {
       }
     }
 
-    // 6. Notifications Collection (Server/Admin creation only to prevent spoofing)
+    // 6. Notifications Collection (Server/Admin creation only; recipients may only transition unread -> read)
     match /notifications/{notificationId} {
       allow read: if isAuthenticated() && resource.data.recipientId == request.auth.uid;
+      allow create, delete: if false;
       allow update: if isAuthenticated()
+        && resource != null
         && resource.data.recipientId == request.auth.uid
-        && request.resource.data.recipientId == resource.data.recipientId;
-      allow create, delete: if isAdmin();
+        && resource.data.read == false
+        && request.resource.data.recipientId == resource.data.recipientId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt', 'updatedAt', 'serverUpdatedAt'])
+        && request.resource.data.read == true
+        && request.resource.data.readAt == request.time
+        && (!('serverUpdatedAt' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.serverUpdatedAt == request.time)
+        && (!('updatedAt' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.updatedAt is string);
     }
 
     // 7. Ratings Collection (Immutable once created; prevent self-rating)
@@ -777,6 +790,15 @@ service cloud.firestore {
 
     // 11. Protected Dynamic Ride OTP Verification State (Firebase Admin SDK only)
     match /bookingOtps/{bookingId} {
+      allow read, write: if false;
+    }
+
+    // 12. Stage D2.3 Protected Push Token Ownership & Durable Dispatch State (Firebase Admin SDK only)
+    match /pushTokenOwnership/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    match /notificationDispatches/{eventKey} {
       allow read, write: if false;
     }
 

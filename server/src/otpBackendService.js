@@ -134,7 +134,8 @@ export function createOtpBackendService({
   config,
   fieldValue = null,
   nowMsFn = () => Date.now(),
-  otpGenerator = generateFourDigitOtp
+  otpGenerator = generateFourDigitOtp,
+  onOtpVerifiedHook = null
 }) {
   const inFlightIssueLocks = new Map();
   const verifyMutexByBooking = new Map();
@@ -733,6 +734,20 @@ export function createOtpBackendService({
             attemptsRemaining: txOutcome.attemptsRemaining
           }
         );
+      }
+
+      // Stage D2.3: Non-blocking, feature-gated notification hook after OTP commit.
+      // Never delays OTP response or rolls back ride start on notification failure.
+      if (txOutcome.outcome === 'VERIFIED' && typeof onOtpVerifiedHook === 'function') {
+        queueMicrotask(() => {
+          Promise.resolve(
+            onOtpVerifiedHook({
+              actorUid,
+              bookingId,
+              rideId: txOutcome.rideId
+            })
+          ).catch(() => {});
+        });
       }
 
       return txOutcome;

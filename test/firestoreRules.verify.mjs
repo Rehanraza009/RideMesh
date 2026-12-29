@@ -3111,6 +3111,128 @@ async function runVerification() {
       assert.notEqual(b2After.data().otpVerified, true);
     });
 
+    await check('Stage D2.3 Push Security: locks down pushDevices, ownership, dispatches, user push flag & restricts notifications to recipient read-only + mark-read', async () => {
+      const sampleTokenHash = 'a'.repeat(64);
+      const sampleDeviceId = 'rm_device_emulator_test_001';
+      const sampleEventKey = 'BOOKING_ACCEPTED:ride_1:1';
+      const serverNotifId = `${passengerUid}__BOOKING_ACCEPTED:ride_1:1`;
+
+      // Admin SDK seeds server-owned collections & inbox notification
+      await adminInit.db
+        .collection('users')
+        .doc(passengerUid)
+        .collection('pushDevices')
+        .doc(sampleDeviceId)
+        .set({ deviceId: sampleDeviceId, token: 'secret_fcm_token_value_1234567890', tokenHash: sampleTokenHash, active: true });
+      await adminInit.db
+        .collection('pushTokenOwnership')
+        .doc(sampleTokenHash)
+        .set({ tokenHash: sampleTokenHash, uid: passengerUid, deviceId: sampleDeviceId, active: true });
+      await adminInit.db
+        .collection('notificationDispatches')
+        .doc(sampleEventKey)
+        .set({ eventKey: sampleEventKey, recipientId: passengerUid, status: 'SENT' });
+      await adminInit.db
+        .collection('notifications')
+        .doc(serverNotifId)
+        .set({
+          recipientId: passengerUid,
+          type: 'BOOKING_ACCEPTED',
+          title: 'Ride Confirmed',
+          message: 'Captain has accepted your ride.',
+          read: false,
+          createdAt: new Date().toISOString(),
+          createdAtMs: Date.now()
+        });
+
+      // Clients (even owner) cannot read or write pushDevices, pushTokenOwnership, or notificationDispatches
+      for (const clientDb of [pClient.db, cClient.db, outsiderClient.db]) {
+        await expectDenied(
+          () => getDoc(doc(clientDb, 'users', passengerUid, 'pushDevices', sampleDeviceId)),
+          'client read pushDevices denied'
+        );
+        await expectDenied(
+          () => setDoc(doc(clientDb, 'users', passengerUid, 'pushDevices', sampleDeviceId), { active: true }),
+          'client write pushDevices denied'
+        );
+        await expectDenied(
+          () => getDoc(doc(clientDb, 'pushTokenOwnership', sampleTokenHash)),
+          'client read pushTokenOwnership denied'
+        );
+        await expectDenied(
+          () => setDoc(doc(clientDb, 'pushTokenOwnership', sampleTokenHash), { uid: outsiderUid }),
+          'client write pushTokenOwnership denied'
+        );
+        await expectDenied(
+          () => getDoc(doc(clientDb, 'notificationDispatches', sampleEventKey)),
+          'client read notificationDispatches denied'
+        );
+        await expectDenied(
+          () => setDoc(doc(clientDb, 'notificationDispatches', sampleEventKey), { status: 'FAILED' }),
+          'client write notificationDispatches denied'
+        );
+        await expectDenied(
+          () => setDoc(doc(clientDb, 'notifications', `${passengerUid}__forged`), { recipientId: passengerUid, title: 'Hack' }),
+          'client create notification denied'
+        );
+      }
+
+      // Owner cannot forge notificationsEnabled directly on /users/{uid}
+      await expectDenied(
+        () => updateDoc(doc(pClient.db, 'users', passengerUid), { notificationsEnabled: false }),
+        'client direct notificationsEnabled mutation denied'
+      );
+
+      // Outsider and Captain cannot read or mark Passenger notification read
+      await expectDenied(
+        () => getDoc(doc(outsiderClient.db, 'notifications', serverNotifId)),
+        'outsider read recipient notification denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(cClient.db, 'notifications', serverNotifId), { read: true, readAt: serverTimestamp() }, { merge: true }),
+        'captain marking passenger notification read denied'
+      );
+
+      // Recipient CAN read notification
+      const pNotifSnap = await getDoc(doc(pClient.db, 'notifications', serverNotifId));
+      assert.equal(pNotifSnap.exists(), true);
+      assert.equal(pNotifSnap.data().title, 'Ride Confirmed');
+
+      // Recipient CANNOT tamper content or omit readAt == request.time
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'notifications', serverNotifId), { title: 'Tampered', read: true, readAt: serverTimestamp() }, { merge: true }),
+        'recipient content tamper denied'
+      );
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'notifications', serverNotifId), { read: true, readAt: new Date().toISOString() }, { merge: true }),
+        'recipient non-serverTimestamp readAt denied'
+      );
+
+      // Recipient CAN mark unread -> read with serverTimestamp() & firestoreSetDoc metadata
+      await setDoc(
+        doc(pClient.db, 'notifications', serverNotifId),
+        {
+          read: true,
+          readAt: serverTimestamp(),
+          updatedAt: new Date().toISOString(),
+          serverUpdatedAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+      const afterRead = await getDoc(doc(pClient.db, 'notifications', serverNotifId));
+      assert.equal(afterRead.data().read, true);
+
+      // Recipient CANNOT revert read back to false or delete
+      await expectDenied(
+        () => setDoc(doc(pClient.db, 'notifications', serverNotifId), { read: false, readAt: serverTimestamp() }, { merge: true }),
+        'recipient reverting read=false denied'
+      );
+      await expectDenied(
+        () => deleteDoc(doc(pClient.db, 'notifications', serverNotifId)),
+        'recipient deleting notification denied'
+      );
+    });
+
     console.log(`\nALL ${passed} FIRESTORE SECURITY RULE & AUTH EMULATOR CHECKS PASSED!`);
   } finally {
     await Promise.allSettled([

@@ -6,6 +6,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { PushNotifications } from '@capacitor/push-notifications';
+import { notificationApiClient } from './notificationApiClient.js';
 import {
   PENDING_PUSH_REVOKES_KEY,
   PUSH_PERMISSION_STATES,
@@ -51,16 +52,7 @@ function writePendingRevokes(storage, items) {
   }
 }
 
-function createNoopPushApiClient() {
-  return {
-    async registerDevice() {
-      return { skipped: true, reason: 'D2_3_BACKEND_NOT_DEPLOYED' };
-    },
-    async revokeDevice() {
-      return { skipped: true, reason: 'D2_3_BACKEND_NOT_DEPLOYED' };
-    }
-  };
-}
+const REGISTER_SEQ_KEY = 'ridemesh_push_reg_seq_v1';
 
 export function createPushNotificationManager({
   pushPlugin = PushNotifications,
@@ -76,13 +68,14 @@ export function createPushNotificationManager({
   onNotificationAction = null,
   onPermissionChange = null
 } = {}) {
-  const client = apiClient || createNoopPushApiClient();
+  const client = apiClient || notificationApiClient;
   const foregroundDedupe = createDuplicateNotificationTracker({ maxSize: 100, ttlMs: 300000 });
   const actionDedupe = createDuplicateNotificationTracker({ maxSize: 100, ttlMs: 300000 });
 
   let initialized = false;
   let listenerHandles = [];
   let windowOnlineHandler = null;
+  let lastReconcileAtMs = 0;
 
   let activeSession = {
     uid: '',
@@ -109,6 +102,41 @@ export function createPushNotificationManager({
     if (currentDeviceId) return currentDeviceId;
     currentDeviceId = getOrCreateInstallDeviceId(storage);
     return currentDeviceId;
+  }
+
+  function nextRegistrationVersion() {
+    let prev = 0;
+    try {
+      if (storage && typeof storage.getItem === 'function') {
+        prev = Number(storage.getItem(REGISTER_SEQ_KEY) || 0) || 0;
+      }
+    } catch {
+      prev = 0;
+    }
+    const next = Math.max(prev + 1, Number(nowFn() || 1));
+    try {
+      if (storage && typeof storage.setItem === 'function') {
+        storage.setItem(REGISTER_SEQ_KEY, String(next));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+    return next;
+  }
+
+  function triggerReconcileNonBlocking(force = false) {
+    if (
+      !getFeatureEnabled() ||
+      !activeSession.uid ||
+      !isOnlineFn() ||
+      typeof client.reconcileDispatches !== 'function'
+    ) {
+      return;
+    }
+    const nowMs = nowFn();
+    if (!force && nowMs - lastReconcileAtMs < 30000) return;
+    lastReconcileAtMs = nowMs;
+    Promise.resolve(client.reconcileDispatches({ limit: 10 })).catch(() => {});
   }
 
   function emitPermission(status) {
@@ -183,16 +211,30 @@ export function createPushNotificationManager({
 
   async function flushPendingRevokes() {
     if (!getFeatureEnabled() || !isOnlineFn()) return { flushed: 0 };
+    const currentUid = String(activeSession.uid || '').trim();
+    if (!currentUid) return { flushed: 0 };
     const queue = readPendingRevokes(storage);
     if (queue.length === 0) return { flushed: 0 };
 
     const remaining = [];
     let flushed = 0;
+    const maxAgeMs = 30 * 24 * 60 * 60 * 1000;
+    const nowMs = nowFn();
     for (const item of queue) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.queuedAtMs && nowMs - Number(item.queuedAtMs) > maxAgeMs) continue;
+      // Never submit another user's queued revocation under the active user's Firebase token
+      if (String(item.uid || '').trim() !== currentUid) {
+        remaining.push(item);
+        continue;
+      }
       try {
         await client.revokeDevice(item);
         flushed += 1;
-      } catch {
+      } catch (err) {
+        if (err?.status === 400 || err?.status === 404) {
+          continue;
+        }
         remaining.push(item);
       }
     }
@@ -230,12 +272,15 @@ export function createPushNotificationManager({
       return { registered: false, queuedOffline: true, reason: 'OFFLINE' };
     }
 
-    const payload = buildDeviceRegistrationPayload({
-      deviceId,
-      token: cleanToken,
-      platform: isNativeFn() ? 'android' : 'web',
-      notificationsEnabled
-    });
+    const payload = {
+      ...buildDeviceRegistrationPayload({
+        deviceId,
+        token: cleanToken,
+        platform: isNativeFn() ? 'android' : 'web',
+        notificationsEnabled
+      }),
+      registrationVersion: nextRegistrationVersion()
+    };
 
     try {
       await flushPendingRevokes();
@@ -423,6 +468,7 @@ export function createPushNotificationManager({
         } else {
           flushPendingRevokes().catch(() => {});
         }
+        triggerReconcileNonBlocking(false);
       });
     }
 
@@ -432,6 +478,7 @@ export function createPushNotificationManager({
         if (pendingSyncState && pendingSyncState.uid === activeSession.uid) {
           syncDeviceRegistration(pendingSyncState).catch(() => {});
         }
+        triggerReconcileNonBlocking(false);
       };
       window.addEventListener('online', windowOnlineHandler);
     }
@@ -507,11 +554,14 @@ export function createPushNotificationManager({
         await pushPlugin.register().catch(() => {});
       }
       if (isValidFcmTokenFormat(currentToken)) {
-        return syncDeviceRegistration({ uid: cleanUid, sessionGen: nextGen, token: currentToken });
+        const regOut = await syncDeviceRegistration({ uid: cleanUid, sessionGen: nextGen, token: currentToken });
+        triggerReconcileNonBlocking(false);
+        return regOut;
       }
     }
 
     await flushPendingRevokes();
+    triggerReconcileNonBlocking(false);
     return {
       synced: true,
       featureEnabled,
@@ -525,13 +575,22 @@ export function createPushNotificationManager({
     const saved = setUserNotificationPreference(cleanUid, enabled, storage);
     if (cleanUid && cleanUid === activeSession.uid) {
       activeSession.preferenceEnabled = saved;
-      if (getFeatureEnabled() && isValidFcmTokenFormat(currentToken)) {
-        await syncDeviceRegistration({
-          uid: cleanUid,
-          sessionGen: activeSession.sessionGen,
-          token: currentToken,
-          force: true
-        });
+      if (getFeatureEnabled()) {
+        if (isValidFcmTokenFormat(currentToken)) {
+          await syncDeviceRegistration({
+            uid: cleanUid,
+            sessionGen: activeSession.sessionGen,
+            token: currentToken,
+            force: true
+          });
+        } else if (isOnlineFn() && typeof client.updatePreferences === 'function') {
+          await Promise.resolve(
+            client.updatePreferences({
+              notificationsEnabled: saved,
+              deviceId: resolveInstallDeviceId()
+            })
+          ).catch(() => {});
+        }
       }
     }
     return saved;
@@ -541,6 +600,7 @@ export function createPushNotificationManager({
     const targetUid = String(uid || activeSession.uid || '').trim();
     const deviceId = resolveInstallDeviceId();
     const tokenHash = hashTokenFingerprint(currentToken);
+    const featureEnabled = getFeatureEnabled();
 
     // Advance session generation immediately so any in-flight registration callbacks are discarded
     activeSession = {
@@ -551,8 +611,13 @@ export function createPushNotificationManager({
     };
     pendingSyncState = null;
     lastRegisteredSignature = '';
+    lastReconcileAtMs = 0;
 
-    if (targetUid && getFeatureEnabled() && (tokenHash || deviceId)) {
+    if (featureEnabled && isNativeFn() && pushPlugin && typeof pushPlugin.unregister === 'function') {
+      await pushPlugin.unregister().catch(() => {});
+    }
+
+    if (targetUid && featureEnabled && (tokenHash || deviceId)) {
       const revokeRecord = {
         uid: targetUid,
         deviceId,

@@ -14,7 +14,9 @@ export function createOtpApp({
   adminAuth,
   db,
   fieldValue = null,
-  serviceOverride = null
+  serviceOverride = null,
+  onOtpVerifiedHook = null,
+  notificationRouter = null
 }) {
   const app = express();
   app.disable('x-powered-by');
@@ -25,7 +27,8 @@ export function createOtpApp({
     createOtpBackendService({
       db,
       config,
-      fieldValue
+      fieldValue,
+      onOtpVerifiedHook
     });
 
   const allowedSet = new Set((config?.allowedOrigins || []).map((o) => String(o).trim()));
@@ -207,6 +210,10 @@ export function createOtpApp({
       handleOtpError(res, err);
     }
   });
+
+  if (notificationRouter) {
+    app.use('/api/notifications', notificationRouter);
+  }
 
   app.use((_req, res) => {
     res.status(404).json({

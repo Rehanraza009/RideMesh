@@ -299,7 +299,13 @@ test('Stage D2.2 Logout, Account Switch & Per-User Preference Isolation: guards 
   await env.manager.syncAuthenticatedSession({ uid: 'user_B' });
   await new Promise((r) => setTimeout(r, 15));
 
-  // Queued offline logout revoke for user_A must flush cleanly when online
+  // D2.3 Security: user_B's session must NEVER submit user_A's queued revocation under user_B's ID token
+  assert.equal(env.backendRevocations.length, 0);
+  assert.equal(env.manager.getDiagnostics().pendingRevokesCount, 1);
+
+  // When user_A signs back in online, user_A's own pending revoke flushes cleanly
+  await env.manager.syncAuthenticatedSession({ uid: 'user_A' });
+  await new Promise((r) => setTimeout(r, 15));
   assert.equal(env.backendRevocations.length, 1);
   assert.equal(env.backendRevocations[0].uid, 'user_A');
   assert.equal(env.manager.getDiagnostics().pendingRevokesCount, 0);
