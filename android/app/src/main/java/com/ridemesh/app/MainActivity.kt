@@ -2,7 +2,11 @@ package com.ridemesh.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -23,6 +27,7 @@ import android.util.Log
 import android.view.View
 import androidx.activity.result.ActivityResult
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.graphics.Insets
@@ -614,17 +619,188 @@ class DeviceLocationPlugin : Plugin() {
     }
 }
 
+@CapacitorPlugin(
+    name = "PushPermissionHelper",
+    permissions = [
+        Permission(
+            strings = [Manifest.permission.POST_NOTIFICATIONS],
+            alias = "notifications"
+        )
+    ]
+)
+class PushPermissionHelperPlugin : Plugin() {
+    private val prefsName = "ridemesh_push_prefs"
+    private val requestedKey = "has_requested_post_notifications"
+
+    private fun buildNotificationStatusObject(): JSObject {
+        val systemEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val hasRequestedBefore = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            .getBoolean(requestedKey, false)
+        val sdkInt = Build.VERSION.SDK_INT
+
+        var permissionState = "granted"
+        var canRequestPrompt = false
+        var shouldOpenSettings = false
+
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                if (!systemEnabled) {
+                    permissionState = "denied"
+                    shouldOpenSettings = true
+                } else {
+                    permissionState = "granted"
+                }
+            } else {
+                val showRationale = activity?.let {
+                    ActivityCompat.shouldShowRequestPermissionRationale(
+                        it,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    )
+                } ?: false
+
+                if (hasRequestedBefore && !showRationale) {
+                    permissionState = "permanently_denied"
+                    shouldOpenSettings = true
+                } else if (hasRequestedBefore) {
+                    permissionState = "denied"
+                    canRequestPrompt = true
+                    shouldOpenSettings = true
+                } else {
+                    permissionState = "prompt"
+                    canRequestPrompt = true
+                }
+            }
+        } else if (!systemEnabled) {
+            permissionState = "denied"
+            shouldOpenSettings = true
+        }
+
+        return JSObject().apply {
+            put("permissionState", permissionState)
+            put("systemNotificationsEnabled", systemEnabled)
+            put("canRequestPrompt", canRequestPrompt)
+            put("shouldOpenSettings", shouldOpenSettings)
+            put("osVersion", sdkInt)
+            put("platform", "android")
+        }
+    }
+
+    @PluginMethod
+    fun checkStatus(call: PluginCall) {
+        call.resolve(buildNotificationStatusObject())
+    }
+
+    @PluginMethod
+    fun requestPermission(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            call.resolve(buildNotificationStatusObject())
+            return
+        }
+        val current = buildNotificationStatusObject()
+        val currentState = current.optString("permissionState", "prompt")
+        if (currentState == "granted" || currentState == "permanently_denied") {
+            call.resolve(current)
+            return
+        }
+        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(requestedKey, true)
+            .apply()
+        requestPermissionForAlias("notifications", call, "handleNotificationPermissionResult")
+    }
+
+    @PermissionCallback
+    private fun handleNotificationPermissionResult(call: PluginCall) {
+        call.resolve(buildNotificationStatusObject())
+    }
+
+    @PluginMethod
+    fun openNotificationSettings(call: PluginCall) {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (e: Exception) {
+            call.reject("Unable to open notification settings: ${e.message}")
+        }
+    }
+}
+
 /**
  * Main Android entry point running Capacitor BridgeActivity.
  * Loads the built React + Vite + Bootstrap + i18next web bundle from assets/public/
  * while preserving native permissions for GPS, voice recognition, UPI app intents, and SAF PDF export.
  */
 class MainActivity : BridgeActivity() {
+    private fun createRideMeshNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        val urgentChannel = NotificationChannel(
+            "ridemesh_rides_urgent",
+            "Ride Updates & Arrival Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Booking requests, Captain arrival updates, OTP start, and ride cancellations."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
+            setShowBadge(true)
+            setSound(soundUri, audioAttrs)
+        }
+
+        val paymentsChannel = NotificationChannel(
+            "ridemesh_payments",
+            "Payments & Receipts",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Payment confirmation and settlement updates."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 150L)
+            setShowBadge(true)
+            setSound(soundUri, audioAttrs)
+        }
+
+        val remindersChannel = NotificationChannel(
+            "ridemesh_reminders",
+            "Scheduled Ride Reminders",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Upcoming scheduled ride reminders before departure."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 200L, 100L, 200L)
+            setShowBadge(true)
+            setSound(soundUri, audioAttrs)
+        }
+
+        nm.createNotificationChannels(listOf(urgentChannel, paymentsChannel, remindersChannel))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(UpiLauncherPlugin::class.java)
         registerPlugin(ReceiptExportPlugin::class.java)
         registerPlugin(DeviceLocationPlugin::class.java)
+        registerPlugin(PushPermissionHelperPlugin::class.java)
         super.onCreate(savedInstanceState)
+        createRideMeshNotificationChannels()
 
         // Allow ADB-reverse loopback HTTP in debug builds ONLY (never enabled in release builds).
         val isDebugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0

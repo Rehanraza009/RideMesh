@@ -6,6 +6,7 @@ import {
   Bell,
   X,
   CheckCheck,
+  Settings,
   Navigation,
   MessageSquare,
   ShieldAlert,
@@ -190,6 +191,29 @@ export const NotificationCenter = ({ isOpen, onClose }) => {
             >
               <CheckCheck size={16} />
               <span>Mark Read</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                goToScreen(39);
+              }}
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: '50%',
+                background: 'var(--rm-surface-subtle)',
+                border: '1px solid var(--rm-border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: 'var(--rm-text-secondary)'
+              }}
+              aria-label="Notification settings"
+              title="Notification settings"
+            >
+              <Settings size={16} />
             </button>
             <button
               onClick={onClose}

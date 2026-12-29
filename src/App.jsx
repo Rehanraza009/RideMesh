@@ -36,6 +36,7 @@ import { Screen26_Profile } from './components/screens/Screen26_Profile';
 import { Screen27_Settings } from './components/screens/Screen27_Settings';
 import { Screen30_Payment } from './components/screens/Screen30_Payment';
 import { Screen38_TransactionDetails } from './components/screens/Screen38_TransactionDetails';
+import { Screen39_NotificationSettings } from './components/screens/Screen39_NotificationSettings';
 
 // Captain Screens
 import { Screen14_RequestReceived } from './components/screens/Screen14_RequestReceived';
@@ -98,7 +99,8 @@ const SCREEN_COMPONENTS = {
   35: CaptainVehicleRegistrationScreen,
   36: CaptainDocumentUploadScreen,
   37: CaptainVerificationStatusScreen,
-  38: Screen38_TransactionDetails
+  38: Screen38_TransactionDetails,
+  39: Screen39_NotificationSettings
 };
 
 export const SCREEN_PATHS = {
@@ -139,7 +141,8 @@ export const SCREEN_PATHS = {
   35: '/captain/vehicle-registration',
   36: '/captain/documents',
   37: '/captain/verification',
-  38: '/transaction-details'
+  38: '/transaction-details',
+  39: '/notification-settings'
 };
 
 const PATH_TO_SCREEN = {
@@ -182,7 +185,8 @@ const PATH_TO_SCREEN = {
   '/captain/vehicle-registration': 35,
   '/captain/documents': 36,
   '/captain/verification': 37,
-  '/transaction-details': 38
+  '/transaction-details': 38,
+  '/notification-settings': 39
 };
 
 const PUBLIC_SCREENS = new Set([1, 2, 3, 4, 5, 6, 28, 29, 31, 32, 33]);

@@ -1,44 +1,14 @@
 // ==============================================================================
-// FIREBASE CLOUD MESSAGING (FCM) & PUSH NOTIFICATIONS
+// STAGE D2.2: NATIVE ANDROID FCM ADAPTER SHIM (NO WEB PUSH OR FAKE MOCK TOKENS)
+// Preserves module import safety while routing push capabilities through
+// src/services/pushNotificationService.js.
 // ==============================================================================
-import { getToken, onMessage } from 'firebase/messaging';
-import { messaging, isFirebaseConfigured } from './config';
+import { pushNotificationService } from '../services/pushNotificationService';
 
-/**
- * Requests push notification permission with clear user context.
- * Saves the FCM device token to the user's document.
- */
-export const requestPushNotificationPermission = async (vapidKey = null) => {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
-    return { granted: false, reason: 'Notifications not supported on this platform' };
-  }
-
-  try {
-    const permission = await Notification.requestPermission();
-    if (permission !== 'granted') {
-      return { granted: false, reason: 'Permission denied by user' };
-    }
-
-    if (isFirebaseConfigured && messaging) {
-      const token = await getToken(messaging, { vapidKey });
-      return { granted: true, token };
-    }
-
-    return { granted: true, token: 'mock_fcm_token_' + Date.now() };
-  } catch (error) {
-    console.warn('[RideMesh FCM Warning]:', error.message);
-    return { granted: false, reason: error.message };
-  }
+export const requestPushNotificationPermission = async () => {
+  return pushNotificationService.requestPermission();
 };
 
-/**
- * Subscribes to foreground push notifications.
- */
 export const subscribeForegroundMessages = (onPayload) => {
-  if (isFirebaseConfigured && messaging) {
-    return onMessage(messaging, (payload) => {
-      onPayload(payload);
-    });
-  }
-  return () => {};
+  return pushNotificationService.onForegroundMessage(onPayload);
 };

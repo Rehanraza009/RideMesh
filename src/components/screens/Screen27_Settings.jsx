@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRideMesh } from '../../context/RideMeshContext';
+import { PUSH_PERMISSION_STATES } from '../../services/pushNotificationRules';
 import { AndroidStatusBar } from '../common/AndroidStatusBar';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { SUPPORTED_LANGUAGES } from '../../i18n/translations';
@@ -17,7 +18,6 @@ import {
   Accessibility,
   Volume2
 } from 'lucide-react';
-import { authService } from '../../services/authService';
 
 export const Screen27_Settings = () => {
   const { t } = useTranslation();
@@ -30,11 +30,20 @@ export const Screen27_Settings = () => {
     easyMode,
     toggleEasyMode,
     ttsEnabled,
-    toggleTtsEnabled
+    toggleTtsEnabled,
+    logout,
+    pushPermissionStatus,
+    notificationsPreferenceEnabled,
+    toggleNotificationPreference,
+    requestPushPermissionContextual,
+    openAndroidNotificationSettings
   } = useRideMesh();
-  const [notifications, setNotifications] = useState(true);
   const [location, setLocation] = useState(true);
   const currentLangObj = SUPPORTED_LANGUAGES.find(l => l.code === language) || SUPPORTED_LANGUAGES[0];
+  const osPermState = pushPermissionStatus?.permissionState || PUSH_PERMISSION_STATES.PROMPT;
+  const isOsNotifBlocked =
+    notificationsPreferenceEnabled &&
+    (osPermState === PUSH_PERMISSION_STATES.DENIED || osPermState === PUSH_PERMISSION_STATES.PERMANENTLY_DENIED);
 
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--rm-bg)', justifyContent: 'space-between' }}>
@@ -46,25 +55,52 @@ export const Screen27_Settings = () => {
           {/* System Switches Group */}
           <div className="rm-card" style={{ padding: '8px 14px' }}>
             {/* Notifications switch */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--rm-border-subtle)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <Bell size={18} color="var(--rm-primary)" />
-                <span style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--rm-text-primary)' }}>Notifications</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 0', borderBottom: '1px solid var(--rm-border-subtle)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <Bell size={18} color="var(--rm-primary)" />
+                  <span style={{ fontSize: '0.88rem', fontWeight: '600', color: 'var(--rm-text-primary)' }}>Notifications</span>
+                </div>
+                <div
+                  role="switch"
+                  aria-checked={notificationsPreferenceEnabled}
+                  aria-label="Notifications"
+                  onClick={() => toggleNotificationPreference()}
+                  style={{
+                    width: 44,
+                    height: 24,
+                    borderRadius: 12,
+                    background: notificationsPreferenceEnabled ? 'var(--rm-primary)' : 'var(--rm-border)',
+                    position: 'relative',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'white', position: 'absolute', top: 3, left: notificationsPreferenceEnabled ? 23 : 3, transition: 'all 0.2s' }} />
+                </div>
               </div>
-              <div
-                onClick={() => setNotifications(!notifications)}
-                style={{
-                  width: 44,
-                  height: 24,
-                  borderRadius: 12,
-                  background: notifications ? 'var(--rm-primary)' : 'var(--rm-border)',
-                  position: 'relative',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s'
-                }}
-              >
-                <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'white', position: 'absolute', top: 3, left: notifications ? 23 : 3, transition: 'all 0.2s' }} />
-              </div>
+              {isOsNotifBlocked && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 30, fontSize: '0.74rem', color: 'var(--rm-text-muted)' }}>
+                  <span>Android notification permission is off</span>
+                  {osPermState === PUSH_PERMISSION_STATES.PERMANENTLY_DENIED || pushPermissionStatus?.shouldOpenSettings ? (
+                    <button
+                      type="button"
+                      onClick={() => openAndroidNotificationSettings()}
+                      style={{ background: 'none', border: 'none', padding: 0, color: 'var(--rm-primary)', fontWeight: 700, fontSize: '0.74rem', cursor: 'pointer' }}
+                    >
+                      App Settings
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => requestPushPermissionContextual()}
+                      style={{ background: 'none', border: 'none', padding: 0, color: 'var(--rm-primary)', fontWeight: 700, fontSize: '0.74rem', cursor: 'pointer' }}
+                    >
+                      Allow
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Location switch */}
@@ -216,7 +252,7 @@ export const Screen27_Settings = () => {
         <button
           className="rm-btn rm-btn-danger-outline"
           onClick={async () => {
-            await authService.logout();
+            await logout();
             goToScreen(5);
           }}
         >

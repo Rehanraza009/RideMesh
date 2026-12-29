@@ -2,7 +2,7 @@
 // RIDEMESH CENTRAL APPLICATION CONTEXT & REAL-TIME MOBILITY STATE
 // Production Two-Mode Architecture: Passenger Mode | Driver Mode | Both Mode
 // ==============================================================================
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { authService, DEMO_ACCOUNTS } from '../services/authService';
 import { isFirebaseConfigured } from '../firebase/config';
 import { userService } from '../services/userService';
@@ -34,6 +34,12 @@ import { stopAllForegroundGpsWatches } from '../services/locationService';
 import { clearAllTrackingCaches } from '../services/rideTrackingService';
 import i18n, { applyLanguageDocumentAttrs } from '../i18n';
 import { stopSpeaking } from '../services/voiceService';
+import { pushNotificationService } from '../services/pushNotificationService';
+import {
+  PUSH_PERMISSION_STATES,
+  getUserNotificationPreference,
+  resolveProtectedNotificationNavigation
+} from '../services/pushNotificationRules';
 
 const RideMeshContext = createContext(null);
 
@@ -108,7 +114,20 @@ export const RideMeshProvider = ({ children }) => {
 
   // Authenticated User Profile
   const [user, setUser] = useState(null);
+  const userRef = useRef(null);
+  userRef.current = user;
   const [authInitialized, setAuthInitialized] = useState(false);
+
+  // Stage D2.2 Native Push Permission, Per-User Preference & Tap Navigation Queue
+  const [pushPermissionStatus, setPushPermissionStatus] = useState({
+    permissionState: PUSH_PERMISSION_STATES.PROMPT,
+    systemNotificationsEnabled: true,
+    canRequestPrompt: false,
+    shouldOpenSettings: false
+  });
+  const [notificationsPreferenceEnabled, setNotificationsPreferenceEnabled] = useState(true);
+  const [pendingNotificationIntent, setPendingNotificationIntent] = useState(null);
+  const [foregroundPushToast, setForegroundPushToast] = useState(null);
 
   const changeLanguage = useCallback(async (langCode) => {
     const meta = applyLanguageDocumentAttrs(langCode);
@@ -345,6 +364,7 @@ export const RideMeshProvider = ({ children }) => {
 
     setRoleState(normalizedRole);
     setActiveModeState(normalizedRole);
+    setNotificationsPreferenceEnabled(getUserNotificationPreference(authUser.uid, localStorage));
     try {
       localStorage.setItem('ridemesh_role', normalizedRole);
       localStorage.setItem('ridemesh_active_mode', normalizedRole);
@@ -396,16 +416,21 @@ export const RideMeshProvider = ({ children }) => {
 
   // Logout action (Clears all role-specific session and active ride states)
   const logout = useCallback(async () => {
+    const activeUid = userRef.current?.uid || '';
+    await pushNotificationService.cleanupOnLogout(activeUid).catch(() => {});
     try {
       await authService.logout();
     } catch { }
     stopAllForegroundGpsWatches();
     clearAllTrackingCaches();
-    if (user?.uid) {
-      localStorage.removeItem(`ridemesh_active_payment_${user.uid}`);
-      clearCaptainEarningsCache(user.uid);
-      clearPassengerTransactionCache(user.uid);
+    if (activeUid) {
+      localStorage.removeItem(`ridemesh_active_payment_${activeUid}`);
+      clearCaptainEarningsCache(activeUid);
+      clearPassengerTransactionCache(activeUid);
     }
+    setPendingNotificationIntent(null);
+    setForegroundPushToast(null);
+    setNotificationsPreferenceEnabled(true);
     setDeviceLocation({
       latitude: 28.4744,
       longitude: 77.5040,
@@ -1571,6 +1596,111 @@ export const RideMeshProvider = ({ children }) => {
     });
   }, [isLocationPickerOpen, isLocationPermissionModalOpen, isGooglePickerOpen, isDestinationSearchOpen, isNotificationOpen, activeMode]);
 
+  // Stage D2.2: Initialize native push listeners once per app lifecycle & clean up on unmount
+  useEffect(() => {
+    let active = true;
+    pushNotificationService.ensureInitialized().catch(() => {});
+    const unsubPerm = pushNotificationService.onPermissionStatus((status) => {
+      if (active && status) setPushPermissionStatus(status);
+    });
+    const unsubFg = pushNotificationService.onForegroundMessage((notif) => {
+      if (active && notif) setForegroundPushToast(notif);
+    });
+    const unsubTap = pushNotificationService.onNotificationTap((intent) => {
+      if (active && intent) setPendingNotificationIntent(intent);
+    });
+    return () => {
+      active = false;
+      unsubPerm();
+      unsubFg();
+      unsubTap();
+      pushNotificationService.teardownListeners().catch(() => {});
+    };
+  }, []);
+
+  // Stage D2.2: Sync authenticated push session & per-user notification preference safely
+  useEffect(() => {
+    if (!authInitialized) return;
+    if (!user?.uid) {
+      setNotificationsPreferenceEnabled(true);
+      pushNotificationService.syncAuthenticatedSession({ uid: '', requestContextualPermission: false }).catch(() => {});
+      return;
+    }
+    setNotificationsPreferenceEnabled(getUserNotificationPreference(user.uid, localStorage));
+    pushNotificationService
+      .syncAuthenticatedSession({
+        uid: user.uid,
+        requestContextualPermission: pushNotificationService.isFeatureEnabled()
+      })
+      .catch(() => {});
+  }, [authInitialized, user?.uid]);
+
+  // Stage D2.2: Protected notification tap navigation after auth & booking ownership checks
+  useEffect(() => {
+    if (!pendingNotificationIntent) return;
+    const resolution = resolveProtectedNotificationNavigation({
+      intent: pendingNotificationIntent,
+      authInitialized,
+      userUid: user?.uid || '',
+      activeRole: activeMode || role,
+      passengerRequests,
+      driverRequests,
+      driverRides
+    });
+    if (resolution.status === 'DEFER_AUTH_WAIT') return;
+
+    if (resolution.status === 'ALLOW' && resolution.targetScreen) {
+      setPendingNotificationIntent(null);
+      if (resolution.targetScreen === 30 && resolution.bookingId) {
+        openPaymentForBooking(resolution.bookingId);
+      } else {
+        goToScreen(resolution.targetScreen);
+      }
+      return;
+    }
+
+    if (
+      resolution.status === 'BLOCKED_UNAUTHENTICATED' ||
+      resolution.status === 'REJECTED_USER_MISMATCH' ||
+      resolution.status === 'INVALID_INTENT' ||
+      resolution.status === 'UNSUPPORTED_EVENT_TYPE' ||
+      resolution.status === 'BLOCKED_ROLE_MISMATCH'
+    ) {
+      setPendingNotificationIntent(null);
+    }
+  }, [
+    pendingNotificationIntent,
+    authInitialized,
+    user?.uid,
+    activeMode,
+    role,
+    passengerRequests,
+    driverRequests,
+    driverRides,
+    goToScreen,
+    openPaymentForBooking
+  ]);
+
+  const toggleNotificationPreference = useCallback(async () => {
+    const targetUid = userRef.current?.uid || user?.uid;
+    if (!targetUid) return true;
+    const nextEnabled = !notificationsPreferenceEnabled;
+    const saved = await pushNotificationService.updateUserPreference(targetUid, nextEnabled);
+    setNotificationsPreferenceEnabled(saved);
+    if (saved) {
+      await pushNotificationService.requestPermission({ contextual: true }).catch(() => {});
+    }
+    return saved;
+  }, [user?.uid, notificationsPreferenceEnabled]);
+
+  const requestPushPermissionContextual = useCallback(async () => {
+    return pushNotificationService.requestPermission({ contextual: true });
+  }, []);
+
+  const openAndroidNotificationSettings = useCallback(async () => {
+    return pushNotificationService.openNotificationSettings();
+  }, []);
+
   return (
     <RideMeshContext.Provider
       value={{
@@ -1625,6 +1755,15 @@ export const RideMeshProvider = ({ children }) => {
         triggerAIFindRides,
         isNotificationOpen,
         setIsNotificationOpen,
+        pushPermissionStatus,
+        notificationsPreferenceEnabled,
+        toggleNotificationPreference,
+        requestPushPermissionContextual,
+        openAndroidNotificationSettings,
+        pendingNotificationIntent,
+        clearPendingNotificationIntent: () => setPendingNotificationIntent(null),
+        foregroundPushToast,
+        dismissForegroundPushToast: () => setForegroundPushToast(null),
         activePaymentBookingId,
         setActivePaymentBookingId,
         openPaymentForBooking,

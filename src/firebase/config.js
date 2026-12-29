@@ -6,7 +6,6 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, browserLocalPersistence, setPersistence, connectAuthEmulator } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
-import { getMessaging, isSupported } from 'firebase/messaging';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -67,14 +66,7 @@ if (isFirebaseConfigured) {
       }
     }
 
-    // Initialize Messaging if supported in current client environment
-    isSupported().then((supported) => {
-      if (supported) {
-        messaging = getMessaging(app);
-      }
-    }).catch(() => {
-      // Messaging not supported or permission blocked in webview/offline
-    });
+    // Stage D2.2: Native Android FCM runs via Capacitor PushNotifications (no Web Push SDK init in WebView)
   } catch (error) {
     console.warn('[RideMesh] Firebase initialization warning:', error.message);
   }

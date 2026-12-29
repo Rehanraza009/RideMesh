@@ -24,4 +24,5 @@
     <color name="colorPrimary">#0A192F</color>
     <color name="colorPrimaryDark">#050C1A</color>
     <color name="colorAccent">#2563EB</color>
+    <color name="ridemesh_notif_accent">#235347</color>
 </resources>
