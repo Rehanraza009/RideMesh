@@ -102,6 +102,7 @@ RideMesh runs both as a responsive **React 18 + Vite** web application and as a 
 | **Live GPS &amp; Mapping** | Real-time Captain vehicle marker, throttled OSRM route, pickup distance/ETA &amp; freshness indicator | Adaptive foreground GPS broadcast (`15 s` moving / `60 s` stationary heartbeat) &amp; shared-ride isolation |
 | **Boarding OTP Security** | Booking-bound dynamic 4-digit OTP display with cooldown-protected refresh &amp; cold-start retry | Hosted `/api/otp/verify` check required before transitioning booking state to `IN_PROGRESS` |
 | **Payments &amp; Receipts** | Cash handover, Android native Direct UPI intent launcher, retry recovery &amp; local A4 PDF receipts | Private UPI VPA config, explicit receipt confirmation &amp; real-time IST Earnings Dashboard |
+| **Push &amp; Notification Controls** | In-app `NotificationCenter` + gear shortcut (`Screen39_NotificationSettings.jsx`), 3 Android channels, lockscreen-safe inbox | Per-UID preference persistence (`ridemesh-notifications` backend + `dispatch`), `<= 250 m` arrival verification *(flag-gated)* |
 | **Accessibility &amp; UI** | 10-language `i18next` localization, RTL layout support, voice cues &amp; Light/Dark toggle | `Verification Pending` onboarding gate, scoped `.rm-cap-*` styling &amp; Light/Dark toggle |
 
 <p align="center">
@@ -255,6 +256,16 @@ flowchart TD
 | **Direct UPI (`DIRECT_UPI`)** | `/payments/{bookingId}` | Production (Spark) | Manual Captain Confirmation after bank/UPI check | Creates `/earnings/{bookingId}` atomically |
 | **Razorpay Test (`RAZORPAY_TEST`)** | `/testPayments/{bookingId}` | Local Sandbox QA Only | Local Node server + Razorpay Test API (`GATEWAY_TEST_SERVER_VERIFIED`) | **Isolated** — never writes `/payments` or `/earnings` |
 
+### Push Notification Collection & IAM Isolation Matrix (`Stage D2.3`)
+
+| Resource / Endpoint | Client Read | Client Write | Enforcement &amp; Isolation |
+| :--- | :--- | :--- | :--- |
+| `/users/{uid}/pushDevices/{deviceId}` | **Denied** | **Denied** | Admin SDK only (`registrationVersion` guard, max 5 devices/user, token hash eviction) |
+| `/pushTokenOwnership/{tokenHash}` | **Denied** | **Denied** | Server SHA-256 token index; atomic cross-account reassignment on login |
+| `/notificationDispatches/{eventKey}` | **Denied** | **Denied** | Durable lease machine (`PENDING -> SENDING -> SENT / RETRYABLE_FAILED / PERMANENT_FAILED`) |
+| `/notifications/{recipientId}__{eventKey}` | Recipient only | **Create/Delete Denied** | Recipient may only update unread -> read (`read: true`, `readAt == request.time`, immutable text) |
+| `/api/notifications/*` &amp; `FCM_*` IAM | N/A | Bearer ID Token (`checkRevoked=true`) | Isolated named Admin app (`ridemesh-notifications`); never blocks or alters `/api/otp/verify` |
+
 > [!IMPORTANT]
 > **Test Captain Approval vs. Genuine Document Verification:**  
 > During Stage A–D1 development and QA, synthetic emulator accounts (`scripts/emulatorApproveCaptain.mjs --both`) or manual test Captain approvals in Firebase Console are used strictly to test approved Captain workflows (`Go Online`, ride creation, booking acceptance). Test approval is **not** genuine identity, DL, RC, Insurance, or government RTO/Parivahan verification. Production Captain verification remains locked (`isAdmin()` claim required in `firestore.rules`) and must only be granted after authorized review of authentic documents.
@@ -372,7 +383,7 @@ flowchart TD
 
 - **Stage D2.1 Architecture, Privacy &amp; Quota Design**:
   - Designed Spark-Free **FCM HTTP v1** + Capacitor push architecture without Blaze/Cloud Functions, defining an **11-event ride/payment notification matrix** whose lock-screen titles/bodies never include boarding OTPs, UPI VPAs, raw coordinates, phone numbers, or payment references.
-  - Reconciled combined Stage D1 (~495 reads/ride) + Stage D2 (~100 reads/ride across 9 lifecycle events &amp; inbox reads) = **~595 reads** &amp; **~100 writes/deletes** per single-passenger ride (~75–80 rides/day Spark Free ceiling before read optimizations).
+  - Reconciled combined Stage D1 (~495 reads/ride) + Stage D2.3 (~100 reads/ride across 9 lifecycle events &amp; inbox reads) = **~595 reads** &amp; **~100 writes/deletes** per single-passenger ride (`~5,950` reads at 10 rides/day, `~29,750` at 50/day, `~44,625` at 75/day, exceeding 50k Spark read ceiling at 100/day).
 - **Stage D2.2 Native Android FCM &amp; Accessibility (`PushPermissionHelperPlugin`, `Screen39_NotificationSettings.jsx`, `NotificationCenter.jsx`, `pushNotificationRules.js`, `pushNotificationService.js`)**:
   - Integrated `@capacitor/push-notifications@8.1.4`, three Android notification channels (`ridemesh_rides_urgent`, `ridemesh_payments`, `ridemesh_reminders`), monochrome `ic_stat_ridemesh` icon, Android 13+ `POST_NOTIFICATIONS` contextual prompts + Settings fallback, per-UID notification preference persistence across restarts/account switches, and a compact settings gear shortcut in `NotificationCenter.jsx` opening `Screen39_NotificationSettings.jsx` (18/18 physical device checks passed; remote push remains disabled by default).
 - **Stage D2.3 Isolated Notification Backend, Registry &amp; Security (`server/src/notificationApp.js`, `notificationDeviceService.js`, `notificationDispatchService.js`, `notificationRules.js`, `notificationApiClient.js`)**:
@@ -499,6 +510,7 @@ RideMesh/
 ```bash
 git clone https://github.com/Rehanraza009/RideMesh.git
 cd RideMesh
+git checkout stage-d2-notifications   # Stage D2.2-D2.3 notification branch (omit for main v0.4.0-stage-d1)
 npm install
 npm run dev
 ```
@@ -537,6 +549,7 @@ Copy `.env.example` to `.env` and populate your Firebase project (`ridemesh-8acb
 - `VITE_FIREBASE_APP_ID`
 - `VITE_FIREBASE_MEASUREMENT_ID`
 - `VITE_OTP_API_BASE_URL` *(Public Render HTTPS base URL, e.g. `https://ridemesh-otp-backend.onrender.com`; never secrets)*
+- `VITE_ENABLE_PUSH_NOTIFICATIONS=false` *(Default disabled until Stage D2.3 rules &amp; Render FCM IAM are deployed)*
 
 *(Keep `VITE_FIREBASE_STORAGE_ENABLED=false`, `VITE_ENABLE_RAZORPAY_TEST=false`, and `VITE_ENABLE_PUSH_NOTIFICATIONS=false` by default while on the Spark Free Plan until Stage D2 push rollout is explicitly enabled.)*
 
